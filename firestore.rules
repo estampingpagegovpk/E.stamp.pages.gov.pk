@@ -1,0 +1,266 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Connection validation probe
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+    }
+
+    // Global Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'marvelzain43@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidVendor(data) {
+      return data.keys().hasAll([
+        'uid', 'email', 'name', 'phone', 'vendorCode', 'cityCode',
+        'officeLocation', 'balance', 'totalIssued', 'lastStampId',
+        'status', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid', 'email', 'name', 'phone', 'vendorCode', 'cityCode',
+        'officeLocation', 'balance', 'totalIssued', 'lastStampId',
+        'status', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.uid) &&
+      data.email is string && data.email.size() >= 3 && data.email.size() <= 150 &&
+      data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+      data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 25 &&
+      data.vendorCode is string && data.vendorCode.size() >= 2 && data.vendorCode.size() <= 40 &&
+      data.cityCode is string && data.cityCode.size() >= 2 && data.cityCode.size() <= 10 &&
+      data.officeLocation is string && data.officeLocation.size() >= 2 && data.officeLocation.size() <= 100 &&
+      data.balance is int && data.balance >= 0 && data.balance <= 100000000 &&
+      data.totalIssued is int && data.totalIssued >= 0 && data.totalIssued <= 10000000 &&
+      data.lastStampId is string && data.lastStampId.size() <= 64 &&
+      data.status in ['active', 'suspended'] &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidPortalConfig(data) {
+      return data.keys().hasAll([
+        'portalName', 'provincePrefix', 'bankName', 'accountTitle',
+        'accountNumber', 'iban', 'instructions', 'denominations', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'portalName', 'provincePrefix', 'bankName', 'accountTitle',
+        'accountNumber', 'iban', 'instructions', 'denominations', 'updatedAt'
+      ]) &&
+      data.portalName is string && data.portalName.size() >= 2 && data.portalName.size() <= 80 &&
+      data.provincePrefix is string && data.provincePrefix.size() >= 1 && data.provincePrefix.size() <= 10 &&
+      data.bankName is string && data.bankName.size() >= 2 && data.bankName.size() <= 80 &&
+      data.accountTitle is string && data.accountTitle.size() >= 2 && data.accountTitle.size() <= 100 &&
+      data.accountNumber is string && data.accountNumber.size() >= 4 && data.accountNumber.size() <= 50 &&
+      data.iban is string && data.iban.size() <= 50 &&
+      data.instructions is string && data.instructions.size() <= 500 &&
+      data.denominations is list && data.denominations.size() >= 1 && data.denominations.size() <= 20 &&
+      data.denominations[0] is int &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidChallan(data) {
+      return data.keys().hasAll([
+        'id', 'vendorUid', 'vendorName', 'vendorCode', 'vendorPhone',
+        'amount', 'paymentMethod', 'transactionId', 'senderAccount',
+        'note', 'status', 'adminNote', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'vendorUid', 'vendorName', 'vendorCode', 'vendorPhone',
+        'amount', 'paymentMethod', 'transactionId', 'senderAccount',
+        'note', 'status', 'adminNote', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      isValidId(data.vendorUid) &&
+      data.vendorName is string && data.vendorName.size() >= 2 && data.vendorName.size() <= 100 &&
+      data.vendorCode is string && data.vendorCode.size() >= 2 && data.vendorCode.size() <= 40 &&
+      data.vendorPhone is string && data.vendorPhone.size() >= 7 && data.vendorPhone.size() <= 25 &&
+      data.amount is int && data.amount >= 10 && data.amount <= 1000000 &&
+      data.paymentMethod is string && data.paymentMethod.size() >= 2 && data.paymentMethod.size() <= 50 &&
+      data.transactionId is string && data.transactionId.size() >= 3 && data.transactionId.size() <= 80 &&
+      data.senderAccount is string && data.senderAccount.size() >= 4 && data.senderAccount.size() <= 50 &&
+      data.note is string && data.note.size() <= 300 &&
+      data.status in ['pending', 'approved', 'rejected'] &&
+      data.adminNote is string && data.adminNote.size() <= 300 &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidStamp(data) {
+      return data.keys().hasAll([
+        'id', 'vendorUid', 'vendorInformation', 'type', 'amount',
+        'amountInWords', 'description', 'applicantName', 'applicantCnic',
+        'relationType', 'relationName', 'agent', 'address', 'reason',
+        'issueDateDisplay', 'validityDateDisplay', 'status', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'vendorUid', 'vendorInformation', 'type', 'amount',
+        'amountInWords', 'description', 'applicantName', 'applicantCnic',
+        'relationType', 'relationName', 'agent', 'address', 'reason',
+        'issueDateDisplay', 'validityDateDisplay', 'status', 'createdAt'
+      ]) &&
+      isValidId(data.id) &&
+      isValidId(data.vendorUid) &&
+      data.vendorInformation is string && data.vendorInformation.size() >= 3 && data.vendorInformation.size() <= 180 &&
+      data.type in ['Low Denomination', 'High Denomination'] &&
+      data.amount is int && data.amount >= 1 && data.amount <= 1000000 &&
+      data.amountInWords is string && data.amountInWords.size() >= 3 && data.amountInWords.size() <= 150 &&
+      data.description is string && data.description.size() >= 3 && data.description.size() <= 200 &&
+      data.applicantName is string && data.applicantName.size() >= 2 && data.applicantName.size() <= 100 &&
+      data.applicantCnic is string && data.applicantCnic.size() >= 5 && data.applicantCnic.size() <= 25 &&
+      data.relationType in ['S/O', 'D/O', 'W/O'] &&
+      data.relationName is string && data.relationName.size() >= 2 && data.relationName.size() <= 100 &&
+      data.agent is string && data.agent.size() >= 2 && data.agent.size() <= 80 &&
+      data.address is string && data.address.size() >= 2 && data.address.size() <= 150 &&
+      data.reason is string && data.reason.size() >= 2 && data.reason.size() <= 100 &&
+      data.issueDateDisplay is string && data.issueDateDisplay.size() >= 5 && data.issueDateDisplay.size() <= 50 &&
+      data.validityDateDisplay is string && data.validityDateDisplay.size() >= 5 && data.validityDateDisplay.size() <= 30 &&
+      data.status in ['valid', 'cancelled'] &&
+      data.createdAt is timestamp;
+    }
+
+    // Admins Collection
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isVerifiedUser() && (request.auth.uid == adminId || isAdmin());
+      allow list: if isAdmin();
+      allow create, update, delete: if isAdmin() && isValidId(adminId);
+    }
+
+    // Settings Collection (config doc)
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && settingId == 'config';
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() &&
+        isValidId(settingId) &&
+        settingId == 'config' &&
+        isValidPortalConfig(incoming()) &&
+        incoming().updatedAt == request.time;
+    }
+
+    // Vendors Collection
+    match /vendors/{vendorId} {
+      allow get: if isValidId(vendorId) && isVerifiedUser() && (request.auth.uid == vendorId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() &&
+        isValidId(vendorId) &&
+        request.auth.uid == vendorId &&
+        isValidVendor(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().balance == 0 &&
+        incoming().totalIssued == 0 &&
+        incoming().lastStampId == '' &&
+        incoming().status == 'active' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(vendorId) &&
+        isValidVendor(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            request.auth.uid == vendorId &&
+            existing().status == 'active' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'cityCode', 'officeLocation', 'updatedAt'])
+          ) ||
+          (
+            request.auth.uid == vendorId &&
+            existing().status == 'active' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['balance', 'totalIssued', 'lastStampId', 'updatedAt']) &&
+            incoming().balance >= 0 &&
+            incoming().balance < existing().balance &&
+            incoming().totalIssued == existing().totalIssued + 1 &&
+            isValidId(incoming().lastStampId) &&
+            existsAfter(/databases/$(database)/documents/stamps/$(incoming().lastStampId)) &&
+            getAfter(/databases/$(database)/documents/stamps/$(incoming().lastStampId)).data.vendorUid == vendorId &&
+            getAfter(/databases/$(database)/documents/stamps/$(incoming().lastStampId)).data.amount == (existing().balance - incoming().balance)
+          )
+        );
+    }
+
+    // Challans Collection
+    match /challans/{challanId} {
+      allow get: if isValidId(challanId) && isVerifiedUser() && (isAdmin() || existing().vendorUid == request.auth.uid);
+      allow list: if isVerifiedUser() && (isAdmin() || existing().vendorUid == request.auth.uid);
+      allow create: if isVerifiedUser() &&
+        isValidId(challanId) &&
+        isValidChallan(incoming()) &&
+        incoming().id == challanId &&
+        incoming().vendorUid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().adminNote == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/vendors/$(request.auth.uid));
+
+      allow update: if isAdmin() &&
+        isValidId(challanId) &&
+        isValidChallan(incoming()) &&
+        existing().status == 'pending' &&
+        incoming().id == existing().id &&
+        incoming().vendorUid == existing().vendorUid &&
+        incoming().amount == existing().amount &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNote', 'updatedAt']) &&
+        incoming().status in ['approved', 'rejected'];
+    }
+
+    // Stamps Collection
+    match /stamps/{stampId} {
+      allow get: if isValidId(stampId);
+      allow list: if isVerifiedUser() && (isAdmin() || existing().vendorUid == request.auth.uid);
+      allow create: if isVerifiedUser() &&
+        isValidId(stampId) &&
+        isValidStamp(incoming()) &&
+        incoming().id == stampId &&
+        incoming().vendorUid == request.auth.uid &&
+        incoming().status == 'valid' &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/vendors/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/vendors/$(request.auth.uid)).data.status == 'active' &&
+        get(/databases/$(database)/documents/vendors/$(request.auth.uid)).data.balance >= incoming().amount &&
+        getAfter(/databases/$(database)/documents/vendors/$(request.auth.uid)).data.balance == (get(/databases/$(database)/documents/vendors/$(request.auth.uid)).data.balance - incoming().amount) &&
+        getAfter(/databases/$(database)/documents/vendors/$(request.auth.uid)).data.lastStampId == stampId;
+
+      allow update: if isAdmin() &&
+        isValidId(stampId) &&
+        isValidStamp(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().vendorUid == existing().vendorUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+    }
+  }
+}

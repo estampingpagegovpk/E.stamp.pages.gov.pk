@@ -1,0 +1,179 @@
+{
+  "entities": {
+    "Vendor": {
+      "title": "Vendor",
+      "description": "Registered stamp vendor account with contact info, vendor code, and prepaid challan balance.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 150 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "phone": { "type": "string", "minLength": 7, "maxLength": 25 },
+        "vendorCode": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "cityCode": { "type": "string", "minLength": 2, "maxLength": 10 },
+        "officeLocation": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "balance": { "type": "number" },
+        "totalIssued": { "type": "number" },
+        "lastStampId": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "email",
+        "name",
+        "phone",
+        "vendorCode",
+        "cityCode",
+        "officeLocation",
+        "balance",
+        "totalIssued",
+        "lastStampId",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Admin": {
+      "title": "Admin",
+      "description": "Authorized portal administrator.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 150 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "PortalConfig": {
+      "title": "PortalConfig",
+      "description": "Editable portal settings including payment account details, denominations, and stamp branding.",
+      "type": "object",
+      "properties": {
+        "portalName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "provincePrefix": { "type": "string", "minLength": 1, "maxLength": 10 },
+        "bankName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "accountTitle": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "accountNumber": { "type": "string", "minLength": 4, "maxLength": 50 },
+        "iban": { "type": "string", "maxLength": 50 },
+        "instructions": { "type": "string", "maxLength": 500 },
+        "denominations": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "portalName",
+        "provincePrefix",
+        "bankName",
+        "accountTitle",
+        "accountNumber",
+        "denominations",
+        "updatedAt"
+      ]
+    },
+    "Challan": {
+      "title": "Challan",
+      "description": "Vendor payment challan request to add stamp credit balance after admin approval.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "vendorUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "vendorName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "vendorCode": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "vendorPhone": { "type": "string", "minLength": 7, "maxLength": 25 },
+        "amount": { "type": "number" },
+        "paymentMethod": { "type": "string", "minLength": 2, "maxLength": 50 },
+        "transactionId": { "type": "string", "minLength": 3, "maxLength": 80 },
+        "senderAccount": { "type": "string", "minLength": 4, "maxLength": 50 },
+        "note": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "adminNote": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "vendorUid",
+        "vendorName",
+        "vendorCode",
+        "vendorPhone",
+        "amount",
+        "paymentMethod",
+        "transactionId",
+        "senderAccount",
+        "note",
+        "status",
+        "adminNote",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Stamp": {
+      "title": "Stamp",
+      "description": "Issued e-Stamp certificate with unique ID, denomination, applicant details, vendor info, and QR verification record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "vendorUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "vendorInformation": { "type": "string", "minLength": 3, "maxLength": 180 },
+        "type": { "type": "string", "enum": ["Low Denomination", "High Denomination"] },
+        "amount": { "type": "number" },
+        "amountInWords": { "type": "string", "minLength": 3, "maxLength": 150 },
+        "description": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "applicantName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "applicantCnic": { "type": "string", "minLength": 5, "maxLength": 25 },
+        "relationType": { "type": "string", "enum": ["S/O", "D/O", "W/O"] },
+        "relationName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "agent": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "address": { "type": "string", "minLength": 2, "maxLength": 150 },
+        "reason": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "issueDateDisplay": { "type": "string", "minLength": 5, "maxLength": 50 },
+        "validityDateDisplay": { "type": "string", "minLength": 5, "maxLength": 30 },
+        "status": { "type": "string", "enum": ["valid", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "vendorUid",
+        "vendorInformation",
+        "type",
+        "amount",
+        "amountInWords",
+        "description",
+        "applicantName",
+        "applicantCnic",
+        "relationType",
+        "relationName",
+        "agent",
+        "address",
+        "reason",
+        "issueDateDisplay",
+        "validityDateDisplay",
+        "status",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/vendors/{vendorId}": {
+      "schema": { "$ref": "#/entities/Vendor" },
+      "description": "Vendor profiles and prepaid challan credit balances."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/Admin" },
+      "description": "Administrator role registry."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/PortalConfig" },
+      "description": "Global portal and payment account settings."
+    },
+    "/challans/{challanId}": {
+      "schema": { "$ref": "#/entities/Challan" },
+      "description": "Payment challan top-up requests submitted by vendors."
+    },
+    "/stamps/{stampId}": {
+      "schema": { "$ref": "#/entities/Stamp" },
+      "description": "Issued e-Stamps and public QR verification records."
+    }
+  }
+}

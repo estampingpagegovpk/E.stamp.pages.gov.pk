@@ -1,0 +1,655 @@
+import { useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  BarChart3,
+  FileCheck2,
+  FilePlus2,
+  FileSpreadsheet,
+  Mail,
+  Phone,
+  Printer,
+  Search,
+  Settings,
+  ShieldCheck,
+  UserCog,
+  Users,
+  Wallet,
+} from 'lucide-react';
+import { apiFetch, setAuthToken } from './api';
+import { PortalConfig, VendorProfile } from './types';
+import { AdminDashboardView, AdminSection } from './components/AdminDashboardView';
+import { AuthView } from './components/AuthView';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { IssueStampView } from './components/IssueStampView';
+import { PublicQrVerifyPage } from './components/PublicQrVerifyPage';
+import { VendorChallanView } from './components/VendorChallanView';
+import { VendorHistoryView } from './components/VendorHistoryView';
+import { VendorProfileView } from './components/VendorProfileView';
+import { VerifyStampView } from './components/VerifyStampView';
+
+type PageId =
+  | 'home'
+  | 'challan-create'
+  | 'challan-track'
+  | 'issue'
+  | 'reports'
+  | 'verify'
+  | 'profile'
+  | 'admin-challans'
+  | 'admin-vendors'
+  | 'admin-stamps'
+  | 'admin-email'
+  | 'admin-settings';
+
+const INITIAL_CONFIG: PortalConfig = {
+  portalName: 'e-Stamping',
+  subTitle: 'PRIVATE ID — STAMP VENDOR PORTAL',
+  helpline: '(042) 111-22-22-77 (Monday to Saturday 9:00 AM - 5:00 PM)',
+  provincePrefix: 'PB',
+  bankName: 'JazzCash / Easypaisa / Meezan Bank',
+  accountTitle: 'Portal Administrator',
+  accountNumber: '0300-0000000',
+  iban: 'PK00MEZN0000000000000000',
+  approvalNotice:
+    'Payment verification & Challan approval takes up to 2 working days (48 hours). Your requested stamp stock (Rs 100 / 200 / 300) will be credited after Admin approval.',
+  instructions:
+    'Private ID Half-Rate Schedule: Rs 100 Stamp = Rs 50, Rs 200 Stamp = Rs 100, Rs 300 Stamp = Rs 150. Send the exact Total Payable amount to the account above, then enter your Transaction ID (TID) and/or upload your payment slip.',
+  contactEmail: 'estamp-support@vendor-portal.pk',
+};
+
+function getZameenVerifyIdFromUrl(): string {
+  if (typeof window === 'undefined') return '';
+  const pathMatch = window.location.pathname.match(/^\/zameen\.gov\/([^/]+)\/?$/i);
+  if (pathMatch && pathMatch[1]) {
+    return decodeURIComponent(pathMatch[1]).trim();
+  }
+  const params = new URLSearchParams(window.location.search);
+  return (params.get('verify') || '').trim();
+}
+
+function getSetupFlagFromUrl(): boolean {
+  if (typeof window === 'undefined') return false;
+  const params = new URLSearchParams(window.location.search);
+  return params.get('setup') === '1';
+}
+
+interface PortalTileProps {
+  colorClass: string;
+  icon: React.ReactNode;
+  title: string;
+  description: string;
+  onClick: () => void;
+}
+
+function PortalTile({
+  colorClass,
+  icon,
+  title,
+  description,
+  onClick,
+}: PortalTileProps) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex items-start gap-3.5 text-left group cursor-pointer focus:outline-none p-2 rounded transition-colors hover:bg-white/45"
+    >
+      <div
+        className={`relative w-[88px] h-[88px] rounded-full shrink-0 flex items-center justify-center text-white border-4 border-white shadow-[0_3px_8px_rgba(0,0,0,0.15)] transition-transform duration-150 group-hover:scale-105 ${colorClass}`}
+      >
+        {icon}
+        <span className="absolute -right-0.5 bottom-0.5 w-[22px] h-[22px] rounded-full bg-[#f9b233] text-black flex items-center justify-center shadow-xs">
+          <ArrowUpRight className="w-3.5 h-3.5 stroke-[2.5]" />
+        </span>
+      </div>
+      <div className="pt-1">
+        <h3 className="text-[13px] font-bold text-[#222] leading-snug group-hover:text-[#1a7a3a] transition-colors">
+          {title}
+        </h3>
+        <p className="text-[11px] text-[#666] mt-1 leading-relaxed">{description}</p>
+      </div>
+    </button>
+  );
+}
+
+function PortalApp() {
+  const zameenVerifyId = getZameenVerifyIdFromUrl();
+
+  // Standalone QR Verification page (view-only zameen.gov details page)
+  if (zameenVerifyId) {
+    return <PublicQrVerifyPage stampId={zameenVerifyId} />;
+  }
+
+  const [booting, setBooting] = useState(true);
+  const [role, setRole] = useState<'admin' | 'vendor' | null>(null);
+  const [vendor, setVendor] = useState<VendorProfile | null>(null);
+  const [config, setConfig] = useState<PortalConfig>(INITIAL_CONFIG);
+  const [emailOtpRequired, setEmailOtpRequired] = useState(false);
+  const [adminSetupRequired, setAdminSetupRequired] = useState(false);
+  const [showBootstrap, setShowBootstrap] = useState(getSetupFlagFromUrl());
+
+  const [page, setPage] = useState<PageId>('home');
+  const [showPublicVerify, setShowPublicVerify] = useState(false);
+  const [reportTab, setReportTab] = useState<'stock' | 'issuance'>('stock');
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([
+      apiFetch<{
+        config: PortalConfig;
+        adminSetupRequired: boolean;
+        emailOtpRequired?: boolean;
+      }>('/api/config'),
+      apiFetch<{ role: 'admin' | 'vendor' | null; vendor: VendorProfile | null }>(
+        '/api/auth/me',
+      ),
+    ])
+      .then(([cfgRes, meRes]) => {
+        if (!active) return;
+        setConfig(cfgRes.config);
+        setEmailOtpRequired(Boolean(cfgRes.emailOtpRequired));
+        setAdminSetupRequired(cfgRes.adminSetupRequired);
+        if (!cfgRes.adminSetupRequired) {
+          setShowBootstrap(false);
+        }
+        setRole(meRes.role);
+        setVendor(meRes.vendor);
+      })
+      .catch((err) => {
+        console.error('Startup load error:', err);
+      })
+      .finally(() => {
+        if (active) setBooting(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const navigate = (next: PageId) => {
+    setPage(next);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleLogOff = async () => {
+    try {
+      await apiFetch('/api/auth/logout', { method: 'POST', body: JSON.stringify({}) });
+    } catch {
+      // ignore
+    }
+    setAuthToken(null);
+    setRole(null);
+    setVendor(null);
+    setPage('home');
+    setShowPublicVerify(false);
+  };
+
+  const breadcrumbLabel: Record<PageId, string> = {
+    home: '',
+    'challan-create': 'Generate Challan 32-A (Private ID)',
+    'challan-track': 'Track & Re-print Challan 32-A',
+    issue: 'Low Denomination Stamp Issuance',
+    reports: 'Private ID Stock & Reports',
+    verify: 'Verify / Re-print Issued Stamp',
+    profile: 'Private ID Profile & Password',
+    'admin-challans': 'Challan Approvals & Slips',
+    'admin-vendors': 'Vendor Management & Stock',
+    'admin-stamps': 'All Issued E-Stamps',
+    'admin-email': 'Gmail Rotation & Email Alerts',
+    'admin-settings': 'Payment & Portal Settings',
+  };
+
+  const adminSection: AdminSection =
+    page === 'admin-vendors'
+      ? 'vendors'
+      : page === 'admin-stamps'
+      ? 'stamps'
+      : page === 'admin-email'
+      ? 'email'
+      : page === 'admin-settings'
+      ? 'settings'
+      : 'challans';
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#f5f0e6] text-[#333333]">
+      {/* Helpline Utility Bar (Hh.html style) */}
+      <div className="no-print bg-[#e8e8e8] text-[11px] px-4 sm:px-6 py-1.5 border-b border-[#d6d6d6]">
+        <div className="max-w-[1060px] mx-auto flex items-center justify-between gap-4">
+          <div className="flex items-center gap-1.5 text-[#111] truncate">
+            <Phone className="w-3 h-3 shrink-0 text-[#1a7a3a]" />
+            <span>
+              <b>HELPLINE: {config.helpline}</b>
+            </span>
+          </div>
+          <span className="hidden sm:inline font-bold text-[#1a7a3a] whitespace-nowrap shrink-0">
+            PRIVATE VENDOR ID
+          </span>
+        </div>
+      </div>
+
+      {/* Topbar (Hh.html green header) */}
+      <header className="no-print bg-[#1a7a3a] text-white px-4 sm:px-6 py-3">
+        <div className="max-w-[1060px] mx-auto flex items-start justify-between gap-4">
+          <button
+            type="button"
+            onClick={() => {
+              setShowPublicVerify(false);
+              navigate('home');
+            }}
+            className="text-left cursor-pointer focus:outline-none whitespace-nowrap shrink-0"
+          >
+            <div className="text-[28px] sm:text-[32px] font-black leading-none tracking-tight">
+              {config.portalName}
+            </div>
+            <small className="block text-[10px] font-normal tracking-wide uppercase opacity-95 mt-1">
+              PRIVATE VENDOR ID PORTAL
+            </small>
+          </button>
+
+          <div className="text-right text-[11px] leading-[1.65] shrink-0">
+            {role === 'vendor' && vendor ? (
+              <>
+                <div>
+                  Hello <b>{vendor.vendorCode}</b> · {vendor.name}
+                </div>
+                <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReportTab('stock');
+                      navigate('reports');
+                    }}
+                    className="hover:underline cursor-pointer opacity-95"
+                  >
+                    Private ID Stock &amp; Reports
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate('profile')}
+                    className="hover:underline cursor-pointer opacity-95"
+                  >
+                    Profile &amp; Password
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleLogOff}
+                    className="font-bold hover:underline cursor-pointer"
+                  >
+                    Log off
+                  </button>
+                </div>
+              </>
+            ) : role === 'admin' ? (
+              <>
+                <div>
+                  Hello <b>Portal Administrator</b>
+                </div>
+                <div className="flex items-center justify-end gap-3">
+                  <button
+                    type="button"
+                    onClick={() => navigate('home')}
+                    className="hover:underline cursor-pointer opacity-95"
+                  >
+                    Dashboard
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleLogOff}
+                    className="font-bold hover:underline cursor-pointer"
+                  >
+                    Log off
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div className="flex items-center gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowPublicVerify(false);
+                    navigate('home');
+                  }}
+                  className="hover:underline cursor-pointer font-semibold"
+                >
+                  Private ID Sign In
+                </button>
+                <span>|</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowPublicVerify(true);
+                    navigate('verify');
+                  }}
+                  className="hover:underline cursor-pointer font-semibold"
+                >
+                  Verify E-Stamp
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* Breadcrumb Strip (Hh.html style) */}
+      <div className="no-print max-w-[1060px] w-full mx-auto px-4 sm:px-6 pt-3 pb-1 text-[13px] flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <button
+            type="button"
+            onClick={() => {
+              setShowPublicVerify(false);
+              navigate('home');
+            }}
+            className="text-[#1a7a3a] font-semibold hover:underline cursor-pointer"
+          >
+            Home
+          </button>
+          {page !== 'home' && breadcrumbLabel[page] && (
+            <span className="text-[#555]"> &gt; {breadcrumbLabel[page]}</span>
+          )}
+        </div>
+
+        {page !== 'home' && (role || showPublicVerify) && (
+          <button
+            type="button"
+            onClick={() => {
+              setShowPublicVerify(false);
+              navigate('home');
+            }}
+            className="text-[13px] text-[#1a7a3a] font-semibold hover:underline cursor-pointer"
+          >
+            ← Back to Home
+          </button>
+        )}
+      </div>
+
+      {/* Main Content */}
+      <main className="flex-1 max-w-[1060px] w-full mx-auto px-4 sm:px-6 py-4 pb-10">
+        {booting ? (
+          <div className="bg-white border border-[#ddd] rounded p-10 text-center text-sm text-neutral-600">
+            Loading portal...
+          </div>
+        ) : !role ? (
+          showPublicVerify || page === 'verify' ? (
+            <div className="space-y-4">
+              <h1 className="no-print text-center text-[22px] sm:text-[24px] font-bold text-[#222]">
+                Verify / Re-print Issued Low Denomination Stamp
+              </h1>
+              <VerifyStampView lang="en" />
+            </div>
+          ) : (
+            <div className="space-y-5 pt-1">
+              <div className="text-center max-w-2xl mx-auto">
+                <h1 className="text-[22px] sm:text-[24px] font-bold text-[#222]">
+                  Stamp Vendor Management Portal
+                </h1>
+                <p className="text-xs text-[#555] mt-1">
+                  Private Vendor ID Sign In — Enter your registered CNIC and password, or register a
+                  new Private Vendor ID.
+                </p>
+              </div>
+
+              <AuthView
+                showBootstrap={showBootstrap && adminSetupRequired}
+                onAuthenticated={(nextRole, nextVendor) => {
+                  setRole(nextRole);
+                  setVendor(nextVendor);
+                  setShowBootstrap(false);
+                  setPage('home');
+                }}
+                onAdminClaimed={() => {
+                  setAdminSetupRequired(false);
+                  setShowBootstrap(false);
+                }}
+                onCloseBootstrap={() => setShowBootstrap(false)}
+              />
+
+              <div className="text-center pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowPublicVerify(true);
+                    navigate('verify');
+                  }}
+                  className="inline-flex items-center gap-1.5 text-xs font-bold text-[#1a7a3a] hover:underline cursor-pointer"
+                >
+                  <Search className="w-3.5 h-3.5" />
+                  Verify an Issued E-Stamp Online
+                </button>
+              </div>
+            </div>
+          )
+        ) : role === 'vendor' && vendor ? (
+          page === 'home' ? (
+            <div className="pt-2 pb-6">
+              <h1 className="text-center text-[22px] sm:text-[24px] font-bold text-[#222] mb-5">
+                Stamp Vendor Management Portal
+              </h1>
+
+              {vendor.warningMessage && (
+                <div className="max-w-[1000px] mx-auto mb-6 bg-red-50 border border-red-300 border-l-4 border-l-red-700 rounded p-4 flex items-start gap-3 text-red-950">
+                  <AlertTriangle className="w-5 h-5 text-red-700 shrink-0 mt-0.5" />
+                  <div className="space-y-1 text-xs">
+                    <p className="font-bold text-sm text-red-800">
+                      Official Warning Notice from Portal Administrator
+                    </p>
+                    <p className="whitespace-pre-wrap leading-relaxed text-red-900">
+                      {vendor.warningMessage}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* Clean 3-Column Circular Grid matching Hh.html — NO front-page table */}
+              <div className="max-w-[1000px] mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-7">
+                <PortalTile
+                  colorClass="bg-[#1da851]"
+                  icon={<FileSpreadsheet className="w-9 h-9" />}
+                  title="Generate Challan 32-A (Private ID)"
+                  description="Generate Challan Form 32-A at half rates (Rs 50 / 100 / 150) to add Rs 100, 200 & 300 stock"
+                  onClick={() => navigate('challan-create')}
+                />
+                <PortalTile
+                  colorClass="bg-[#1aa3b8]"
+                  icon={<Printer className="w-9 h-9" />}
+                  title="Track & Re-print Challan 32-A"
+                  description="Verify 2-day approval status, search by Challan ID/TID, or re-print Challan Form 32-A"
+                  onClick={() => navigate('challan-track')}
+                />
+                <PortalTile
+                  colorClass="bg-[#d9b77c]"
+                  icon={<FilePlus2 className="w-9 h-9" />}
+                  title="Low Denomination Stamp Issuance"
+                  description="Issue Rs 100, 200 & 300 Stamps with serial verification & sequential register"
+                  onClick={() => navigate('issue')}
+                />
+                <PortalTile
+                  colorClass="bg-[#e6c85a]"
+                  icon={<BarChart3 className="w-9 h-9" />}
+                  title="Private ID Stock & Reports"
+                  description="View Stock Account, total issued stamps, and search by CNIC, Serial #, or Date"
+                  onClick={() => {
+                    setReportTab('stock');
+                    navigate('reports');
+                  }}
+                />
+                <PortalTile
+                  colorClass="bg-[#2f9de0]"
+                  icon={<Search className="w-9 h-9" />}
+                  title="Verify/Re-print Issued Stamp"
+                  description="Verify or Re-print existing Issued Low Denomination Stamp"
+                  onClick={() => navigate('verify')}
+                />
+                <PortalTile
+                  colorClass="bg-[#b01e5e]"
+                  icon={<UserCog className="w-9 h-9" />}
+                  title="Private ID Profile & Password"
+                  description="View Private Vendor ID details, update mobile number, office location, or password"
+                  onClick={() => navigate('profile')}
+                />
+              </div>
+            </div>
+          ) : page === 'challan-create' ? (
+            <VendorChallanView
+              vendor={vendor}
+              config={config}
+              lang="en"
+              initialMode="create"
+            />
+          ) : page === 'challan-track' ? (
+            <VendorChallanView
+              vendor={vendor}
+              config={config}
+              lang="en"
+              initialMode="track"
+            />
+          ) : page === 'issue' ? (
+            <IssueStampView
+              vendor={vendor}
+              emailOtpRequired={emailOtpRequired}
+              onVendorUpdated={setVendor}
+              onGoToChallan={() => navigate('challan-create')}
+            />
+          ) : page === 'reports' ? (
+            <VendorHistoryView
+              vendor={vendor}
+              lang="en"
+              initialTab={reportTab}
+              onVendorUpdated={setVendor}
+            />
+          ) : page === 'verify' ? (
+            <VerifyStampView lang="en" />
+          ) : page === 'profile' ? (
+            <VendorProfileView
+              vendor={vendor}
+              lang="en"
+              onUpdated={setVendor}
+            />
+          ) : null
+        ) : role === 'admin' ? (
+          page === 'home' ? (
+            <div className="pt-2 pb-6">
+              <h1 className="text-center text-[22px] sm:text-[24px] font-bold text-[#222] mb-7">
+                Stamp Vendor Management Portal — Administration
+              </h1>
+
+              <div className="max-w-[1000px] mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-7">
+                <PortalTile
+                  colorClass="bg-[#1da851]"
+                  icon={<Wallet className="w-9 h-9" />}
+                  title="Challan Approvals & Payment Slips"
+                  description="Verify vendor TIDs & uploaded payment slips and credit 100/200/300 stamp stock"
+                  onClick={() => navigate('admin-challans')}
+                />
+                <PortalTile
+                  colorClass="bg-[#b01e5e]"
+                  icon={<Users className="w-9 h-9" />}
+                  title="Vendors & Stamp Stock"
+                  description="Manage registered Private Vendor IDs and add stock directly"
+                  onClick={() => navigate('admin-vendors')}
+                />
+                <PortalTile
+                  colorClass="bg-[#2f9de0]"
+                  icon={<ShieldCheck className="w-9 h-9" />}
+                  title="All Issued E-Stamps"
+                  description="Search by CNIC, Serial #, or Date across all vendors"
+                  onClick={() => navigate('admin-stamps')}
+                />
+                <PortalTile
+                  colorClass="bg-[#d9b77c]"
+                  icon={<Settings className="w-9 h-9" />}
+                  title="Payment & Portal Settings"
+                  description="Update JazzCash/Easypaisa/Bank details, 2-day notice, and Admin ID"
+                  onClick={() => navigate('admin-settings')}
+                />
+                <PortalTile
+                  colorClass="bg-[#e6c85a]"
+                  icon={<Mail className="w-9 h-9" />}
+                  title="Gmail Rotation & Email Alerts"
+                  description="Add 6-7 Gmail App Passwords for rotating OTP codes, approval notices, and receipts"
+                  onClick={() => navigate('admin-email')}
+                />
+                <PortalTile
+                  colorClass="bg-[#1aa3b8]"
+                  icon={<FileCheck2 className="w-9 h-9" />}
+                  title="Verify/Re-print Issued Stamp"
+                  description="Verify or Re-print existing Issued Low Denomination Stamp"
+                  onClick={() => navigate('verify')}
+                />
+              </div>
+            </div>
+          ) : page === 'verify' ? (
+            <VerifyStampView lang="en" />
+          ) : (
+            <AdminDashboardView
+              section={adminSection}
+              config={config}
+              lang="en"
+              onConfigUpdated={setConfig}
+              onEmailOtpRequiredChange={setEmailOtpRequired}
+            />
+          )
+        ) : null}
+      </main>
+
+      {/* Footer matching Hh.html (#6e6e6e) */}
+      <footer className="no-print bg-[#6e6e6e] text-white py-6 px-4 sm:px-6 mt-auto">
+        <div className="max-w-[1000px] mx-auto grid grid-cols-1 sm:grid-cols-3 gap-6 text-xs">
+          <div>
+            <b className="block text-sm mb-2">About Us</b>
+            <button
+              type="button"
+              onClick={() => navigate('home')}
+              className="block hover:underline cursor-pointer mb-1"
+            >
+              {config.portalName}
+            </button>
+            <span className="block opacity-90">Private Vendor ID Portal</span>
+          </div>
+          <div>
+            <b className="block text-sm mb-2">Help</b>
+            <button
+              type="button"
+              onClick={() => {
+                setShowPublicVerify(true);
+                navigate('verify');
+              }}
+              className="block hover:underline cursor-pointer mb-1"
+            >
+              Online Stamp Verification
+            </button>
+            {adminSetupRequired && !role && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowPublicVerify(false);
+                  setShowBootstrap(true);
+                }}
+                className="block hover:underline cursor-pointer opacity-85"
+              >
+                Initial System Setup
+              </button>
+            )}
+          </div>
+          <div>
+            <b className="block text-sm mb-2">Contact Us</b>
+            <span className="block opacity-90">{config.contactEmail}</span>
+            <span className="block opacity-90 mt-1">{config.helpline}</span>
+          </div>
+        </div>
+        <div className="text-center text-[11px] opacity-80 mt-5">
+          © {config.portalName} — Private Vendor ID Portal
+        </div>
+      </footer>
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <PortalApp />
+    </ErrorBoundary>
+  );
+}

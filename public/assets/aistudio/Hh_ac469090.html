@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>e-Stamping - Stamp Vendor Management Portal</title>
+<style>
+*{box-sizing:border-box;font-family:Arial,Helvetica,sans-serif}
+body{margin:0;background:#f5f0e6;color:#333}
+a{color:#1a7a3a;text-decoration:none;cursor:pointer}
+/* HEADER - same green as video */
+.topbar{background:#1a7a3a;color:#fff;padding:10px 18px;display:flex;justify-content:space-between;align-items:flex-start}
+.logo{font-size:32px;font-weight:900;line-height:1}
+.logo span{font-size:18px;font-weight:400}
+.logo small{font-size:10px;display:block;font-weight:400;letter-spacing:.3px}
+.top-right{font-size:11px;text-align:right;line-height:1.6}
+.top-right b{font-weight:700}
+.helpline{background:#e8e8e8;font-size:11px;padding:5px 18px}
+.helpline b{color:#000}
+.breadcrumb{padding:10px 18px;font-size:13px}
+h1.title{text-align:center;font-size:24px;font-weight:700;margin:8px 0 20px;color:#222}
+/* DASHBOARD GRID */
+.grid{max-width:1000px;margin:0 auto;padding:0 18px 30px;display:grid;grid-template-columns:1fr 1fr 1fr;gap:22px 30px}
+.card{display:flex;gap:12px;align-items:flex-start;cursor:pointer}
+.circle{width:92px;height:92px;border-radius:50%;flex-shrink:0;display:flex;align-items:center;justify-content:center;font-size:38px;color:#fff;position:relative;box-shadow:0 3px 8px rgba(0,0,0,.15);border:4px solid #fff}
+.circle:after{content:"↗";position:absolute;right:-2px;bottom:2px;background:#f9b233;width:22px;height:22px;border-radius:50%;font-size:12px;display:flex;align-items:center;justify-content:center;color:#000}
+.c1{background:#1da851}.c2{background:#b01e5e}.c3{background:#1aa3b8}
+.c4{background:#3aa8d6}.c5{background:#d9b77c}.c6{background:#e6c85a}.c7{background:#2f9de0}
+.card h3{font-size:13px;margin:4px 0 4px;line-height:1.3}
+.card p{font-size:11px;color:#666;margin:0;line-height:1.4}
+/* PAGES */
+.page{display:none;max-width:900px;margin:0 auto;padding:0 18px 30px;min-height:340px}
+.page.active{display:block}
+.box{background:#fff;border:1px solid #ddd;padding:20px;border-radius:4px}
+label{font-size:13px;display:block;margin:14px 0 6px}
+input,select,textarea{width:100%;padding:10px;border:1px solid #ccc;border-radius:3px;font-size:14px}
+.row{display:flex;gap:16px}.row>div{flex:1}
+.btn{background:#4caf7d;color:#fff;border:0;padding:10px 22px;border-radius:4px;font-weight:700;cursor:pointer;margin-top:14px}
+.btn.green{background:#1a7a3a}.btn.light{background:#5cb85c}
+table{width:100%;border-collapse:collapse;font-size:12px;margin-top:14px}
+th{background:#1a7a3a;color:#fff;padding:9px} td{padding:8px;border-bottom:1px solid #eee}
+.search-box{display:flex;gap:8px;align-items:flex-end}
+.search-box input{flex:1}
+/* FOOTER same as video */
+footer{background:#6e6e6e;color:#fff;padding:22px 18px 10px;margin-top:20px}
+.foot{display:flex;justify-content:space-between;max-width:1000px;margin:0 auto;flex-wrap:wrap;gap:20px}
+.foot b{display:block;margin-bottom:8px;font-size:14px}
+.foot a{color:#fff;font-size:12px;display:block;margin:4px 0}
+.copy{text-align:center;font-size:11px;margin-top:18px;opacity:.8}
+.back{font-size:13px;margin-bottom:10px;display:inline-block}
+@media(max-width:700px){.grid{grid-template-columns:1fr 1fr}.logo{font-size:24px}.row{flex-direction:column}}
+</style>
+</head>
+<body>
+
+<div class="helpline">📞 <b>HELPLINE: (042) 111-22-22-77 (Monday to Saturday 9:00 AM - 5:00 PM)</b></div>
+
+<div class="topbar">
+  <div class="logo">e-Stamping<small>A PROJECT OF BOARD OF REVENUE<br>& PUNJAB LAND RECORDS AUTHORITY</small></div>
+  <div class="top-right">
+    Hello <b>walid-106-ahmed mukhtar</b><br>
+    Change Password<br>User Activity Log<br>Log off
+  </div>
+</div>
+<div class="breadcrumb"><a onclick="showPage('home')">Home</a> <span id="crumb"></span></div>
+
+<!-- ============ HOME / DASHBOARD ============ -->
+<div id="home">
+  <h1 class="title">Stamp Vendor Management Portal</h1>
+  <div class="grid">
+    <div class="card" onclick="showPage('challan32')"><div class="circle c1">🧾</div><div><h3>Generate Challan 32-A</h3><p>Generate Challan Form 32-A for Requesting Re-issuance of Smart Card</p></div></div>
+    <div class="card" onclick="showPage('challan32adh')"><div class="circle c2">🧾</div><div><h3>Generate Challan 32-A (Adhesive Stamp)</h3><p>Generate Challan 32-A to buy Adhesive Stamps Through Treasury</p></div></div>
+    <div class="card" onclick="showPage('reprint')"><div class="circle c3">🔁</div><div><h3>Re-print Challan 32-A</h3><p>Verify or Re-print existing Challan Form 32-A</p></div></div>
+    <div class="card" onclick="showPage('challanLow')"><div class="circle c4">📄</div><div><h3>Generate Challan 32-A (Low Denomination Stamps)</h3><p>Generate Challan 32-A to buy Low Denomination Stamps</p></div></div>
+    <div class="card" onclick="showPage('issue')"><div class="circle c5">📝</div><div><h3>Low Denomination Stamp Issuance</h3><p>Issue Low Denomination Stamps to Citizen</p></div></div>
+    <div class="card" onclick="showPage('reports')"><div class="circle c6">📊</div><div><h3>View Reports</h3><p>View Issued Stamps and Stock Report</p></div></div>
+    <div class="card" onclick="showPage('verify')"><div class="circle c7">🔍</div><div><h3>Verify/Re-print Issued Stamp</h3><p>Verify or Re-print existing Issued Low Denomination Stamp</p></div></div>
+  </div>
+</div>
+
+<!-- ============ VERIFY PAGE ============ -->
+<div id="verify" class="page">
+  <a class="back" onclick="showPage('home')">← Back to Home</a>
+  <h1 class="title">Verify/Re-print Issued Low Denomination Stamp</h1>
+  <div class="box">
+    <label>🔍 Search Stamp Serial</label>
+    <div class="search-box"><input id="serialSearch" placeholder="Enter Stamp Serial e.g. PB-MLT-..."><button class="btn" onclick="doVerify()">🔍 SEARCH</button></div>
+    <div id="verifyResult" style="margin-top:16px;font-size:13px"></div>
+  </div>
+</div>
+
+<!-- ============ REPORTS PAGE ============ -->
+<div id="reports" class="page">
+  <a class="back" onclick="showPage('home')">← Back to Home</a>
+  <h1 class="title">View Reports</h1>
+  <div class="box">
+    <b>📋 View Reports</b><br><br>
+    <label><input type="radio" name="rep" checked onclick="toggleRep('stock')"> Stock Report</label>
+    <label><input type="radio" name="rep" onclick="toggleRep('issue')"> Stamp Issuance Report</label>
+    <div id="stockBox"><h3 style="text-align:center">Stock Report</h3><label>Denomination</label><select><option>All</option><option>100</option><option>200</option><option>300</option><option>500</option><option>1000</option></select><button class="btn">SEARCH</button></div>
+    <div id="issueBox" style="display:none"><h3 style="text-align:center">Stamp Issuance Report</h3>
+      <label><input type="radio" name="f" checked> Apply Date Filters</label>
+      <label><input type="radio" name="f"> Search with CNIC</label>
+      <label><input type="radio" name="f"> Search with Serial</label>
+      <div class="row"><div><label>From Date</label><input type="date" value="2026-12-14"></div><div><label>To Date</label><input type="date" value="2026-12-14"></div></div>
+      <button class="btn" onclick="loadReport()">GET REPORT</button>
+      <div id="reportTable"></div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ ISSUE STAMPS PAGE ============ -->
+<div id="issue" class="page">
+  <a class="back" onclick="showPage('home')">← Back to Home</a>
+  <h1 class="title">Issue Stamps to Citizen</h1>
+  <div class="box">
+    <b>👤 Basic Information</b>
+    <div style="background:#d9ead3;height:18px;border-radius:10px;margin:10px 0"></div>
+    <b>👤 Applicant Through</b><br>
+    <label><input type="radio" name="thru" checked> Self &nbsp; <input type="radio" name="thru"> Agent</label>
+    <b>👤 Applicant Information</b>
+    <div class="row"><div><label>Name</label><input id="appName" placeholder="Name"></div><div><label>CNIC</label><input id="appCnic" placeholder="35202-XXXXXXX-X"></div></div>
+    <div class="row"><div><label>Select Relation</label><select id="rel"><option>Select Relation</option><option>D/O</option><option>S/O</option><option>W/O</option><option>F/O</option><option>Guardian</option></select></div><div><label>Relation Name</label><input placeholder="Relation Name"></div></div>
+    <div class="row"><div><label>Contact</label><input placeholder="0300-XXXXXXX"></div><div><label>Email</label><input placeholder="Email"></div></div>
+    <label>Address</label><textarea rows="2"></textarea>
+    <p style="font-size:11px;color:#666">Note: Please provide a valid CNIC and associated contact number. The information you enter for the first time will be verified and validated by the system.</p>
+    <hr>
+    <b>🧾 Stamp Details</b>
+    <div class="row"><div><label>Purpose - Select Purpose</label><select id="purpose" onchange="fillDenom()">
+      <option value="">Select Purpose</option>
+      <option>AFFIDAVIT - 4</option>
+      <option>PARTNERSHIP - 40(a)</option>
+      <option>TRUST - 64</option>
+      <option>ADMINISTRATION BOND - 2(b)</option>
+      <option>ADOPTION DEED - 3</option>
+      <option>AGREEMENT OR MEMORANDUM OF AN AGREEMENT - 5(ccc)</option>
+      <option>AGREEMENT RELATING TO DEPOSIT OF TITLE DEEDS, PAWN OR PLEDGE - 6</option>
+      <option>APPOINTMENT IN EXECUTION OF A POWER - 7(a)</option>
+      <option>APPRAISEMENT OR VALUATION - 8(a)</option>
+      <option>BILL OF EXCHANGE - 13(b)</option>
+      <option>CUSTOMS BOND - 26</option>
+      <option>POWER OF ATTORNEY - 48</option>
+      <option>PROXY - 52</option>
+      <option>SECURITY BOND OR MORTGAGE DEED - 57(b)</option>
+      <option>TRANSFER - 62(a)</option>
+    </select><br><label><input type="checkbox" id="others"> Others</label></div>
+    <div><label>Denomination</label><input id="denom" value="100" readonly><br><label>Denomination - Select denomination</label><select id="denomSel"><option>Select denomination</option><option>100</option><option>200</option><option>300</option><option>500</option></select></div></div>
+    <div class="row"><div><label>Serial Number - Select serial number</label><select id="serial"><option>Select serial number</option><option>PB-MLT-76922894BF76483F</option><option>PB-MLT-76922894BF76483E</option></select><p style="font-size:11px;color:red">Only top 4 serial numbers will be displayed from the stock.</p></div><div><label>No. Of Stamps</label><input type="number" value="1"></div></div>
+    <label>Reason</label><textarea id="reason" rows="3" placeholder="for mepco"></textarea>
+    <button class="btn" onclick="addStamp()">ADD</button>
+    <div id="selectedTable"></div>
+    <button class="btn green" style="float:right" onclick="alert('NEXT - Preview / Print')">NEXT →</button>
+    <div style="clear:both"></div>
+  </div>
+</div>
+
+<!-- ============ OTHER SIMPLE PAGES ============ -->
+<div id="challan32" class="page"><a class="back" onclick="showPage('home')">← Back</a><h1 class="title">Generate Challan 32-A</h1><div class="box"><p>Generate Challan Form 32-A for Requesting Re-issuance of Smart Card</p><label>CNIC</label><input placeholder="Enter CNIC"><button class="btn">GENERATE CHALLAN</button></div></div>
+<div id="challan32adh" class="page"><a class="back" onclick="showPage('home')">← Back</a><h1 class="title">Generate Challan 32-A (Adhesive Stamp)</h1><div class="box"><p>Generate Challan 32-A to buy Adhesive Stamps Through Treasury</p><label>Amount</label><input placeholder="Enter Amount"><button class="btn">GENERATE CHALLAN</button></div></div>
+<div id="reprint" class="page"><a class="back" onclick="showPage('home')">← Back</a><h1 class="title">Re-print Challan 32-A</h1><div class="box"><label>Challan Number</label><input placeholder="Enter Challan No"><button class="btn">SEARCH & RE-PRINT</button></div></div>
+<div id="challanLow" class="page"><a class="back" onclick="showPage('home')">← Back</a><h1 class="title">Generate Challan 32-A (Low Denomination Stamps)</h1><div class="box"><label>Denomination</label><select><option>100</option><option>200</option><option>300</option></select><button class="btn">GENERATE CHALLAN</button></div></div>
+
+<footer>
+  <div class="foot">
+    <div><b>About Us</b><a>e-Stamping</a><a>Board Of Revenue</a></div>
+    <div><b>Help</b><a>FAQs</a><a>User Guide ( Urdu | English )</a></div>
+    <div><b>Contact Us</b><a>estamp-support@punjab-zameen.gov.pk</a></div>
+  </div>
+  <div class="copy">© Copyrights GOVT 2019, All Rights Reserved.</div>
+</footer>
+
+<script>
+function showPage(id){
+  document.getElementById('home').style.display = id==='home' ? 'block' : 'none';
+  document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
+  if(id!=='home'){ document.getElementById(id).classList.add('active'); }
+  document.getElementById('crumb').innerText = id==='home' ? '' : ' > '+id;
+  window.scrollTo(0,0);
+}
+function toggleRep(t){
+  document.getElementById('stockBox').style.display = t==='stock' ? 'block':'none';
+  document.getElementById('issueBox').style.display = t==='issue' ? 'block':'none';
+}
+function doVerify(){
+  let v=document.getElementById('serialSearch').value || 'PB-MLT-...';
+  document.getElementById('verifyResult').innerHTML = '<b>Result for:</b> '+v+'<br><span style="color:green">✔ Stamp Found - Verified. You can Re-print now.</span><br><button class="btn" onclick="window.print()">🖨 PRINT / RE-PRINT</button>';
+}
+function fillDenom(){
+  let p=document.getElementById('purpose').value;
+  if(p.includes('AFFIDAVIT')) document.getElementById('denom').value='300';
+  else if(p.includes('AGREEMENT OR MEMORANDUM')) document.getElementById('denom').value='100';
+  else document.getElementById('denom').value='100';
+}
+function addStamp(){
+  let pur=document.getElementById('purpose').value || 'AGREEMENT OR MEMORANDUM OF AN AGREEMENT - 5(ccc)';
+  let ser=document.getElementById('serial').value;
+  let rs=document.getElementById('reason').value || 'for mepco';
+  document.getElementById('selectedTable').innerHTML = '<h3>Selected Denominations</h3><table><tr><th>Sr.#</th><th>Serial Number</th><th>Denomination</th><th>Purpose</th><th>Reason</th></tr><tr><td>1</td><td>'+ser+'</td><td>100</td><td>'+pur+'</td><td>'+rs+'</td></tr></table>';
+}
+function loadReport(){
+  document.getElementById('reportTable').innerHTML = '<h3>Selected Data</h3><button class="btn">EXPORT TO PDF</button><table><tr><th>Denomination</th><th>Serial Number</th><th>Purpose</th><th>Person Name</th><th>Person CNIC</th></tr><tr><td>100</td><td>PB-MLT-76922894BF76483F</td><td>AGREEMENT OR MEMORANDUM OF AN AGREEMENT</td><td>Muhammad Haleem S/O Abdul Aziz</td><td>36302-0960184-5</td></tr><tr><td>100</td><td>PB-MLT-76922894BF76483E</td><td>AGREEMENT OR MEMORANDUM OF AN AGREEMENT</td><td>Ghulam Rasool S/O Allah Wasaya</td><td>36304-0777143-1</td></tr></table>';
+}
+</script>
+</body>
+</html>
