@@ -935,6 +935,91 @@ export async function createAndSendPasswordResetOtp(
   return { ok: true, fromEmail: result.fromEmail };
 }
 
+export async function createAndSendRegistrationOtp(
+  db: DbExecutor,
+  cfg: PortalMailConfig,
+  data: {
+    name: string;
+    email: string;
+    cnic: string;
+  },
+): Promise<{ ok: boolean; fromEmail?: string; error?: string }> {
+  const email = String(data.email || '').trim().toLowerCase();
+  if (!email) {
+    return { ok: false, error: 'Enter a valid Gmail / Email address.' };
+  }
+  const subjectKey = `reg:${email}`;
+
+  const recent = await db.queryOne<{ created_at: string }>(
+    `SELECT created_at FROM email_otps WHERE vendor_uid = ? AND purpose = 'vendor_register' ORDER BY created_at DESC LIMIT 1`,
+    [subjectKey],
+  );
+  if (recent?.created_at) {
+    const elapsedMs = Date.now() - new Date(recent.created_at).getTime();
+    if (!Number.isNaN(elapsedMs) && elapsedMs < 25_000) {
+      const waitSec = Math.ceil((25_000 - elapsedMs) / 1000);
+      return { ok: false, error: `Please wait ${waitSec} seconds before requesting a new OTP code.` };
+    }
+  }
+
+  const code = String(crypto.randomInt(100000, 1000000));
+  const id = `otp_${crypto.randomBytes(8).toString('hex')}`;
+  const expiresAt = Date.now() + 10 * 60 * 1000;
+  const nowIso = new Date().toISOString();
+  const codeHash = await hashOtpCode(db, subjectKey, 'vendor_register', code);
+
+  await db.execute(
+    `UPDATE email_otps SET used = 1 WHERE vendor_uid = ? AND purpose = 'vendor_register' AND used = 0`,
+    [subjectKey],
+  );
+
+  await db.execute(
+    `INSERT INTO email_otps (id, vendor_uid, purpose, code_hash, expires_at, attempts, used, created_at)
+     VALUES (?, ?, 'vendor_register', ?, ?, 0, 0, ?)`,
+    [id, subjectKey, codeHash, expiresAt, nowIso],
+  );
+
+  const table = buildRowsTable([
+    ['Applicant Name', data.name],
+    ['CNIC Number', data.cnic],
+    ['Gmail / Email', email],
+    ['Code Validity', '10 Minutes'],
+  ]);
+
+  const html = wrapEmailHtml(
+    cfg,
+    'New Vendor Application Verification Code (OTP)',
+    'Registration OTP',
+    '#1a7a3a',
+    `<p style="font-size:13px;line-height:1.6;">Enter this 6-digit verification code on the portal to verify your Gmail address and confirm your new Private Vendor ID application:</p>
+     <div style="margin:16px 0;padding:14px;background:#eef7f0;border:2px dashed #1a7a3a;border-radius:6px;text-align:center;">
+       <span style="font-family:monospace;font-size:32px;font-weight:900;letter-spacing:8px;color:#14612e;">${escHtml(code)}</span>
+     </div>
+     ${table}
+     <p style="font-size:11px;color:#777;">Do not share this code with anyone. If you did not apply for a Vendor ID, you can ignore this email.</p>`,
+  );
+
+  const text = `${cfg.portalName} New Vendor Registration OTP: ${code}\nValid for 10 minutes.\nApplicant: ${data.name} [${data.cnic}]`;
+
+  const result = await sendRotatedEmail(db, cfg, {
+    templateType: 'vendor_register_otp',
+    toEmail: email,
+    subject: `[${cfg.portalName}] Application Gmail OTP Code: ${code}`,
+    html,
+    text,
+  });
+
+  if (!result.sent) {
+    await db.execute('DELETE FROM email_otps WHERE id = ?', [id]);
+    return {
+      ok: false,
+      error: result.error || 'Could not deliver OTP email. Check Admin Gmail Sender settings.',
+    };
+  }
+
+  return { ok: true, fromEmail: result.fromEmail };
+}
+
 async function verifyAndConsumeOtpByPurpose(
   db: DbExecutor,
   vendorUid: string,
@@ -1005,6 +1090,15 @@ export async function verifyAndConsumePasswordResetOtp(
   rawCode: string,
 ): Promise<{ ok: boolean; error?: string }> {
   return verifyAndConsumeOtpByPurpose(db, vendorUid, 'password_reset', rawCode);
+}
+
+export async function verifyAndConsumeRegistrationOtp(
+  db: DbExecutor,
+  email: string,
+  rawCode: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  return verifyAndConsumeOtpByPurpose(db, `reg:${cleanEmail}`, 'vendor_register', rawCode);
 }
 
 export async function sendTestSenderEmail(

@@ -193,6 +193,13 @@ export function AuthView({
   const [captchaLoading, setCaptchaLoading] = useState(false);
   const [regBusy, setRegBusy] = useState(false);
   const [regError, setRegError] = useState('');
+  const [regStep, setRegStep] = useState<'form' | 'otp' | 'confirm'>('form');
+  const [regOtp, setRegOtp] = useState('');
+  const [regOtpSending, setRegOtpSending] = useState(false);
+  const [regOtpVerifying, setRegOtpVerifying] = useState(false);
+  const [regOtpSentInfo, setRegOtpSentInfo] = useState('');
+  const [regVerificationToken, setRegVerificationToken] = useState('');
+  const [regConfirmAccepted, setRegConfirmAccepted] = useState(false);
   const [submittedApp, setSubmittedApp] = useState<{
     vendorCode: string;
     name: string;
@@ -500,26 +507,121 @@ export function AuthView({
     }
   };
 
-  const handleRegister = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const sendRegistrationOtpRequest = async () => {
     setRegError('');
-
+    setRegOtpSentInfo('');
     if (!photoImage || !cnicFrontImage || !cnicBackImage) {
       setRegError(
         'Please upload all 3 required photos: Applicant Photo, CNIC Front Side, and CNIC Back Side.',
       );
-      return;
+      return false;
     }
     if (regPassword.length < 6) {
       setRegError('Password must be at least 6 characters.');
-      return;
+      return false;
     }
     if (regPassword !== regConfirmPassword) {
       setRegError('Password and Confirm Password do not match.');
-      return;
+      return false;
     }
     if (!captcha?.token || !captchaAnswer.trim()) {
       setRegError('Please enter the CAPTCHA security code.');
+      return false;
+    }
+
+    setRegOtpSending(true);
+    try {
+      const res = await apiFetch<{ ok: boolean; sentTo: string; fromEmail?: string }>(
+        '/api/auth/register/send-otp',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            name: regName.trim(),
+            cnic: regCnic.trim(),
+            phone: regPhone.trim(),
+            email: regEmail.trim(),
+            cityCode: regCity,
+            officeLocation: regOffice.trim(),
+            photoImage,
+            cnicFrontImage,
+            cnicBackImage,
+            password: regPassword,
+            confirmPassword: regConfirmPassword,
+            captchaToken: captcha.token,
+            captchaAnswer: captchaAnswer.trim(),
+          }),
+        },
+      );
+      setRegOtpSentInfo(
+        `6-digit OTP code sent to ${res.sentTo}${res.fromEmail ? ` (via ${res.fromEmail})` : ''}. Valid for 10 minutes.`,
+      );
+      return true;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to send Gmail OTP.';
+      setRegError(msg);
+      if (msg.toLowerCase().includes('captcha')) {
+        void loadCaptcha();
+      }
+      return false;
+    } finally {
+      setRegOtpSending(false);
+    }
+  };
+
+  const handleStartRegisterOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const sent = await sendRegistrationOtpRequest();
+    if (sent) {
+      setRegOtp('');
+      setRegVerificationToken('');
+      setRegConfirmAccepted(false);
+      setRegStep('otp');
+    }
+  };
+
+  const handleVerifyRegisterOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setRegError('');
+    const otpDigits = regOtp.replace(/\D/g, '');
+    if (otpDigits.length !== 6) {
+      setRegError('Please enter the 6-digit OTP code sent to your Gmail.');
+      return;
+    }
+
+    setRegOtpVerifying(true);
+    try {
+      const res = await apiFetch<{ ok: boolean; emailVerificationToken: string }>(
+        '/api/auth/register/verify-otp',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            cnic: regCnic.trim(),
+            email: regEmail.trim(),
+            otp: otpDigits,
+          }),
+        },
+      );
+      setRegVerificationToken(res.emailVerificationToken);
+      setRegConfirmAccepted(false);
+      setRegStep('confirm');
+    } catch (err) {
+      setRegError(err instanceof Error ? err.message : 'OTP verification failed.');
+    } finally {
+      setRegOtpVerifying(false);
+    }
+  };
+
+  const handleRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setRegError('');
+
+    if (!regVerificationToken) {
+      setRegError('Please verify your Gmail OTP first.');
+      setRegStep('otp');
+      return;
+    }
+    if (!regConfirmAccepted) {
+      setRegError('Please check the confirmation box before final submission.');
       return;
     }
 
@@ -545,8 +647,9 @@ export function AuthView({
           cnicBackImage,
           password: regPassword,
           confirmPassword: regConfirmPassword,
-          captchaToken: captcha.token,
+          captchaToken: captcha?.token || '',
           captchaAnswer: captchaAnswer.trim(),
+          emailVerificationToken: regVerificationToken,
         }),
       });
 
@@ -555,6 +658,11 @@ export function AuthView({
         name: res.name,
         email: res.email,
       });
+      setRegStep('form');
+      setRegOtp('');
+      setRegOtpSentInfo('');
+      setRegVerificationToken('');
+      setRegConfirmAccepted(false);
       setRegPassword('');
       setRegConfirmPassword('');
       setCaptchaAnswer('');
@@ -568,7 +676,12 @@ export function AuthView({
 
   const resetApplicationForm = () => {
     setSubmittedApp(null);
+    setRegStep('form');
     setRegError('');
+    setRegOtp('');
+    setRegOtpSentInfo('');
+    setRegVerificationToken('');
+    setRegConfirmAccepted(false);
     setPhotoImage('');
     setCnicFrontImage('');
     setCnicBackImage('');
@@ -1061,15 +1174,204 @@ export function AuthView({
                 </button>
               </div>
             </div>
-          ) : (
+          ) : regStep === 'otp' ? (
+            <form onSubmit={handleVerifyRegisterOtp} className="p-6 space-y-4">
+              <div className="flex items-center justify-between border-b border-neutral-200 pb-3">
+                <div>
+                  <h2 className="text-sm font-bold text-neutral-900">
+                    Step 2 of 3 — Verify Gmail OTP Code
+                  </h2>
+                  <p className="text-[11px] text-neutral-600 mt-0.5">
+                    Enter the 6-digit verification code sent to{' '}
+                    <strong className="font-mono">{regEmail.trim().toLowerCase()}</strong>.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRegStep('form');
+                    setRegError('');
+                    setRegVerificationToken('');
+                  }}
+                  className="inline-flex items-center gap-1 text-xs font-bold text-[#1a7a3a] hover:underline shrink-0 cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  Edit Details
+                </button>
+              </div>
+
+              {regOtpSentInfo && (
+                <div className="bg-emerald-50 border border-emerald-300 rounded p-3 flex items-start gap-2 text-xs font-semibold text-[#1a7a3a]">
+                  <Mail className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{regOtpSentInfo}</span>
+                </div>
+              )}
+
+              <div className="bg-neutral-50 border border-neutral-200 rounded p-4 space-y-3">
+                <label className="block text-xs font-bold text-neutral-900">
+                  Enter 6-Digit Gmail OTP *
+                </label>
+                <div className="flex flex-wrap items-center gap-3">
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    required
+                    maxLength={6}
+                    value={regOtp}
+                    onChange={(e) => setRegOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder="000000"
+                    className="w-48 px-3 py-2.5 text-base font-mono tracking-[0.28em] text-center bg-white border border-emerald-500 rounded focus:outline-none focus:border-[#1a7a3a]"
+                  />
+                  <button
+                    type="button"
+                    disabled={regOtpSending || regOtpVerifying}
+                    onClick={() => void sendRegistrationOtpRequest()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-bold text-[#1a7a3a] bg-white border border-[#1a7a3a] rounded hover:bg-emerald-50 disabled:opacity-50 cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${regOtpSending ? 'animate-spin' : ''}`} />
+                    {regOtpSending ? 'Resending...' : 'Resend OTP'}
+                  </button>
+                </div>
+              </div>
+
+              {regError && <p className="text-xs text-red-700 font-semibold">{regError}</p>}
+
+              <button
+                type="submit"
+                disabled={regOtpVerifying}
+                className="w-full py-2.5 px-4 text-sm font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] disabled:opacity-50 transition-colors cursor-pointer"
+              >
+                {regOtpVerifying
+                  ? 'Verifying Gmail OTP...'
+                  : 'Verify OTP & Open Final Confirmation'}
+              </button>
+            </form>
+          ) : regStep === 'confirm' ? (
             <form onSubmit={handleRegister} className="p-6 space-y-4">
+              <div className="flex items-center justify-between border-b border-neutral-200 pb-3">
+                <div>
+                  <h2 className="text-sm font-bold text-neutral-900">
+                    Step 3 of 3 — Confirm &amp; Submit Application
+                  </h2>
+                  <p className="text-[11px] text-neutral-600 mt-0.5">
+                    Your Gmail OTP is verified. Review all details below and confirm to submit.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRegStep('form');
+                    setRegError('');
+                    setRegOtp('');
+                    setRegVerificationToken('');
+                  }}
+                  className="inline-flex items-center gap-1 text-xs font-bold text-[#1a7a3a] hover:underline shrink-0 cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  Edit Details
+                </button>
+              </div>
+
+              <div className="bg-emerald-50 border border-emerald-300 rounded p-3 flex items-center gap-2 text-xs font-bold text-[#14532d]">
+                <CheckCircle2 className="w-4 h-4 text-[#1a7a3a] shrink-0" />
+                <span>Gmail Verified via OTP: {regEmail.trim().toLowerCase()}</span>
+              </div>
+
+              <div className="bg-neutral-50 border border-neutral-200 rounded p-4 space-y-3 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <span className="text-neutral-500 block">Applicant Full Name</span>
+                    <strong className="text-neutral-900">{regName.trim()}</strong>
+                  </div>
+                  <div>
+                    <span className="text-neutral-500 block">CNIC Number</span>
+                    <strong className="font-mono text-neutral-900">{regCnic.trim()}</strong>
+                  </div>
+                  <div>
+                    <span className="text-neutral-500 block">Mobile Phone Number</span>
+                    <strong className="font-mono text-neutral-900">{regPhone.trim()}</strong>
+                  </div>
+                  <div>
+                    <span className="text-neutral-500 block">Verified Gmail</span>
+                    <strong className="font-mono text-neutral-900">
+                      {regEmail.trim().toLowerCase()}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-neutral-500 block">City / District</span>
+                    <strong className="text-neutral-900">
+                      {CITY_CODES.find((c) => c.code === regCity)?.label || regCity}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-neutral-500 block">Office / Tehsil Location</span>
+                    <strong className="text-neutral-900">{regOffice.trim()}</strong>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 pt-2 border-t border-neutral-200">
+                  <div>
+                    <span className="text-[10px] text-neutral-500 block mb-1">Applicant Photo</span>
+                    <img
+                      src={photoImage}
+                      alt="Applicant"
+                      className="w-full h-16 object-cover rounded border border-neutral-300 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-neutral-500 block mb-1">CNIC Front</span>
+                    <img
+                      src={cnicFrontImage}
+                      alt="CNIC Front"
+                      className="w-full h-16 object-cover rounded border border-neutral-300 bg-white"
+                    />
+                  </div>
+                  <div>
+                    <span className="text-[10px] text-neutral-500 block mb-1">CNIC Back</span>
+                    <img
+                      src={cnicBackImage}
+                      alt="CNIC Back"
+                      className="w-full h-16 object-cover rounded border border-neutral-300 bg-white"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <label className="flex items-start gap-2.5 bg-amber-50 border border-amber-300 rounded p-3 text-xs text-amber-950 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={regConfirmAccepted}
+                  onChange={(e) => setRegConfirmAccepted(e.target.checked)}
+                  className="mt-0.5 accent-[#1a7a3a] cursor-pointer"
+                />
+                <span>
+                  <strong>Final Confirmation:</strong> I confirm that all application details and
+                  uploaded photos are genuine and accurate. Submit my Private Vendor ID application
+                  for Administrator approval.
+                </span>
+              </label>
+
+              {regError && <p className="text-xs text-red-700 font-semibold">{regError}</p>}
+
+              <button
+                type="submit"
+                disabled={regBusy || !regConfirmAccepted}
+                className="w-full py-2.5 px-4 text-sm font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] disabled:opacity-50 transition-colors cursor-pointer"
+              >
+                {regBusy
+                  ? 'Submitting Application...'
+                  : 'Confirm & Submit Private ID Application'}
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleStartRegisterOtp} className="p-6 space-y-4">
               <div className="flex items-start gap-2.5 bg-emerald-50/70 border border-emerald-200 rounded p-3 text-xs text-neutral-800">
                 <ShieldCheck className="w-4 h-4 text-[#1a7a3a] shrink-0 mt-0.5" />
                 <span>
-                  Complete this <strong>Private Vendor ID Application</strong>. All fields,
-                  including your <strong>Gmail address</strong>, <strong>3 verification photos</strong>,
-                  and <strong>CAPTCHA</strong>, are submitted to the Administrator for approval before
-                  your ID becomes active.
+                  Complete this <strong>Private Vendor ID Application</strong>. When you continue,
+                  a <strong>6-digit OTP code</strong> will be sent to your{' '}
+                  <strong>Gmail address</strong>, followed by a confirmation screen before final
+                  submission.
                 </span>
               </div>
 
@@ -1346,12 +1648,12 @@ export function AuthView({
 
               <button
                 type="submit"
-                disabled={regBusy || passwordMismatch}
+                disabled={regOtpSending || passwordMismatch}
                 className="w-full py-2.5 px-4 text-sm font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] disabled:opacity-50 transition-colors cursor-pointer"
               >
-                {regBusy
-                  ? 'Submitting Application...'
-                  : 'Submit Private ID Application for Approval'}
+                {regOtpSending
+                  ? 'Sending Gmail OTP...'
+                  : 'Continue & Send Gmail OTP'}
               </button>
             </form>
           )}

@@ -12,6 +12,7 @@ import {
   countActiveEmailSenders,
   createAndSendPasswordResetOtp,
   createAndSendProfileOtp,
+  createAndSendRegistrationOtp,
   createAndSendStampOtp,
   hasAnyConfiguredEmailSender,
   listEmailLogs,
@@ -28,6 +29,7 @@ import {
   upsertEmailSender,
   verifyAndConsumePasswordResetOtp,
   verifyAndConsumeProfileOtp,
+  verifyAndConsumeRegistrationOtp,
   verifyAndConsumeStampOtp,
 } from './mailer.ts';
 
@@ -374,7 +376,7 @@ async function buildApiApp(): Promise<express.Express> {
     for (let i = 0; i < 5; i++) {
       code += alphabet[crypto.randomInt(0, alphabet.length)];
     }
-    const exp = Date.now() + 10 * 60 * 1000;
+    const exp = Date.now() + 25 * 60 * 1000;
     const payload = Buffer.from(JSON.stringify({ code, exp }), 'utf8').toString('base64url');
     const sig = crypto
       .createHmac('sha256', SESSION_SECRET)
@@ -400,6 +402,48 @@ async function buildApiApp(): Promise<express.Express> {
     </svg>`;
     const svgDataUrl = `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`;
     return { token, svgDataUrl };
+  }
+
+  function signRegEmailVerificationToken(email: string, normalizedCnic: string): string {
+    const exp = Date.now() + 20 * 60 * 1000;
+    const payload = Buffer.from(
+      JSON.stringify({ email, cnic: normalizedCnic, exp }),
+      'utf8',
+    ).toString('base64url');
+    const sig = crypto
+      .createHmac('sha256', SESSION_SECRET)
+      .update(`regv:${payload}`)
+      .digest('base64url');
+    return `${payload}.${sig}`;
+  }
+
+  function verifyRegEmailVerificationToken(
+    token: string,
+    email: string,
+    normalizedCnic: string,
+  ): boolean {
+    if (!token || !email || !normalizedCnic) return false;
+    const parts = token.split('.');
+    if (parts.length !== 2) return false;
+    const [payload, sig] = parts;
+    const expectedSig = crypto
+      .createHmac('sha256', SESSION_SECRET)
+      .update(`regv:${payload}`)
+      .digest('base64url');
+    const a = Buffer.from(sig, 'utf8');
+    const b = Buffer.from(expectedSig, 'utf8');
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return false;
+    try {
+      const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+        email: string;
+        cnic: string;
+        exp: number;
+      };
+      if (!parsed.exp || Date.now() > parsed.exp) return false;
+      return parsed.email === email && parsed.cnic === normalizedCnic;
+    } catch {
+      return false;
+    }
   }
 
   function verifyCaptchaChallenge(token: string, answer: string): boolean {
@@ -1202,7 +1246,159 @@ async function buildApiApp(): Promise<express.Express> {
     }),
   );
 
-  // Vendor Application / Registration
+  // Vendor Application / Registration (Step 1: Send Gmail OTP, Step 2: Verify OTP, Step 3: Confirm & Submit)
+  app.post(
+    '/api/auth/register/send-otp',
+    wrap(async (req, res) => {
+      const cnicRaw = String(req.body?.cnic || '');
+      const password = String(req.body?.password || '');
+      const confirmPassword = String(req.body?.confirmPassword || '');
+      const name = String(req.body?.name || '').trim();
+      const email = String(req.body?.email || '').trim().toLowerCase();
+      const phone = String(req.body?.phone || '').trim();
+      const officeLocation = String(req.body?.officeLocation || 'Tehsil Office').trim();
+      const captchaToken = String(req.body?.captchaToken || '');
+      const captchaAnswer = String(req.body?.captchaAnswer || '');
+
+      if (!verifyCaptchaChallenge(captchaToken, captchaAnswer)) {
+        res.status(400).json({ error: 'Incorrect or expired CAPTCHA code. Please try again.' });
+        return;
+      }
+
+      const normalized = normalizeId(cnicRaw);
+      if (normalized.length !== 13 && (normalized.length < 7 || normalized.length > 20)) {
+        res.status(400).json({ error: 'Enter a valid 13-digit CNIC number.' });
+        return;
+      }
+      if (await matchesAdminSecret(normalized)) {
+        res.status(400).json({ error: 'Cannot register with this ID number.' });
+        return;
+      }
+      if (name.length < 2 || name.length > 100) {
+        res.status(400).json({ error: 'Enter your full name.' });
+        return;
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 120) {
+        res.status(400).json({ error: 'Enter a valid Gmail / Email address.' });
+        return;
+      }
+      if (officeLocation.length < 2) {
+        res.status(400).json({ error: 'Enter your office or tehsil location.' });
+        return;
+      }
+      const phoneNorm = normalizePhoneDigits(phone);
+      if (phoneNorm.length < 10) {
+        res.status(400).json({ error: 'Enter a valid mobile phone number.' });
+        return;
+      }
+      if (password.length < 6) {
+        res.status(400).json({ error: 'Password must be at least 6 characters.' });
+        return;
+      }
+      if (password !== confirmPassword) {
+        res.status(400).json({ error: 'Password and Confirm Password do not match.' });
+        return;
+      }
+
+      try {
+        const p1 = validateImageDataUrl(req.body?.photoImage, 'Applicant Photo');
+        const p2 = validateImageDataUrl(req.body?.cnicFrontImage, 'CNIC Front Photo');
+        const p3 = validateImageDataUrl(req.body?.cnicBackImage, 'CNIC Back Photo');
+        if (!p1 || !p2 || !p3) {
+          res.status(400).json({
+            error: 'Please upload all 3 required photos: Applicant Photo, CNIC Front, and CNIC Back.',
+          });
+          return;
+        }
+      } catch (err) {
+        res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid photo upload.' });
+        return;
+      }
+
+      const activeCnic = await db.queryOne(
+        "SELECT uid FROM vendors WHERE cnic = ? AND status != 'rejected'",
+        [normalized],
+      );
+      if (activeCnic) {
+        res.status(409).json({
+          error: 'This CNIC number is already added on an existing or pending ID.',
+        });
+        return;
+      }
+
+      const activeEmail = await db.queryOne(
+        "SELECT uid FROM vendors WHERE LOWER(email) = ? AND status != 'rejected'",
+        [email],
+      );
+      if (activeEmail) {
+        res.status(409).json({
+          error: 'This Gmail / Email address is already added on an existing or pending ID.',
+        });
+        return;
+      }
+
+      const activePhone = await db.queryOne(
+        "SELECT uid FROM vendors WHERE phone_norm = ? AND status != 'rejected'",
+        [phoneNorm],
+      );
+      if (activePhone) {
+        res.status(409).json({
+          error: 'This phone number is already added on an existing or pending ID.',
+        });
+        return;
+      }
+
+      if (!(await hasAnyConfiguredEmailSender(db))) {
+        res.status(400).json({
+          error:
+            'Cannot send Gmail OTP: Admin has not configured an active Gmail Sender account in Gmail Rotation & Email Alerts yet.',
+        });
+        return;
+      }
+
+      const cfg = await getPortalConfig();
+      const result = await createAndSendRegistrationOtp(db, cfg, {
+        name,
+        email,
+        cnic: formatCnicDisplay(cnicRaw),
+      });
+      if (!result.ok) {
+        res.status(400).json({ error: result.error || 'Failed to send Gmail OTP.' });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        sentTo: email,
+        fromEmail: result.fromEmail,
+      });
+    }),
+  );
+
+  app.post(
+    '/api/auth/register/verify-otp',
+    wrap(async (req, res) => {
+      const cnicRaw = String(req.body?.cnic || '');
+      const email = String(req.body?.email || '').trim().toLowerCase();
+      const otp = String(req.body?.otp || '');
+      const normalized = normalizeId(cnicRaw);
+
+      if (normalized.length < 7 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        res.status(400).json({ error: 'Valid CNIC number and Gmail address are required.' });
+        return;
+      }
+
+      const otpCheck = await verifyAndConsumeRegistrationOtp(db, email, otp);
+      if (!otpCheck.ok) {
+        res.status(400).json({ error: otpCheck.error || 'Invalid Gmail OTP verification code.' });
+        return;
+      }
+
+      const emailVerificationToken = signRegEmailVerificationToken(email, normalized);
+      res.json({ ok: true, emailVerificationToken });
+    }),
+  );
+
   app.post(
     '/api/auth/register',
     wrap(async (req, res) => {
@@ -1216,6 +1412,7 @@ async function buildApiApp(): Promise<express.Express> {
       const officeLocation = String(req.body?.officeLocation || 'Tehsil Office').trim();
       const captchaToken = String(req.body?.captchaToken || '');
       const captchaAnswer = String(req.body?.captchaAnswer || '');
+      const emailVerificationToken = String(req.body?.emailVerificationToken || '');
 
       if (!verifyCaptchaChallenge(captchaToken, captchaAnswer)) {
         res.status(400).json({ error: 'Incorrect or expired CAPTCHA code. Please try again.' });
@@ -1225,6 +1422,12 @@ async function buildApiApp(): Promise<express.Express> {
       const normalized = normalizeId(cnicRaw);
       if (normalized.length !== 13 && (normalized.length < 7 || normalized.length > 20)) {
         res.status(400).json({ error: 'Enter a valid 13-digit CNIC number.' });
+        return;
+      }
+      if (!verifyRegEmailVerificationToken(emailVerificationToken, email, normalized)) {
+        res.status(400).json({
+          error: 'Gmail OTP verification is required before submitting your application.',
+        });
         return;
       }
       if (await matchesAdminSecret(normalized)) {
