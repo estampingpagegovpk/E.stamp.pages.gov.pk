@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
-import type { DatabaseSync } from 'node:sqlite';
 import nodemailer from 'nodemailer';
+import type { DbExecutor } from './db.ts';
 
 export interface SafeEmailSender {
   id: string;
@@ -37,71 +37,30 @@ export interface PortalMailConfig {
   requireStampEmailOtp?: boolean;
 }
 
-export function initMailerTables(db: DatabaseSync) {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS email_senders (
-      id TEXT PRIMARY KEY,
-      label TEXT NOT NULL DEFAULT '',
-      email TEXT UNIQUE NOT NULL,
-      smtp_host TEXT NOT NULL DEFAULT 'smtp.gmail.com',
-      smtp_port INTEGER NOT NULL DEFAULT 465,
-      smtp_user TEXT NOT NULL,
-      app_password_enc TEXT NOT NULL,
-      daily_limit INTEGER NOT NULL DEFAULT 450,
-      sent_today INTEGER NOT NULL DEFAULT 0,
-      total_sent INTEGER NOT NULL DEFAULT 0,
-      last_sent_date TEXT NOT NULL DEFAULT '',
-      last_error TEXT NOT NULL DEFAULT '',
-      last_used_at TEXT NOT NULL DEFAULT '',
-      enabled INTEGER NOT NULL DEFAULT 1,
-      created_at TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS email_logs (
-      id TEXT PRIMARY KEY,
-      template_type TEXT NOT NULL,
-      to_email TEXT NOT NULL,
-      from_email TEXT NOT NULL,
-      subject TEXT NOT NULL,
-      status TEXT NOT NULL,
-      error_message TEXT NOT NULL DEFAULT '',
-      created_at TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS email_otps (
-      id TEXT PRIMARY KEY,
-      vendor_uid TEXT NOT NULL,
-      purpose TEXT NOT NULL,
-      code_hash TEXT NOT NULL,
-      expires_at INTEGER NOT NULL,
-      attempts INTEGER NOT NULL DEFAULT 0,
-      used INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT NOT NULL
-    );
-  `);
-}
-
 function getTodayPktDate(): string {
   return new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
-function getMailerKey(db: DatabaseSync): Buffer {
+async function getMailerKey(db: DbExecutor): Promise<Buffer> {
   const envRaw = process.env.EMAIL_ENCRYPTION_KEY || process.env.SESSION_SECRET || '';
   if (envRaw.trim().length >= 8) {
     return crypto.createHash('sha256').update(envRaw.trim()).digest();
   }
-  const row = db
-    .prepare('SELECT value FROM settings WHERE key = ?')
-    .get('mailer_wrap_key') as { value: string } | undefined;
+  const row = await db.queryOne<{ value: string }>('SELECT value FROM settings WHERE key = ?', [
+    'mailer_wrap_key',
+  ]);
   if (row?.value) {
     return crypto.createHash('sha256').update(row.value).digest();
   }
   const generated = crypto.randomBytes(32).toString('hex');
-  db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(
-    'mailer_wrap_key',
-    generated,
+  await db.execute(
+    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING',
+    ['mailer_wrap_key', generated],
   );
-  return crypto.createHash('sha256').update(generated).digest();
+  const reread = await db.queryOne<{ value: string }>('SELECT value FROM settings WHERE key = ?', [
+    'mailer_wrap_key',
+  ]);
+  return crypto.createHash('sha256').update(reread?.value || generated).digest();
 }
 
 function encryptSecret(plain: string, key: Buffer): string {
@@ -144,18 +103,19 @@ export function validateSmtpHost(rawHost: string): string {
   return host;
 }
 
-export function syncDailyCounters(db: DatabaseSync) {
+export async function syncDailyCounters(db: DbExecutor): Promise<void> {
   const today = getTodayPktDate();
-  db.prepare(
+  await db.execute(
     `UPDATE email_senders SET sent_today = 0, last_sent_date = ? WHERE last_sent_date != ?`,
-  ).run(today, today);
+    [today, today],
+  );
 }
 
-export function listSafeSenders(db: DatabaseSync): SafeEmailSender[] {
-  syncDailyCounters(db);
-  const rows = db
-    .prepare('SELECT * FROM email_senders ORDER BY created_at ASC')
-    .all() as Record<string, unknown>[];
+export async function listSafeSenders(db: DbExecutor): Promise<SafeEmailSender[]> {
+  await syncDailyCounters(db);
+  const rows = await db.queryAll<Record<string, unknown>>(
+    'SELECT * FROM email_senders ORDER BY created_at ASC',
+  );
   return rows.map((r) => ({
     id: String(r.id),
     label: String(r.label || ''),
@@ -174,10 +134,11 @@ export function listSafeSenders(db: DatabaseSync): SafeEmailSender[] {
   }));
 }
 
-export function listEmailLogs(db: DatabaseSync, limit = 60): SafeEmailLog[] {
-  const rows = db
-    .prepare('SELECT * FROM email_logs ORDER BY created_at DESC LIMIT ?')
-    .all(limit) as Record<string, unknown>[];
+export async function listEmailLogs(db: DbExecutor, limit = 60): Promise<SafeEmailLog[]> {
+  const rows = await db.queryAll<Record<string, unknown>>(
+    'SELECT * FROM email_logs ORDER BY created_at DESC LIMIT ?',
+    [limit],
+  );
   return rows.map((r) => ({
     id: String(r.id),
     templateType: String(r.template_type),
@@ -190,25 +151,23 @@ export function listEmailLogs(db: DatabaseSync, limit = 60): SafeEmailLog[] {
   }));
 }
 
-export function countActiveEmailSenders(db: DatabaseSync): number {
-  syncDailyCounters(db);
-  const row = db
-    .prepare(
-      'SELECT COUNT(*) AS cnt FROM email_senders WHERE enabled = 1 AND sent_today < daily_limit',
-    )
-    .get() as { cnt: number } | undefined;
+export async function countActiveEmailSenders(db: DbExecutor): Promise<number> {
+  await syncDailyCounters(db);
+  const row = await db.queryOne<{ cnt: number | string }>(
+    'SELECT COUNT(*) AS cnt FROM email_senders WHERE enabled = 1 AND sent_today < daily_limit',
+  );
   return Number(row?.cnt) || 0;
 }
 
-export function hasAnyConfiguredEmailSender(db: DatabaseSync): boolean {
-  const row = db
-    .prepare('SELECT COUNT(*) AS cnt FROM email_senders WHERE enabled = 1')
-    .get() as { cnt: number } | undefined;
+export async function hasAnyConfiguredEmailSender(db: DbExecutor): Promise<boolean> {
+  const row = await db.queryOne<{ cnt: number | string }>(
+    'SELECT COUNT(*) AS cnt FROM email_senders WHERE enabled = 1',
+  );
   return (Number(row?.cnt) || 0) > 0;
 }
 
-export function upsertEmailSender(
-  db: DatabaseSync,
+export async function upsertEmailSender(
+  db: DbExecutor,
   input: {
     label: string;
     email: string;
@@ -218,7 +177,7 @@ export function upsertEmailSender(
     smtpUser?: string;
     dailyLimit?: number;
   },
-): SafeEmailSender {
+): Promise<SafeEmailSender> {
   const email = String(input.email || '').trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 120) {
     throw new Error('Enter a valid Gmail / Email address.');
@@ -231,60 +190,51 @@ export function upsertEmailSender(
 
   // Google App Passwords often come formatted as "abcd efgh ijkl mnop" — strip spaces when smtp.gmail.com
   const rawPass = String(input.appPassword || '').trim();
-  const cleanPass =
-    smtpHost === 'smtp.gmail.com' ? rawPass.replace(/\s+/g, '') : rawPass;
+  const cleanPass = smtpHost === 'smtp.gmail.com' ? rawPass.replace(/\s+/g, '') : rawPass;
   if (cleanPass.length < 8 || cleanPass.length > 200) {
-    throw new Error(
-      'Enter a valid 16-character Google App Password (or SMTP password).',
-    );
+    throw new Error('Enter a valid 16-character Google App Password (or SMTP password).');
   }
 
   const dailyLimit = Math.max(10, Math.min(5000, Math.floor(Number(input.dailyLimit) || 450)));
-  const existingCountRow = db
-    .prepare('SELECT COUNT(*) AS cnt FROM email_senders')
-    .get() as { cnt: number };
+  const existingCountRow = await db.queryOne<{ cnt: number | string }>(
+    'SELECT COUNT(*) AS cnt FROM email_senders',
+  );
   const label =
     String(input.label || '').trim().slice(0, 50) ||
     `Gmail #${(Number(existingCountRow?.cnt) || 0) + 1}`;
 
-  const key = getMailerKey(db);
+  const key = await getMailerKey(db);
   const encrypted = encryptSecret(cleanPass, key);
   const now = new Date().toISOString();
   const today = getTodayPktDate();
 
-  const existing = db
-    .prepare('SELECT id FROM email_senders WHERE LOWER(email) = ?')
-    .get(email) as { id: string } | undefined;
+  const existing = await db.queryOne<{ id: string }>(
+    'SELECT id FROM email_senders WHERE LOWER(email) = ?',
+    [email],
+  );
 
   if (existing) {
-    db.prepare(
+    await db.execute(
       `UPDATE email_senders
        SET label = ?, smtp_host = ?, smtp_port = ?, smtp_user = ?, app_password_enc = ?,
            daily_limit = ?, last_error = '', enabled = 1
        WHERE id = ?`,
-    ).run(label, smtpHost, smtpPort, smtpUser, encrypted, dailyLimit, existing.id);
-    return listSafeSenders(db).find((s) => s.id === existing.id)!;
+      [label, smtpHost, smtpPort, smtpUser, encrypted, dailyLimit, existing.id],
+    );
+    const list = await listSafeSenders(db);
+    return list.find((s) => s.id === existing.id)!;
   }
 
   const id = `snd_${crypto.randomBytes(6).toString('hex')}`;
-  db.prepare(
+  await db.execute(
     `INSERT INTO email_senders (
       id, label, email, smtp_host, smtp_port, smtp_user, app_password_enc,
       daily_limit, sent_today, total_sent, last_sent_date, last_error, last_used_at, enabled, created_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, '', '', 1, ?)`,
-  ).run(
-    id,
-    label,
-    email,
-    smtpHost,
-    smtpPort,
-    smtpUser,
-    encrypted,
-    dailyLimit,
-    today,
-    now,
+    [id, label, email, smtpHost, smtpPort, smtpUser, encrypted, dailyLimit, today, now],
   );
-  return listSafeSenders(db).find((s) => s.id === id)!;
+  const list = await listSafeSenders(db);
+  return list.find((s) => s.id === id)!;
 }
 
 function escHtml(val: unknown): string {
@@ -350,7 +300,7 @@ export interface SendMailResult {
 }
 
 export async function sendRotatedEmail(
-  db: DatabaseSync,
+  db: DbExecutor,
   cfg: PortalMailConfig,
   params: {
     templateType: string;
@@ -366,21 +316,20 @@ export async function sendRotatedEmail(
     return { sent: false, skipped: true, error: 'Recipient email is missing or invalid.' };
   }
 
-  syncDailyCounters(db);
+  await syncDailyCounters(db);
   const today = getTodayPktDate();
-  const key = getMailerKey(db);
+  const key = await getMailerKey(db);
 
   const senders = params.specificSenderId
-    ? (db
-        .prepare('SELECT * FROM email_senders WHERE id = ?')
-        .all(params.specificSenderId) as Record<string, unknown>[])
-    : (db
-        .prepare(
-          `SELECT * FROM email_senders
-           WHERE enabled = 1 AND sent_today < daily_limit
-           ORDER BY last_used_at ASC, created_at ASC`,
-        )
-        .all() as Record<string, unknown>[]);
+    ? await db.queryAll<Record<string, unknown>>(
+        'SELECT * FROM email_senders WHERE id = ?',
+        [params.specificSenderId],
+      )
+    : await db.queryAll<Record<string, unknown>>(
+        `SELECT * FROM email_senders
+         WHERE enabled = 1 AND sent_today < daily_limit
+         ORDER BY last_used_at ASC, created_at ASC`,
+      );
 
   if (senders.length === 0) {
     return {
@@ -424,43 +373,48 @@ export async function sendRotatedEmail(
         html: params.html,
       });
 
-      db.prepare(
+      await db.execute(
         `UPDATE email_senders
          SET sent_today = sent_today + 1, total_sent = total_sent + 1,
              last_sent_date = ?, last_used_at = ?, last_error = ''
          WHERE id = ?`,
-      ).run(today, nowIso, senderId);
+        [today, nowIso, senderId],
+      );
 
-      db.prepare(
+      await db.execute(
         `INSERT INTO email_logs (id, template_type, to_email, from_email, subject, status, error_message, created_at)
          VALUES (?, ?, ?, ?, ?, 'sent', '', ?)`,
-      ).run(
-        `log_${crypto.randomBytes(6).toString('hex')}`,
-        params.templateType,
-        toEmail,
-        senderEmail,
-        params.subject.slice(0, 160),
-        nowIso,
+        [
+          `log_${crypto.randomBytes(6).toString('hex')}`,
+          params.templateType,
+          toEmail,
+          senderEmail,
+          params.subject.slice(0, 160),
+          nowIso,
+        ],
       );
 
       return { sent: true, fromEmail: senderEmail, senderLabel };
     } catch (err) {
       lastErrMsg = err instanceof Error ? err.message : 'SMTP delivery error';
-      db.prepare(
-        `UPDATE email_senders SET last_error = ?, last_used_at = ? WHERE id = ?`,
-      ).run(lastErrMsg.slice(0, 240), nowIso, senderId);
-
-      db.prepare(
-        `INSERT INTO email_logs (id, template_type, to_email, from_email, subject, status, error_message, created_at)
-         VALUES (?, ?, ?, ?, ?, 'failed', ?, ?)`,
-      ).run(
-        `log_${crypto.randomBytes(6).toString('hex')}`,
-        params.templateType,
-        toEmail,
-        senderEmail,
-        params.subject.slice(0, 160),
+      await db.execute(`UPDATE email_senders SET last_error = ?, last_used_at = ? WHERE id = ?`, [
         lastErrMsg.slice(0, 240),
         nowIso,
+        senderId,
+      ]);
+
+      await db.execute(
+        `INSERT INTO email_logs (id, template_type, to_email, from_email, subject, status, error_message, created_at)
+         VALUES (?, ?, ?, ?, ?, 'failed', ?, ?)`,
+        [
+          `log_${crypto.randomBytes(6).toString('hex')}`,
+          params.templateType,
+          toEmail,
+          senderEmail,
+          params.subject.slice(0, 160),
+          lastErrMsg.slice(0, 240),
+          nowIso,
+        ],
       );
     }
   }
@@ -471,7 +425,7 @@ export async function sendRotatedEmail(
 /* -------------------- Built-in Email Templates -------------------- */
 
 export async function notifyApplicationSubmitted(
-  db: DatabaseSync,
+  db: DbExecutor,
   cfg: PortalMailConfig,
   data: { name: string; email: string; cnic: string; vendorCode: string; officeLocation: string },
 ) {
@@ -500,9 +454,16 @@ export async function notifyApplicationSubmitted(
 }
 
 export async function notifyVendorApproved(
-  db: DatabaseSync,
+  db: DbExecutor,
   cfg: PortalMailConfig,
-  data: { name: string; email: string; cnic: string; vendorCode: string; officeLocation: string; adminNote?: string },
+  data: {
+    name: string;
+    email: string;
+    cnic: string;
+    vendorCode: string;
+    officeLocation: string;
+    adminNote?: string;
+  },
 ) {
   const table = buildRowsTable([
     ['Vendor Name', data.name],
@@ -530,7 +491,7 @@ export async function notifyVendorApproved(
 }
 
 export async function notifyVendorRejected(
-  db: DatabaseSync,
+  db: DbExecutor,
   cfg: PortalMailConfig,
   data: { name: string; email: string; cnic: string; reason: string },
 ) {
@@ -558,7 +519,7 @@ export async function notifyVendorRejected(
 }
 
 export async function notifyChallanApproved(
-  db: DatabaseSync,
+  db: DbExecutor,
   cfg: PortalMailConfig,
   data: {
     vendorName: string;
@@ -605,7 +566,7 @@ export async function notifyChallanApproved(
 }
 
 export async function notifyChallanRejected(
-  db: DatabaseSync,
+  db: DbExecutor,
   cfg: PortalMailConfig,
   data: {
     vendorName: string;
@@ -640,7 +601,7 @@ export async function notifyChallanRejected(
 }
 
 export async function notifyStampIssued(
-  db: DatabaseSync,
+  db: DbExecutor,
   cfg: PortalMailConfig,
   data: {
     toEmail: string;
@@ -686,8 +647,8 @@ export async function notifyStampIssued(
 
 /* -------------------- Stamp Issuance 6-Digit Email OTP -------------------- */
 
-function hashOtpCode(db: DatabaseSync, vendorUid: string, code: string): string {
-  const key = getMailerKey(db);
+async function hashOtpCode(db: DbExecutor, vendorUid: string, code: string): Promise<string> {
+  const key = await getMailerKey(db);
   return crypto
     .createHmac('sha256', key)
     .update(`otp:${vendorUid}:${code}`)
@@ -695,7 +656,7 @@ function hashOtpCode(db: DatabaseSync, vendorUid: string, code: string): string 
 }
 
 export async function createAndSendStampOtp(
-  db: DatabaseSync,
+  db: DbExecutor,
   cfg: PortalMailConfig,
   data: {
     vendorUid: string;
@@ -710,16 +671,16 @@ export async function createAndSendStampOtp(
   if (!data.vendorEmail) {
     return {
       ok: false,
-      error: 'No Gmail address is saved on your Vendor profile. Please add your Gmail in Profile & Password first.',
+      error:
+        'No Gmail address is saved on your Vendor profile. Please add your Gmail in Profile & Password first.',
     };
   }
 
   // Cooldown: prevent accidental rapid re-sends within 25 seconds
-  const recent = db
-    .prepare(
-      `SELECT created_at FROM email_otps WHERE vendor_uid = ? AND purpose = 'stamp_issue' ORDER BY created_at DESC LIMIT 1`,
-    )
-    .get(data.vendorUid) as { created_at: string } | undefined;
+  const recent = await db.queryOne<{ created_at: string }>(
+    `SELECT created_at FROM email_otps WHERE vendor_uid = ? AND purpose = 'stamp_issue' ORDER BY created_at DESC LIMIT 1`,
+    [data.vendorUid],
+  );
   if (recent?.created_at) {
     const elapsedMs = Date.now() - new Date(recent.created_at).getTime();
     if (!Number.isNaN(elapsedMs) && elapsedMs < 25_000) {
@@ -732,17 +693,19 @@ export async function createAndSendStampOtp(
   const id = `otp_${crypto.randomBytes(8).toString('hex')}`;
   const expiresAt = Date.now() + 10 * 60 * 1000;
   const nowIso = new Date().toISOString();
-  const codeHash = hashOtpCode(db, data.vendorUid, code);
+  const codeHash = await hashOtpCode(db, data.vendorUid, code);
 
   // Mark older unused OTPs as used
-  db.prepare(
+  await db.execute(
     `UPDATE email_otps SET used = 1 WHERE vendor_uid = ? AND purpose = 'stamp_issue' AND used = 0`,
-  ).run(data.vendorUid);
+    [data.vendorUid],
+  );
 
-  db.prepare(
+  await db.execute(
     `INSERT INTO email_otps (id, vendor_uid, purpose, code_hash, expires_at, attempts, used, created_at)
      VALUES (?, ?, 'stamp_issue', ?, ?, 0, 0, ?)`,
-  ).run(id, data.vendorUid, codeHash, expiresAt, nowIso);
+    [id, data.vendorUid, codeHash, expiresAt, nowIso],
+  );
 
   const table = buildRowsTable([
     ['Vendor ID', `${data.vendorName} (${data.vendorCode})`],
@@ -776,7 +739,7 @@ export async function createAndSendStampOtp(
   });
 
   if (!result.sent) {
-    db.prepare('DELETE FROM email_otps WHERE id = ?').run(id);
+    await db.execute('DELETE FROM email_otps WHERE id = ?', [id]);
     return {
       ok: false,
       error: result.error || 'Could not deliver OTP email. Check Admin Gmail Sender settings.',
@@ -786,23 +749,22 @@ export async function createAndSendStampOtp(
   return { ok: true, fromEmail: result.fromEmail };
 }
 
-export function verifyAndConsumeStampOtp(
-  db: DatabaseSync,
+export async function verifyAndConsumeStampOtp(
+  db: DbExecutor,
   vendorUid: string,
   rawCode: string,
-): { ok: boolean; error?: string } {
+): Promise<{ ok: boolean; error?: string }> {
   const cleanCode = String(rawCode || '').replace(/\D/g, '').trim();
   if (cleanCode.length !== 6) {
     return { ok: false, error: 'Enter the 6-digit OTP code sent to your Gmail.' };
   }
 
-  const row = db
-    .prepare(
-      `SELECT * FROM email_otps
-       WHERE vendor_uid = ? AND purpose = 'stamp_issue' AND used = 0
-       ORDER BY created_at DESC LIMIT 1`,
-    )
-    .get(vendorUid) as Record<string, unknown> | undefined;
+  const row = await db.queryOne<Record<string, unknown>>(
+    `SELECT * FROM email_otps
+     WHERE vendor_uid = ? AND purpose = 'stamp_issue' AND used = 0
+     ORDER BY created_at DESC LIMIT 1`,
+    [vendorUid],
+  );
 
   if (!row) {
     return { ok: false, error: 'No active OTP found. Please click "Send Code to Gmail" first.' };
@@ -813,29 +775,29 @@ export function verifyAndConsumeStampOtp(
   const attempts = Number(row.attempts) || 0;
 
   if (Date.now() > expiresAt) {
-    db.prepare('UPDATE email_otps SET used = 1 WHERE id = ?').run(otpId);
+    await db.execute('UPDATE email_otps SET used = 1 WHERE id = ?', [otpId]);
     return { ok: false, error: 'Your OTP code has expired. Please request a new code.' };
   }
   if (attempts >= 5) {
-    db.prepare('UPDATE email_otps SET used = 1 WHERE id = ?').run(otpId);
+    await db.execute('UPDATE email_otps SET used = 1 WHERE id = ?', [otpId]);
     return { ok: false, error: 'Too many invalid OTP attempts. Please request a new code.' };
   }
 
   const expectedHash = String(row.code_hash);
-  const actualHash = hashOtpCode(db, vendorUid, cleanCode);
+  const actualHash = await hashOtpCode(db, vendorUid, cleanCode);
   const a = Buffer.from(actualHash, 'utf8');
   const b = Buffer.from(expectedHash, 'utf8');
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
-    db.prepare('UPDATE email_otps SET attempts = attempts + 1 WHERE id = ?').run(otpId);
+    await db.execute('UPDATE email_otps SET attempts = attempts + 1 WHERE id = ?', [otpId]);
     return { ok: false, error: 'Incorrect OTP code. Please check your Gmail and try again.' };
   }
 
-  db.prepare('UPDATE email_otps SET used = 1 WHERE id = ?').run(otpId);
+  await db.execute('UPDATE email_otps SET used = 1 WHERE id = ?', [otpId]);
   return { ok: true };
 }
 
 export async function sendTestSenderEmail(
-  db: DatabaseSync,
+  db: DbExecutor,
   cfg: PortalMailConfig,
   data: {
     senderId: string;
@@ -870,7 +832,7 @@ export async function sendTestSenderEmail(
 }
 
 export async function notifyVendorWarning(
-  db: DatabaseSync,
+  db: DbExecutor,
   cfg: PortalMailConfig,
   data: {
     name: string;
@@ -910,7 +872,7 @@ export async function notifyVendorWarning(
 }
 
 export async function notifyVendorDeleted(
-  db: DatabaseSync,
+  db: DbExecutor,
   cfg: PortalMailConfig,
   data: {
     name: string;
@@ -947,5 +909,3 @@ export async function notifyVendorDeleted(
     text,
   });
 }
-
-

@@ -1,0 +1,521 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { DatabaseSync as SqliteDatabaseSync } from 'node:sqlite';
+import pg from 'pg';
+
+export interface DbExecutor {
+  queryAll<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T[]>;
+  queryOne<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T | undefined>;
+  execute(sql: string, params?: unknown[]): Promise<void>;
+}
+
+export interface DbClient extends DbExecutor {
+  isPostgres: boolean;
+  transaction<T>(fn: (tx: DbExecutor) => Promise<T>): Promise<T>;
+}
+
+/**
+ * Convert `?` placeholders (outside single-quoted SQL string literals) to PostgreSQL `$1, $2, ...`.
+ */
+function toPgParamsSql(sql: string): string {
+  let out = '';
+  let idx = 1;
+  let inSingleQuote = false;
+  for (let i = 0; i < sql.length; i++) {
+    const ch = sql[i];
+    if (ch === "'") {
+      out += ch;
+      if (inSingleQuote && sql[i + 1] === "'") {
+        out += "'";
+        i++;
+      } else {
+        inSingleQuote = !inSingleQuote;
+      }
+    } else if (ch === '?' && !inSingleQuote) {
+      out += `$${idx++}`;
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+function normalizePgConnectionString(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    const sslmode = parsed.searchParams.get('sslmode');
+    if (sslmode === 'require' && !parsed.searchParams.has('uselibpqcompat')) {
+      parsed.searchParams.set('sslmode', 'verify-full');
+    }
+    return parsed.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
+class PostgresClient implements DbClient {
+  public readonly isPostgres = true;
+  private pool: pg.Pool;
+
+  constructor(databaseUrl: string) {
+    this.pool = new pg.Pool({
+      connectionString: normalizePgConnectionString(databaseUrl),
+      max: 5,
+      idleTimeoutMillis: 20_000,
+      connectionTimeoutMillis: 15_000,
+    });
+    this.pool.on('error', (err) => {
+      console.error('PostgreSQL pool idle client error:', err.message);
+    });
+  }
+
+  private wrapRunner(runner: pg.Pool | pg.PoolClient): DbExecutor {
+    return {
+      async queryAll<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T[]> {
+        const res = await runner.query(toPgParamsSql(sql), params);
+        return res.rows as T[];
+      },
+      async queryOne<T = Record<string, unknown>>(
+        sql: string,
+        params: unknown[] = [],
+      ): Promise<T | undefined> {
+        const res = await runner.query(toPgParamsSql(sql), params);
+        return res.rows[0] as T | undefined;
+      },
+      async execute(sql: string, params: unknown[] = []): Promise<void> {
+        await runner.query(toPgParamsSql(sql), params);
+      },
+    };
+  }
+
+  async queryAll<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T[]> {
+    return this.wrapRunner(this.pool).queryAll<T>(sql, params);
+  }
+
+  async queryOne<T = Record<string, unknown>>(
+    sql: string,
+    params: unknown[] = [],
+  ): Promise<T | undefined> {
+    return this.wrapRunner(this.pool).queryOne<T>(sql, params);
+  }
+
+  async execute(sql: string, params: unknown[] = []): Promise<void> {
+    return this.wrapRunner(this.pool).execute(sql, params);
+  }
+
+  async transaction<T>(fn: (tx: DbExecutor) => Promise<T>): Promise<T> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await fn(this.wrapRunner(client));
+      await client.query('COMMIT');
+      return result;
+    } catch (err) {
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        // ignore rollback failure
+      }
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+}
+
+class SqliteClient implements DbClient {
+  public readonly isPostgres = false;
+  private db: SqliteDatabaseSync;
+  private txQueue: Promise<unknown> = Promise.resolve();
+
+  constructor(db: SqliteDatabaseSync) {
+    this.db = db;
+  }
+
+  async queryAll<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T[]> {
+    const stmt = this.db.prepare(sql);
+    return stmt.all(...(params as never[])) as T[];
+  }
+
+  async queryOne<T = Record<string, unknown>>(
+    sql: string,
+    params: unknown[] = [],
+  ): Promise<T | undefined> {
+    const stmt = this.db.prepare(sql);
+    return stmt.get(...(params as never[])) as T | undefined;
+  }
+
+  async execute(sql: string, params: unknown[] = []): Promise<void> {
+    if (params.length === 0) {
+      this.db.exec(sql);
+      return;
+    }
+    this.db.prepare(sql).run(...(params as never[]));
+  }
+
+  async transaction<T>(fn: (tx: DbExecutor) => Promise<T>): Promise<T> {
+    // Serialize transactions on a single SQLite connection so BEGIN IMMEDIATE never overlaps across async awaits
+    const run = this.txQueue.then(async () => {
+      this.db.exec('BEGIN IMMEDIATE;');
+      try {
+        const result = await fn(this);
+        this.db.exec('COMMIT;');
+        return result;
+      } catch (err) {
+        try {
+          this.db.exec('ROLLBACK;');
+        } catch {
+          // ignore
+        }
+        throw err;
+      }
+    });
+    this.txQueue = run.catch(() => undefined);
+    return run;
+  }
+}
+
+async function initSchema(db: DbClient): Promise<void> {
+  if (db.isPostgres) {
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS vendors (
+        uid TEXT PRIMARY KEY,
+        cnic TEXT UNIQUE NOT NULL,
+        cnic_display TEXT NOT NULL,
+        password_hash TEXT NOT NULL,
+        name TEXT NOT NULL,
+        email TEXT NOT NULL DEFAULT '',
+        phone TEXT NOT NULL,
+        phone_norm TEXT NOT NULL DEFAULT '',
+        vendor_code TEXT NOT NULL,
+        city_code TEXT NOT NULL,
+        office_location TEXT NOT NULL,
+        photo_image TEXT NOT NULL DEFAULT '',
+        cnic_front_image TEXT NOT NULL DEFAULT '',
+        cnic_back_image TEXT NOT NULL DEFAULT '',
+        stock_100 INTEGER NOT NULL DEFAULT 0,
+        stock_200 INTEGER NOT NULL DEFAULT 0,
+        stock_300 INTEGER NOT NULL DEFAULT 0,
+        total_issued INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'active',
+        admin_note TEXT NOT NULL DEFAULT '',
+        warning_message TEXT NOT NULL DEFAULT '',
+        warning_at TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS challans (
+        id TEXT PRIMARY KEY,
+        vendor_uid TEXT NOT NULL,
+        vendor_name TEXT NOT NULL,
+        vendor_code TEXT NOT NULL,
+        vendor_phone TEXT NOT NULL,
+        vendor_cnic TEXT NOT NULL,
+        qty_100 INTEGER NOT NULL DEFAULT 0,
+        qty_200 INTEGER NOT NULL DEFAULT 0,
+        qty_300 INTEGER NOT NULL DEFAULT 0,
+        total_amount INTEGER NOT NULL,
+        payment_method TEXT NOT NULL,
+        transaction_id TEXT NOT NULL,
+        sender_account TEXT NOT NULL,
+        slip_image TEXT NOT NULL DEFAULT '',
+        note TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'pending',
+        admin_note TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS stamps (
+        id TEXT PRIMARY KEY,
+        vendor_uid TEXT NOT NULL,
+        vendor_information TEXT NOT NULL,
+        type TEXT NOT NULL,
+        amount INTEGER NOT NULL,
+        amount_in_words TEXT NOT NULL,
+        description TEXT NOT NULL,
+        applicant_name TEXT NOT NULL,
+        applicant_cnic TEXT NOT NULL,
+        relation_type TEXT NOT NULL,
+        relation_name TEXT NOT NULL,
+        applicant_contact TEXT NOT NULL DEFAULT '',
+        applicant_email TEXT NOT NULL DEFAULT '',
+        agent TEXT NOT NULL,
+        address TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        issue_date_display TEXT NOT NULL,
+        validity_date_display TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'valid',
+        vendor_seq INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS email_senders (
+        id TEXT PRIMARY KEY,
+        label TEXT NOT NULL DEFAULT '',
+        email TEXT UNIQUE NOT NULL,
+        smtp_host TEXT NOT NULL DEFAULT 'smtp.gmail.com',
+        smtp_port INTEGER NOT NULL DEFAULT 465,
+        smtp_user TEXT NOT NULL,
+        app_password_enc TEXT NOT NULL,
+        daily_limit INTEGER NOT NULL DEFAULT 450,
+        sent_today INTEGER NOT NULL DEFAULT 0,
+        total_sent INTEGER NOT NULL DEFAULT 0,
+        last_sent_date TEXT NOT NULL DEFAULT '',
+        last_error TEXT NOT NULL DEFAULT '',
+        last_used_at TEXT NOT NULL DEFAULT '',
+        enabled INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS email_logs (
+        id TEXT PRIMARY KEY,
+        template_type TEXT NOT NULL,
+        to_email TEXT NOT NULL,
+        from_email TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        status TEXT NOT NULL,
+        error_message TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS email_otps (
+        id TEXT PRIMARY KEY,
+        vendor_uid TEXT NOT NULL,
+        purpose TEXT NOT NULL,
+        code_hash TEXT NOT NULL,
+        expires_at BIGINT NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        used INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+
+      ALTER TABLE vendors ADD COLUMN IF NOT EXISTS email TEXT NOT NULL DEFAULT '';
+      ALTER TABLE vendors ADD COLUMN IF NOT EXISTS phone_norm TEXT NOT NULL DEFAULT '';
+      ALTER TABLE vendors ADD COLUMN IF NOT EXISTS photo_image TEXT NOT NULL DEFAULT '';
+      ALTER TABLE vendors ADD COLUMN IF NOT EXISTS cnic_front_image TEXT NOT NULL DEFAULT '';
+      ALTER TABLE vendors ADD COLUMN IF NOT EXISTS cnic_back_image TEXT NOT NULL DEFAULT '';
+      ALTER TABLE vendors ADD COLUMN IF NOT EXISTS admin_note TEXT NOT NULL DEFAULT '';
+      ALTER TABLE vendors ADD COLUMN IF NOT EXISTS warning_message TEXT NOT NULL DEFAULT '';
+      ALTER TABLE vendors ADD COLUMN IF NOT EXISTS warning_at TEXT NOT NULL DEFAULT '';
+      ALTER TABLE stamps ADD COLUMN IF NOT EXISTS vendor_seq INTEGER NOT NULL DEFAULT 0;
+    `);
+  } else {
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS vendors (
+        uid TEXT PRIMARY KEY,
+        cnic TEXT UNIQUE NOT NULL,
+        cnic_display TEXT NOT NULL,
+        password_hash TEXT NOT NULL,
+        name TEXT NOT NULL,
+        phone TEXT NOT NULL,
+        vendor_code TEXT NOT NULL,
+        city_code TEXT NOT NULL,
+        office_location TEXT NOT NULL,
+        stock_100 INTEGER NOT NULL DEFAULT 0,
+        stock_200 INTEGER NOT NULL DEFAULT 0,
+        stock_300 INTEGER NOT NULL DEFAULT 0,
+        total_issued INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'active',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS challans (
+        id TEXT PRIMARY KEY,
+        vendor_uid TEXT NOT NULL,
+        vendor_name TEXT NOT NULL,
+        vendor_code TEXT NOT NULL,
+        vendor_phone TEXT NOT NULL,
+        vendor_cnic TEXT NOT NULL,
+        qty_100 INTEGER NOT NULL DEFAULT 0,
+        qty_200 INTEGER NOT NULL DEFAULT 0,
+        qty_300 INTEGER NOT NULL DEFAULT 0,
+        total_amount INTEGER NOT NULL,
+        payment_method TEXT NOT NULL,
+        transaction_id TEXT NOT NULL,
+        sender_account TEXT NOT NULL,
+        slip_image TEXT NOT NULL DEFAULT '',
+        note TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'pending',
+        admin_note TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS stamps (
+        id TEXT PRIMARY KEY,
+        vendor_uid TEXT NOT NULL,
+        vendor_information TEXT NOT NULL,
+        type TEXT NOT NULL,
+        amount INTEGER NOT NULL,
+        amount_in_words TEXT NOT NULL,
+        description TEXT NOT NULL,
+        applicant_name TEXT NOT NULL,
+        applicant_cnic TEXT NOT NULL,
+        relation_type TEXT NOT NULL,
+        relation_name TEXT NOT NULL,
+        applicant_contact TEXT NOT NULL DEFAULT '',
+        applicant_email TEXT NOT NULL DEFAULT '',
+        agent TEXT NOT NULL,
+        address TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        issue_date_display TEXT NOT NULL,
+        validity_date_display TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'valid',
+        vendor_seq INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS email_senders (
+        id TEXT PRIMARY KEY,
+        label TEXT NOT NULL DEFAULT '',
+        email TEXT UNIQUE NOT NULL,
+        smtp_host TEXT NOT NULL DEFAULT 'smtp.gmail.com',
+        smtp_port INTEGER NOT NULL DEFAULT 465,
+        smtp_user TEXT NOT NULL,
+        app_password_enc TEXT NOT NULL,
+        daily_limit INTEGER NOT NULL DEFAULT 450,
+        sent_today INTEGER NOT NULL DEFAULT 0,
+        total_sent INTEGER NOT NULL DEFAULT 0,
+        last_sent_date TEXT NOT NULL DEFAULT '',
+        last_error TEXT NOT NULL DEFAULT '',
+        last_used_at TEXT NOT NULL DEFAULT '',
+        enabled INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS email_logs (
+        id TEXT PRIMARY KEY,
+        template_type TEXT NOT NULL,
+        to_email TEXT NOT NULL,
+        from_email TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        status TEXT NOT NULL,
+        error_message TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS email_otps (
+        id TEXT PRIMARY KEY,
+        vendor_uid TEXT NOT NULL,
+        purpose TEXT NOT NULL,
+        code_hash TEXT NOT NULL,
+        expires_at INTEGER NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        used INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+    `);
+
+    const stampCols = await db.queryAll<{ name: string }>('PRAGMA table_info(stamps)');
+    if (!stampCols.some((c) => c.name === 'vendor_seq')) {
+      await db.execute('ALTER TABLE stamps ADD COLUMN vendor_seq INTEGER NOT NULL DEFAULT 0;');
+    }
+
+    const vendorCols = await db.queryAll<{ name: string }>('PRAGMA table_info(vendors)');
+    const vendorColNames = new Set(vendorCols.map((c) => c.name));
+    if (!vendorColNames.has('email')) {
+      await db.execute("ALTER TABLE vendors ADD COLUMN email TEXT NOT NULL DEFAULT '';");
+    }
+    if (!vendorColNames.has('phone_norm')) {
+      await db.execute("ALTER TABLE vendors ADD COLUMN phone_norm TEXT NOT NULL DEFAULT '';");
+    }
+    if (!vendorColNames.has('photo_image')) {
+      await db.execute("ALTER TABLE vendors ADD COLUMN photo_image TEXT NOT NULL DEFAULT '';");
+    }
+    if (!vendorColNames.has('cnic_front_image')) {
+      await db.execute("ALTER TABLE vendors ADD COLUMN cnic_front_image TEXT NOT NULL DEFAULT '';");
+    }
+    if (!vendorColNames.has('cnic_back_image')) {
+      await db.execute("ALTER TABLE vendors ADD COLUMN cnic_back_image TEXT NOT NULL DEFAULT '';");
+    }
+    if (!vendorColNames.has('admin_note')) {
+      await db.execute("ALTER TABLE vendors ADD COLUMN admin_note TEXT NOT NULL DEFAULT '';");
+    }
+    if (!vendorColNames.has('warning_message')) {
+      await db.execute("ALTER TABLE vendors ADD COLUMN warning_message TEXT NOT NULL DEFAULT '';");
+    }
+    if (!vendorColNames.has('warning_at')) {
+      await db.execute("ALTER TABLE vendors ADD COLUMN warning_at TEXT NOT NULL DEFAULT '';");
+    }
+  }
+
+  // Backfill phone_norm for existing vendor rows
+  const unnormVendors = await db.queryAll<{ uid: string; phone: string }>(
+    "SELECT uid, phone FROM vendors WHERE phone_norm = '' AND phone != ''",
+  );
+  for (const uv of unnormVendors) {
+    const norm = String(uv.phone || '').replace(/\D/g, '').slice(-10);
+    if (norm) {
+      await db.execute('UPDATE vendors SET phone_norm = ? WHERE uid = ?', [norm, uv.uid]);
+    }
+  }
+
+  // Backfill sequential serial numbers per vendor if any existing rows have 0
+  const unsequencedStamps = await db.queryAll<{ id: string; vendor_uid: string }>(
+    'SELECT id, vendor_uid FROM stamps WHERE vendor_seq = 0 ORDER BY created_at ASC',
+  );
+  if (unsequencedStamps.length > 0) {
+    const seqByVendor = new Map<string, number>();
+    const maxRows = await db.queryAll<{ vendor_uid: string; max_seq: number }>(
+      'SELECT vendor_uid, COALESCE(MAX(vendor_seq), 0) AS max_seq FROM stamps GROUP BY vendor_uid',
+    );
+    for (const r of maxRows) {
+      seqByVendor.set(String(r.vendor_uid), Number(r.max_seq) || 0);
+    }
+    for (const row of unsequencedStamps) {
+      const nextSeq = (seqByVendor.get(row.vendor_uid) || 0) + 1;
+      seqByVendor.set(row.vendor_uid, nextSeq);
+      await db.execute('UPDATE stamps SET vendor_seq = ? WHERE id = ?', [nextSeq, row.id]);
+    }
+  }
+}
+
+export async function getOrCreateSettingSecret(db: DbClient, key: string): Promise<string> {
+  const row = await db.queryOne<{ value: string }>('SELECT value FROM settings WHERE key = ?', [key]);
+  if (row?.value) {
+    return row.value;
+  }
+  const generated = crypto.randomBytes(32).toString('hex');
+  await db.execute(
+    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING',
+    [key, generated],
+  );
+  const reread = await db.queryOne<{ value: string }>('SELECT value FROM settings WHERE key = ?', [key]);
+  return reread?.value || generated;
+}
+
+export async function createDbClient(): Promise<DbClient> {
+  const databaseUrl = (process.env.DATABASE_URL || '').trim();
+  if (databaseUrl) {
+    const pgClient = new PostgresClient(databaseUrl);
+    await initSchema(pgClient);
+    return pgClient;
+  }
+
+  const { DatabaseSync } = await import('node:sqlite');
+  const dataDir = path.resolve(process.cwd(), 'data');
+  if (!fs.existsSync(dataDir)) {
+    fs.mkdirSync(dataDir, { recursive: true });
+  }
+  const dbPath = path.join(dataDir, 'estamp.db');
+  const sqlite = new DatabaseSync(dbPath);
+  sqlite.exec('PRAGMA journal_mode = WAL;');
+  sqlite.exec('PRAGMA foreign_keys = ON;');
+  const client = new SqliteClient(sqlite);
+  await initSchema(client);
+  return client;
+}
