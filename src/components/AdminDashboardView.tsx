@@ -4,7 +4,9 @@ import {
   ArrowLeft,
   CheckCircle2,
   Clock,
+  CreditCard,
   Eye,
+  Landmark,
   Mail,
   PlusCircle,
   Printer,
@@ -14,6 +16,7 @@ import {
   Send,
   Settings,
   ShieldAlert,
+  ShieldCheck,
   Trash2,
   Users,
   Wallet,
@@ -27,6 +30,7 @@ import {
   EmailSender,
   formatCnicInput,
   Language,
+  PaymentMode,
   PortalConfig,
   StampRecord,
   VendorProfile,
@@ -117,10 +121,17 @@ export function AdminDashboardView({
   const [subTitle, setSubTitle] = useState(config.subTitle);
   const [helpline, setHelpline] = useState(config.helpline);
   const [provincePrefix, setProvincePrefix] = useState(config.provincePrefix);
+  const [paymentMode, setPaymentMode] = useState<PaymentMode>(config.paymentMode || 'normal');
   const [bankName, setBankName] = useState(config.bankName);
   const [accountTitle, setAccountTitle] = useState(config.accountTitle);
   const [accountNumber, setAccountNumber] = useState(config.accountNumber);
   const [iban, setIban] = useState(config.iban);
+  const [cardPaymentTitle, setCardPaymentTitle] = useState(
+    config.cardPaymentTitle || 'Online Debit / Credit Card Checkout',
+  );
+  const [cardCheckoutUrl, setCardCheckoutUrl] = useState(config.cardCheckoutUrl || '');
+  const [cardPrivateNote, setCardPrivateNote] = useState(config.cardPrivateNote || '');
+  const [howToPaySteps, setHowToPaySteps] = useState(config.howToPaySteps || '');
   const [approvalNotice, setApprovalNotice] = useState(config.approvalNotice);
   const [instructions, setInstructions] = useState(config.instructions);
   const [contactEmail, setContactEmail] = useState(config.contactEmail);
@@ -152,10 +163,15 @@ export function AdminDashboardView({
     setSubTitle(config.subTitle);
     setHelpline(config.helpline);
     setProvincePrefix(config.provincePrefix);
+    setPaymentMode(config.paymentMode || 'normal');
     setBankName(config.bankName);
     setAccountTitle(config.accountTitle);
     setAccountNumber(config.accountNumber);
     setIban(config.iban);
+    setCardPaymentTitle(config.cardPaymentTitle || 'Online Debit / Credit Card Checkout');
+    setCardCheckoutUrl(config.cardCheckoutUrl || '');
+    setCardPrivateNote(config.cardPrivateNote || '');
+    setHowToPaySteps(config.howToPaySteps || '');
     setApprovalNotice(config.approvalNotice);
     setInstructions(config.instructions);
     setContactEmail(config.contactEmail);
@@ -184,10 +200,14 @@ export function AdminDashboardView({
         challans: ChallanRequest[];
         vendors: VendorProfile[];
         stamps: StampRecord[];
+        config?: PortalConfig;
       }>('/api/admin/overview');
       setChallans(res.challans);
       setVendors(res.vendors);
       setStamps(res.stamps);
+      if (res.config) {
+        onConfigUpdated(res.config);
+      }
     } catch (err) {
       console.error(err);
     } finally {
@@ -505,10 +525,15 @@ export function AdminDashboardView({
           subTitle,
           helpline,
           provincePrefix,
+          paymentMode,
           bankName,
           accountTitle,
           accountNumber,
           iban,
+          cardPaymentTitle,
+          cardCheckoutUrl,
+          cardPrivateNote,
+          howToPaySteps,
           approvalNotice,
           instructions,
           contactEmail,
@@ -2221,50 +2246,201 @@ export function AdminDashboardView({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-bold mb-1">Bank / Wallet Service</label>
-                <input
-                  type="text"
-                  required
-                  value={bankName}
-                  onChange={(e) => setBankName(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-neutral-300 rounded"
-                />
+            {/* Payment Mode Switch: Normal vs Card Payment */}
+            <div className="border border-neutral-200 rounded p-4 bg-neutral-50 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-bold text-neutral-900">
+                    Vendor Payment Method Mode
+                  </p>
+                  <p className="text-[11px] text-neutral-600">
+                    Switch between Normal (Bank / JazzCash / Easypaisa) and Card Payment (personal
+                    details completely hidden from vendors).
+                  </p>
+                </div>
               </div>
-              <div>
-                <label className="block text-xs font-bold mb-1">Account Title</label>
-                <input
-                  type="text"
-                  required
-                  value={accountTitle}
-                  onChange={(e) => setAccountTitle(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-neutral-300 rounded"
-                />
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => setPaymentMode('normal')}
+                  className={`flex items-start gap-2.5 p-3 rounded border text-left cursor-pointer transition-colors ${
+                    paymentMode === 'normal'
+                      ? 'bg-white border-[#1a7a3a] ring-1 ring-[#1a7a3a]'
+                      : 'bg-white/60 border-neutral-300 hover:bg-white'
+                  }`}
+                >
+                  <Landmark
+                    className={`w-4 h-4 mt-0.5 shrink-0 ${
+                      paymentMode === 'normal' ? 'text-[#1a7a3a]' : 'text-neutral-500'
+                    }`}
+                  />
+                  <div>
+                    <p className="text-xs font-bold text-neutral-900">
+                      Normal Mode (Bank / Wallets)
+                    </p>
+                    <p className="text-[11px] text-neutral-600 mt-0.5">
+                      Shows Bank, Account Title, Number, IBAN &amp; JazzCash / Easypaisa options.
+                    </p>
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setPaymentMode('card')}
+                  className={`flex items-start gap-2.5 p-3 rounded border text-left cursor-pointer transition-colors ${
+                    paymentMode === 'card'
+                      ? 'bg-white border-[#1a7a3a] ring-1 ring-[#1a7a3a]'
+                      : 'bg-white/60 border-neutral-300 hover:bg-white'
+                  }`}
+                >
+                  <CreditCard
+                    className={`w-4 h-4 mt-0.5 shrink-0 ${
+                      paymentMode === 'card' ? 'text-[#1a7a3a]' : 'text-neutral-500'
+                    }`}
+                  />
+                  <div>
+                    <p className="text-xs font-bold text-neutral-900">
+                      Card Payment Mode (Private Settlement)
+                    </p>
+                    <p className="text-[11px] text-neutral-600 mt-0.5">
+                      Hides all personal Bank / Account / IBAN details &amp; switches to Online
+                      Card Checkout + How-to-Pay guide.
+                    </p>
+                  </div>
+                </button>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-bold mb-1">Account / Mobile Number</label>
-                <input
-                  type="text"
-                  required
-                  value={accountNumber}
-                  onChange={(e) => setAccountNumber(e.target.value)}
-                  className="w-full px-3 py-2 text-sm font-mono border border-neutral-300 rounded"
-                />
+            {paymentMode === 'normal' ? (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold mb-1">Bank / Wallet Service</label>
+                    <input
+                      type="text"
+                      required
+                      value={bankName}
+                      onChange={(e) => setBankName(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-neutral-300 rounded"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold mb-1">Account Title</label>
+                    <input
+                      type="text"
+                      required
+                      value={accountTitle}
+                      onChange={(e) => setAccountTitle(e.target.value)}
+                      className="w-full px-3 py-2 text-sm border border-neutral-300 rounded"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold mb-1">Account / Mobile Number</label>
+                    <input
+                      type="text"
+                      required
+                      value={accountNumber}
+                      onChange={(e) => setAccountNumber(e.target.value)}
+                      className="w-full px-3 py-2 text-sm font-mono border border-neutral-300 rounded"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold mb-1">IBAN / Raast</label>
+                    <input
+                      type="text"
+                      value={iban}
+                      onChange={(e) => setIban(e.target.value)}
+                      className="w-full px-3 py-2 text-sm font-mono border border-neutral-300 rounded"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold mb-1">Payment Instructions</label>
+                  <textarea
+                    rows={2}
+                    value={instructions}
+                    onChange={(e) => setInstructions(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-neutral-300 rounded"
+                  />
+                </div>
+              </>
+            ) : (
+              <div className="border border-[#b7d9bf] bg-[#f7faf7] rounded p-4 space-y-4">
+                <div className="flex items-start gap-2 text-xs text-[#1a7a3a]">
+                  <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5" />
+                  <p className="leading-relaxed">
+                    <strong>Privacy Active:</strong> Your personal Bank, Account Title, Number,
+                    IBAN, JazzCash, and Easypaisa options are completely removed from the Vendor
+                    Challan page and public API while Card Mode is selected.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold mb-1">
+                      Card Checkout Section Title
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={cardPaymentTitle}
+                      onChange={(e) => setCardPaymentTitle(e.target.value)}
+                      placeholder="Online Debit / Credit Card Checkout"
+                      className="w-full px-3 py-2 text-sm bg-white border border-neutral-300 rounded"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold mb-1">
+                      Hosted Card Payment Link (https://...)
+                    </label>
+                    <input
+                      type="url"
+                      value={cardCheckoutUrl}
+                      onChange={(e) => setCardCheckoutUrl(e.target.value)}
+                      placeholder="https://pay.example.com/your-merchant-link"
+                      className="w-full px-3 py-2 text-sm font-mono bg-white border border-neutral-300 rounded"
+                    />
+                    <p className="text-[11px] text-neutral-600 mt-1">
+                      Connect a hosted merchant checkout link (e.g., PayFast, Safepay, NayaPay
+                      Business, or UBL Payment Link) linked to your UBL account/card so vendors
+                      pay by card without seeing your personal details.
+                    </p>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold mb-1">
+                    Private UBL Card / Settlement Note (Admin-Only — Never Shown to Vendors)
+                  </label>
+                  <input
+                    type="text"
+                    value={cardPrivateNote}
+                    onChange={(e) => setCardPrivateNote(e.target.value)}
+                    placeholder="Private settlement reference (kept strictly inside Admin Settings)"
+                    className="w-full px-3 py-2 text-sm bg-white border border-neutral-300 rounded"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold mb-1">
+                    &quot;How to Pay&quot; Dropdown Steps (Shown Clearly Open on Challan Page)
+                  </label>
+                  <textarea
+                    rows={4}
+                    value={howToPaySteps}
+                    onChange={(e) => setHowToPaySteps(e.target.value)}
+                    placeholder="One step per line explaining how vendors complete card payment and submit Challan 32-A..."
+                    className="w-full px-3 py-2 text-xs bg-white border border-neutral-300 rounded leading-relaxed"
+                  />
+                </div>
               </div>
-              <div>
-                <label className="block text-xs font-bold mb-1">IBAN / Raast</label>
-                <input
-                  type="text"
-                  value={iban}
-                  onChange={(e) => setIban(e.target.value)}
-                  className="w-full px-3 py-2 text-sm font-mono border border-neutral-300 rounded"
-                />
-              </div>
-            </div>
+            )}
 
             <div>
               <label className="block text-xs font-bold mb-1">
@@ -2274,16 +2450,6 @@ export function AdminDashboardView({
                 rows={2}
                 value={approvalNotice}
                 onChange={(e) => setApprovalNotice(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-neutral-300 rounded"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold mb-1">Payment Instructions</label>
-              <textarea
-                rows={2}
-                value={instructions}
-                onChange={(e) => setInstructions(e.target.value)}
                 className="w-full px-3 py-2 text-sm border border-neutral-300 rounded"
               />
             </div>

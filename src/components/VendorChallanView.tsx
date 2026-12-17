@@ -2,13 +2,19 @@ import React, { useEffect, useState } from 'react';
 import {
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Copy,
+  CreditCard,
+  ExternalLink,
   Image as ImageIcon,
   Landmark,
+  Menu,
   Printer,
   Search,
   Send,
+  ShieldCheck,
   Upload,
   XCircle,
 } from 'lucide-react';
@@ -72,12 +78,16 @@ export function VendorChallanView({
   const [qty200, setQty200] = useState<number>(0);
   const [qty300, setQty300] = useState<number>(0);
 
-  const [paymentMethod, setPaymentMethod] = useState('JazzCash');
+  const isCardMode = config.paymentMode === 'card';
+  const [paymentMethod, setPaymentMethod] = useState(
+    isCardMode ? 'Card Payment (Online Checkout)' : 'JazzCash',
+  );
   const [transactionId, setTransactionId] = useState('');
-  const [senderAccount, setSenderAccount] = useState(vendor.phone || '');
+  const [senderAccount, setSenderAccount] = useState(isCardMode ? '' : vendor.phone || '');
   const [slipImage, setSlipImage] = useState('');
   const [slipName, setSlipName] = useState('');
   const [note, setNote] = useState('');
+  const [howToPayOpen, setHowToPayOpen] = useState(true);
 
   const [submitting, setSubmitting] = useState(false);
   const [createdChallan, setCreatedChallan] = useState<ChallanRequest | null>(null);
@@ -97,6 +107,18 @@ export function VendorChallanView({
   useEffect(() => {
     setMode(initialMode);
   }, [initialMode]);
+
+  useEffect(() => {
+    if (isCardMode) {
+      setPaymentMethod('Card Payment (Online Checkout)');
+      setSenderAccount((prev) => (prev === (vendor.phone || '') ? '' : prev));
+    } else {
+      setPaymentMethod((prev) =>
+        prev === 'Card Payment (Online Checkout)' ? 'JazzCash' : prev,
+      );
+      setSenderAccount((prev) => prev || vendor.phone || '');
+    }
+  }, [isCardMode, vendor.phone]);
 
   const loadChallans = async () => {
     setLoadingList(true);
@@ -151,7 +173,19 @@ export function VendorChallanView({
       return;
     }
     if (!transactionId.trim() && !slipImage) {
-      setError('Please enter a Transaction ID (TID) or upload your payment slip image.');
+      setError(
+        isCardMode
+          ? 'Please enter your Card Payment Reference / Auth ID or upload your payment receipt.'
+          : 'Please enter a Transaction ID (TID) or upload your payment slip image.',
+      );
+      return;
+    }
+    if (senderAccount.trim().length < 3) {
+      setError(
+        isCardMode
+          ? 'Please enter Cardholder Name or Last 4 Digits.'
+          : 'Please enter your sender mobile or account number.',
+      );
       return;
     }
 
@@ -163,7 +197,7 @@ export function VendorChallanView({
           qty100: Math.max(0, Math.floor(qty100)),
           qty200: Math.max(0, Math.floor(qty200)),
           qty300: Math.max(0, Math.floor(qty300)),
-          paymentMethod,
+          paymentMethod: isCardMode ? 'Card Payment (Online Checkout)' : paymentMethod,
           transactionId: transactionId.trim(),
           senderAccount: senderAccount.trim(),
           slipImage,
@@ -253,91 +287,205 @@ export function VendorChallanView({
 
       {mode === 'create' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left: Official Account & Private ID Rate Info */}
-          <div className="lg:col-span-5 bg-white border border-neutral-200 rounded-md p-5 space-y-4">
-            <div className="flex items-center justify-between border-b border-neutral-200 pb-3">
-              <div className="flex items-center gap-2 text-[#1a7a3a]">
-                <Landmark className="w-4 h-4 shrink-0" />
-                <h3 className="text-sm font-bold">Payment Account Details</h3>
-              </div>
-              <span className="text-[11px] font-semibold text-neutral-600">
-                Private Vendor ID
-              </span>
-            </div>
+          {/* Left: Official Account or Card Payment Mode + Visible "How to Pay" Dropdown */}
+          <div className="lg:col-span-5 space-y-4">
+            {isCardMode ? (
+              <div className="bg-white border border-neutral-200 rounded-md p-5 space-y-4">
+                <div className="flex items-center justify-between border-b border-neutral-200 pb-3">
+                  <div className="flex items-center gap-2 text-[#1a7a3a]">
+                    <CreditCard className="w-4 h-4 shrink-0" />
+                    <h3 className="text-sm font-bold">
+                      {config.cardPaymentTitle || 'Online Debit / Credit Card Checkout'}
+                    </h3>
+                  </div>
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1a7a3a]">
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    Card Mode
+                  </span>
+                </div>
 
-            <div className="space-y-3 text-xs">
-              <div>
-                <p className="text-neutral-500">Bank / Wallet Service</p>
-                <p className="font-bold text-neutral-900 text-sm">{config.bankName}</p>
-              </div>
-              <div>
-                <p className="text-neutral-500">Account Title</p>
-                <p className="font-bold text-neutral-900 text-sm">{config.accountTitle}</p>
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <p className="text-neutral-500">Account / Mobile Number</p>
-                  <p className="font-mono font-bold text-neutral-900 text-sm tabular-nums">
-                    {config.accountNumber}
+                <div className="bg-[#f4fbf6] border border-[#b7d9bf] rounded p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-neutral-600">
+                      Amount to Pay
+                    </span>
+                    <span className="font-mono text-lg font-bold text-[#1a7a3a] tabular-nums">
+                      Rs {totalPayable.toLocaleString()}/-
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-neutral-600 leading-relaxed">
+                    Settlement is routed directly to the portal&apos;s protected merchant card
+                    channel. Personal banking and account details stay hidden for privacy.
+                  </p>
+                  {config.cardCheckoutUrl && /^https:\/\//i.test(config.cardCheckoutUrl) ? (
+                    <a
+                      href={config.cardCheckoutUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] transition-colors"
+                    >
+                      <CreditCard className="w-4 h-4" />
+                      Pay Rs {totalPayable.toLocaleString()}/- via Debit / Credit Card
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  ) : (
+                    <div className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded p-2.5 leading-relaxed">
+                      Card checkout mode is active. Follow the <strong>How to Pay</strong> steps
+                      below and enter your payment reference or upload your receipt to submit your
+                      Challan.
+                    </div>
+                  )}
+                </div>
+
+                <div className="bg-emerald-50/70 border border-emerald-200 rounded p-3 text-xs text-neutral-800 space-y-1">
+                  <p className="font-bold text-[#1a7a3a]">Private ID — Half-Rate Pricing</p>
+                  <p className="leading-relaxed">
+                    <strong>Rs 50</strong> (for Rs 100 stamp) · <strong>Rs 100</strong> (for Rs 200
+                    stamp) · <strong>Rs 150</strong> (for Rs 300 stamp).
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleCopy('acct', config.accountNumber)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-neutral-100 border border-neutral-300 rounded hover:bg-neutral-200 cursor-pointer"
-                >
-                  {copiedField === 'acct' ? (
-                    <Check className="w-3.5 h-3.5 text-[#1a7a3a]" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5" />
-                  )}
-                  {copiedField === 'acct' ? 'Copied' : 'Copy'}
-                </button>
-              </div>
 
-              {config.iban && (
-                <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-neutral-500">IBAN / Raast</p>
-                    <p className="font-mono font-semibold text-neutral-800 break-all">
-                      {config.iban}
-                    </p>
+                <div className="bg-amber-50 border border-amber-200 rounded p-3 text-xs text-amber-950 space-y-1">
+                  <p className="font-bold flex items-center gap-1.5">
+                    <Clock className="w-4 h-4 text-amber-700 shrink-0" />
+                    Approval Time: Up to 2 Days
+                  </p>
+                  <p className="leading-relaxed">{config.approvalNotice}</p>
+                </div>
+              </div>
+            ) : (
+              <div className="bg-white border border-neutral-200 rounded-md p-5 space-y-4">
+                <div className="flex items-center justify-between border-b border-neutral-200 pb-3">
+                  <div className="flex items-center gap-2 text-[#1a7a3a]">
+                    <Landmark className="w-4 h-4 shrink-0" />
+                    <h3 className="text-sm font-bold">Payment Account Details</h3>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => handleCopy('iban', config.iban)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-neutral-100 border border-neutral-300 rounded hover:bg-neutral-200 shrink-0 cursor-pointer"
-                  >
-                    {copiedField === 'iban' ? (
-                      <Check className="w-3.5 h-3.5 text-[#1a7a3a]" />
-                    ) : (
-                      <Copy className="w-3.5 h-3.5" />
-                    )}
-                    {copiedField === 'iban' ? 'Copied' : 'Copy'}
-                  </button>
+                  <span className="text-[11px] font-semibold text-neutral-600">
+                    Private Vendor ID
+                  </span>
+                </div>
+
+                <div className="space-y-3 text-xs">
+                  <div>
+                    <p className="text-neutral-500">Bank / Wallet Service</p>
+                    <p className="font-bold text-neutral-900 text-sm">{config.bankName}</p>
+                  </div>
+                  <div>
+                    <p className="text-neutral-500">Account Title</p>
+                    <p className="font-bold text-neutral-900 text-sm">{config.accountTitle}</p>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-neutral-500">Account / Mobile Number</p>
+                      <p className="font-mono font-bold text-neutral-900 text-sm tabular-nums">
+                        {config.accountNumber}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleCopy('acct', config.accountNumber)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-neutral-100 border border-neutral-300 rounded hover:bg-neutral-200 cursor-pointer"
+                    >
+                      {copiedField === 'acct' ? (
+                        <Check className="w-3.5 h-3.5 text-[#1a7a3a]" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                      {copiedField === 'acct' ? 'Copied' : 'Copy'}
+                    </button>
+                  </div>
+
+                  {config.iban && (
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-neutral-500">IBAN / Raast</p>
+                        <p className="font-mono font-semibold text-neutral-800 break-all">
+                          {config.iban}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleCopy('iban', config.iban)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-neutral-100 border border-neutral-300 rounded hover:bg-neutral-200 shrink-0 cursor-pointer"
+                      >
+                        {copiedField === 'iban' ? (
+                          <Check className="w-3.5 h-3.5 text-[#1a7a3a]" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                        {copiedField === 'iban' ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                <div className="bg-emerald-50/70 border border-emerald-200 rounded p-3 text-xs text-neutral-800 space-y-1">
+                  <p className="font-bold text-[#1a7a3a]">Private ID — Half-Rate Pricing</p>
+                  <p className="leading-relaxed">
+                    Because this portal operates under a <strong>Private Vendor ID</strong>, Challan
+                    rates are 50% of stamp face value: <strong>Rs 50</strong> (for Rs 100 stamp),{' '}
+                    <strong>Rs 100</strong> (for Rs 200 stamp), and <strong>Rs 150</strong> (for Rs
+                    300 stamp).
+                  </p>
+                </div>
+
+                <div className="bg-amber-50 border border-amber-200 rounded p-3 text-xs text-amber-950 space-y-1">
+                  <p className="font-bold flex items-center gap-1.5">
+                    <Clock className="w-4 h-4 text-amber-700 shrink-0" />
+                    Approval Time: Up to 2 Days
+                  </p>
+                  <p className="leading-relaxed">{config.approvalNotice}</p>
+                </div>
+
+                <p className="text-xs text-neutral-600 leading-relaxed">{config.instructions}</p>
+              </div>
+            )}
+
+            {/* Separate Visible "How to Pay" Menu / Dropdown Section */}
+            <div className="bg-white border border-neutral-200 rounded-md overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setHowToPayOpen((o) => !o)}
+                aria-expanded={howToPayOpen}
+                className="w-full px-4 py-3 bg-[#f7f9f7] hover:bg-[#eef5ef] flex items-center justify-between gap-2 text-left border-b border-neutral-200 cursor-pointer transition-colors"
+              >
+                <span className="inline-flex items-center gap-2 text-xs font-bold text-[#1a7a3a]">
+                  <Menu className="w-4 h-4 shrink-0" />
+                  How to Pay — Step-by-Step Guide
+                </span>
+                {howToPayOpen ? (
+                  <ChevronUp className="w-4 h-4 text-neutral-600 shrink-0" />
+                ) : (
+                  <ChevronDown className="w-4 h-4 text-neutral-600 shrink-0" />
+                )}
+              </button>
+              {howToPayOpen && (
+                <div className="p-4 text-xs text-neutral-700 space-y-2 leading-relaxed">
+                  {(isCardMode
+                    ? (
+                        config.howToPaySteps ||
+                        '1. Select stamp quantities (Rs 100 / 200 / 300) to calculate Total Payable.\n2. Complete Card Payment via the checkout link without needing Admin bank details.\n3. Enter your Cardholder Name / Last 4 Digits and Reference ID (or upload receipt).\n4. Submit Challan 32-A — stock is credited after Admin verification.'
+                      )
+                        .split(/\r?\n/)
+                        .map((s) => s.trim())
+                        .filter(Boolean)
+                    : [
+                        '1. Select stamp quantities (Rs 100 / 200 / 300) to calculate your exact Total Payable.',
+                        '2. Send the exact Total Payable amount to the official JazzCash / Easypaisa / Bank account shown above.',
+                        '3. Enter your Transaction ID (TID) and/or upload a clear screenshot of the payment slip.',
+                        '4. Submit Challan 32-A — your stamp stock will be credited once verified by Admin.',
+                      ]
+                  ).map((step, idx) => (
+                    <div
+                      key={idx}
+                      className="bg-neutral-50 border border-neutral-200 rounded px-3 py-2 text-neutral-800 whitespace-pre-wrap"
+                    >
+                      {step}
+                    </div>
+                  ))}
                 </div>
               )}
             </div>
-
-            <div className="bg-emerald-50/70 border border-emerald-200 rounded p-3 text-xs text-neutral-800 space-y-1">
-              <p className="font-bold text-[#1a7a3a]">Private ID — Half-Rate Pricing</p>
-              <p className="leading-relaxed">
-                Because this portal operates under a <strong>Private Vendor ID</strong>, Challan
-                rates are 50% of stamp face value: <strong>Rs 50</strong> (for Rs 100 stamp),{' '}
-                <strong>Rs 100</strong> (for Rs 200 stamp), and <strong>Rs 150</strong> (for Rs
-                300 stamp).
-              </p>
-            </div>
-
-            <div className="bg-amber-50 border border-amber-200 rounded p-3 text-xs text-amber-950 space-y-1">
-              <p className="font-bold flex items-center gap-1.5">
-                <Clock className="w-4 h-4 text-amber-700 shrink-0" />
-                Approval Time: Up to 2 Days
-              </p>
-              <p className="leading-relaxed">{config.approvalNotice}</p>
-            </div>
-
-            <p className="text-xs text-neutral-600 leading-relaxed">{config.instructions}</p>
           </div>
 
           {/* Right: Multi-Denomination Challan Builder & Slip Upload */}
@@ -506,28 +654,37 @@ export function VendorChallanView({
                   <label className="block text-xs font-semibold text-neutral-700 mb-1">
                     Payment Method
                   </label>
-                  <select
-                    value={paymentMethod}
-                    onChange={(e) => setPaymentMethod(e.target.value)}
-                    className="w-full px-3 py-2 text-sm bg-white border border-neutral-300 rounded"
-                  >
-                    <option value="JazzCash">JazzCash</option>
-                    <option value="Easypaisa">Easypaisa</option>
-                    <option value="Bank Transfer">Bank Transfer</option>
-                    <option value="Raast">Raast</option>
-                  </select>
+                  {isCardMode ? (
+                    <div className="w-full px-3 py-2 text-sm font-semibold text-[#1a7a3a] bg-[#f4fbf6] border border-[#b7d9bf] rounded flex items-center gap-2">
+                      <CreditCard className="w-4 h-4 shrink-0" />
+                      Card Payment (Online Checkout)
+                    </div>
+                  ) : (
+                    <select
+                      value={paymentMethod}
+                      onChange={(e) => setPaymentMethod(e.target.value)}
+                      className="w-full px-3 py-2 text-sm bg-white border border-neutral-300 rounded"
+                    >
+                      <option value="JazzCash">JazzCash</option>
+                      <option value="Easypaisa">Easypaisa</option>
+                      <option value="Bank Transfer">Bank Transfer</option>
+                      <option value="Raast">Raast</option>
+                    </select>
+                  )}
                 </div>
 
                 <div>
                   <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                    Sender Mobile / Account No
+                    {isCardMode
+                      ? 'Cardholder Name / Last 4 Digits'
+                      : 'Sender Mobile / Account No'}
                   </label>
                   <input
                     type="text"
                     required
                     value={senderAccount}
                     onChange={(e) => setSenderAccount(e.target.value)}
-                    placeholder="03**-*******"
+                    placeholder={isCardMode ? 'Name — **** 1234' : '03**-*******'}
                     className="w-full px-3 py-2 text-sm font-mono bg-white border border-neutral-300 rounded"
                   />
                 </div>
@@ -536,20 +693,26 @@ export function VendorChallanView({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                    Transaction ID (TID) — Optional if Slip Uploaded
+                    {isCardMode
+                      ? 'Card Payment Reference / Auth ID — Optional if Receipt Uploaded'
+                      : 'Transaction ID (TID) — Optional if Slip Uploaded'}
                   </label>
                   <input
                     type="text"
                     value={transactionId}
                     onChange={(e) => setTransactionId(e.target.value)}
-                    placeholder="Enter Transaction ID (TID)"
+                    placeholder={
+                      isCardMode ? 'Enter Payment Reference / Auth ID' : 'Enter Transaction ID (TID)'
+                    }
                     className="w-full px-3 py-2 text-sm font-mono bg-white border border-neutral-300 rounded"
                   />
                 </div>
 
                 <div>
                   <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                    Upload Payment Slip (Image)
+                    {isCardMode
+                      ? 'Upload Card Payment Receipt (Image)'
+                      : 'Upload Payment Slip (Image)'}
                   </label>
                   <label className="flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-neutral-700 bg-neutral-50 border border-dashed border-neutral-400 rounded cursor-pointer hover:bg-neutral-100">
                     <Upload className="w-4 h-4 text-[#1a7a3a]" />

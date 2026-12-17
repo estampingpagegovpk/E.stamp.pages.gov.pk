@@ -16,7 +16,7 @@ import {
   Users,
   Wallet,
 } from 'lucide-react';
-import { apiFetch, setAuthToken } from './api';
+import { apiFetch, getAuthToken, setAuthToken, setOnUnauthorized } from './api';
 import { PortalConfig, VendorProfile } from './types';
 import { AdminDashboardView, AdminSection } from './components/AdminDashboardView';
 import { AuthView } from './components/AuthView';
@@ -47,10 +47,15 @@ const INITIAL_CONFIG: PortalConfig = {
   subTitle: 'PRIVATE ID — STAMP VENDOR PORTAL',
   helpline: '(042) 111-22-22-77 (Monday to Saturday 9:00 AM - 5:00 PM)',
   provincePrefix: 'PB',
+  paymentMode: 'normal',
   bankName: 'JazzCash / Easypaisa / Meezan Bank',
   accountTitle: 'Portal Administrator',
   accountNumber: '0300-0000000',
   iban: 'PK00MEZN0000000000000000',
+  cardPaymentTitle: 'Online Debit / Credit Card Checkout',
+  cardCheckoutUrl: '',
+  howToPaySteps:
+    '1. Select the number of Rs 100, Rs 200, and Rs 300 stamps you need to calculate your Total Payable amount.\n2. Click "Pay with Debit / Credit Card" (or use the merchant card checkout link provided) and complete payment for the exact Total Payable amount.\n3. Note down the Payment Reference / Auth ID from your card payment receipt.\n4. Enter your Cardholder Name / Last 4 Digits and Reference ID (or upload your receipt screenshot), then submit Challan 32-A for verification.',
   approvalNotice:
     'Payment verification & Challan approval takes up to 2 working days (48 hours). Your requested stamp stock (Rs 100 / 200 / 300) will be credited after Admin approval.',
   instructions:
@@ -153,6 +158,9 @@ function PortalApp() {
         if (!cfgRes.adminSetupRequired) {
           setShowBootstrap(false);
         }
+        if (!meRes.role) {
+          setAuthToken(null);
+        }
         setRole(meRes.role);
         setVendor(meRes.vendor);
       })
@@ -168,9 +176,89 @@ function PortalApp() {
     };
   }, []);
 
+  useEffect(() => {
+    setOnUnauthorized(() => {
+      setRole(null);
+      setVendor(null);
+      setPage('home');
+      setShowPublicVerify(false);
+    });
+    return () => setOnUnauthorized(null);
+  }, []);
+
+  useEffect(() => {
+    if (!role) return;
+
+    let closeSignalSent = false;
+
+    const pingHeartbeat = () => {
+      if (!getAuthToken()) return;
+      void apiFetch<{ ok: boolean }>('/api/auth/heartbeat', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      }).catch(() => {});
+    };
+
+    const sendTabClose = () => {
+      if (closeSignalSent) return;
+      const token = getAuthToken();
+      if (!token) return;
+      closeSignalSent = true;
+      try {
+        void fetch('/api/auth/tab-close', {
+          method: 'POST',
+          keepalive: true,
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+          },
+          body: JSON.stringify({ token }),
+        });
+      } catch {
+        // ignore network errors during unload
+      }
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        closeSignalSent = false;
+        pingHeartbeat();
+      }
+    };
+
+    const handlePageShow = () => {
+      closeSignalSent = false;
+      pingHeartbeat();
+    };
+
+    const intervalId = window.setInterval(pingHeartbeat, 20_000);
+    window.addEventListener('pagehide', sendTabClose);
+    window.addEventListener('beforeunload', sendTabClose);
+    window.addEventListener('pageshow', handlePageShow);
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('pagehide', sendTabClose);
+      window.removeEventListener('beforeunload', sendTabClose);
+      window.removeEventListener('pageshow', handlePageShow);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [role]);
+
   const navigate = (next: PageId) => {
     setPage(next);
     window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (next === 'challan-create' || next === 'challan-track' || next === 'admin-settings') {
+      void apiFetch<{ config: PortalConfig; emailOtpRequired?: boolean }>('/api/config')
+        .then((cfgRes) => {
+          setConfig(cfgRes.config);
+          if (typeof cfgRes.emailOtpRequired === 'boolean') {
+            setEmailOtpRequired(cfgRes.emailOtpRequired);
+          }
+        })
+        .catch(() => {});
+    }
   };
 
   const handleLogOff = async () => {
@@ -560,7 +648,7 @@ function PortalApp() {
                   colorClass="bg-[#d9b77c]"
                   icon={<Settings className="w-9 h-9" />}
                   title="Payment & Portal Settings"
-                  description="Update JazzCash/Easypaisa/Bank details, 2-day notice, and Admin ID"
+                  description="Switch Normal vs Card Payment mode, account details, 2-day notice & Admin ID"
                   onClick={() => navigate('admin-settings')}
                 />
                 <PortalTile

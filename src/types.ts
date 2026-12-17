@@ -31,15 +31,22 @@ export interface VendorProfile {
   updatedAt: string;
 }
 
+export type PaymentMode = 'normal' | 'card';
+
 export interface PortalConfig {
   portalName: string;
   subTitle: string;
   helpline: string;
   provincePrefix: string;
+  paymentMode?: PaymentMode;
   bankName: string;
   accountTitle: string;
   accountNumber: string;
   iban: string;
+  cardPaymentTitle?: string;
+  cardCheckoutUrl?: string;
+  cardPrivateNote?: string;
+  howToPaySteps?: string;
   approvalNotice: string;
   instructions: string;
   contactEmail: string;

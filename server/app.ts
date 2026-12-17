@@ -36,10 +36,16 @@ const DEFAULT_CONFIG = {
   subTitle: 'PRIVATE ID — STAMP VENDOR PORTAL',
   helpline: '(042) 111-22-22-77 (Monday to Saturday 9:00 AM - 5:00 PM)',
   provincePrefix: 'PB',
+  paymentMode: 'normal' as 'normal' | 'card',
   bankName: 'JazzCash / Easypaisa / Meezan Bank',
   accountTitle: 'Portal Administrator',
   accountNumber: '0300-0000000',
   iban: 'PK00MEZN0000000000000000',
+  cardPaymentTitle: 'Online Debit / Credit Card Checkout',
+  cardCheckoutUrl: '',
+  cardPrivateNote: '',
+  howToPaySteps:
+    '1. Select the number of Rs 100, Rs 200, and Rs 300 stamps you need to calculate your Total Payable amount.\n2. Click "Pay with Debit / Credit Card" (or use the merchant card checkout link provided) and complete payment for the exact Total Payable amount.\n3. Note down the Payment Reference / Auth ID from your card payment receipt.\n4. Enter your Cardholder Name / Last 4 Digits and Reference ID (or upload your receipt screenshot), then submit Challan 32-A for verification.',
   approvalNotice:
     'Payment verification & Challan approval takes up to 2 working days (48 hours). Your requested stamp stock (Rs 100 / 200 / 300) will be credited after Admin approval.',
   instructions:
@@ -47,6 +53,44 @@ const DEFAULT_CONFIG = {
   contactEmail: 'estamp-support@vendor-portal.pk',
   requireStampEmailOtp: true,
 };
+
+function validateHttpsCheckoutUrl(raw: unknown): string {
+  const val = String(raw || '').trim();
+  if (!val) return '';
+  let parsed: URL;
+  try {
+    parsed = new URL(val);
+  } catch {
+    throw new Error('Card Payment Link must be a valid https:// URL.');
+  }
+  if (parsed.protocol !== 'https:') {
+    throw new Error('Card Payment Link must start with https://');
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (
+    host === 'localhost' ||
+    host === '::1' ||
+    /^(127\.|10\.|192\.168\.|169\.254\.|0\.)/.test(host) ||
+    /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+  ) {
+    throw new Error('Card Payment Link cannot point to a private or local address.');
+  }
+  return parsed.toString().slice(0, 500);
+}
+
+function redactConfigForPublic(cfg: typeof DEFAULT_CONFIG) {
+  const { cardPrivateNote: _omitPrivate, ...rest } = cfg;
+  if (cfg.paymentMode === 'card') {
+    return {
+      ...rest,
+      bankName: '',
+      accountTitle: '',
+      accountNumber: '',
+      iban: '',
+    };
+  }
+  return rest;
+}
 
 function normalizeId(raw: string): string {
   return String(raw || '')
@@ -84,31 +128,14 @@ function verifySecret(secret: string, stored: string): boolean {
   return crypto.timingSafeEqual(derived, expected);
 }
 
+const SESSION_IDLE_MS = 90 * 1000; // Auto-expires if tab dies/loses network without beacon
+const TAB_CLOSE_GRACE_MS = 2000; // Grace window only for same-tab reload (F5)
+
 interface SessionPayload {
   uid: string;
   role: 'admin' | 'vendor';
+  sid: string;
   exp: number;
-}
-
-function parseCookies(header: string | undefined): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (!header) return out;
-  for (const part of header.split(';')) {
-    const idx = part.indexOf('=');
-    if (idx === -1) continue;
-    const k = part.slice(0, idx).trim();
-    const v = decodeURIComponent(part.slice(idx + 1).trim());
-    out[k] = v;
-  }
-  return out;
-}
-
-function setSessionCookie(res: Response, token: string) {
-  const maxAge = 60 * 60 * 24 * 7;
-  res.setHeader(
-    'Set-Cookie',
-    `${COOKIE_NAME}=${encodeURIComponent(token)}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=None; Partitioned`,
-  );
 }
 
 function clearSessionCookie(res: Response) {
@@ -419,6 +446,7 @@ async function buildApiApp(): Promise<express.Express> {
     try {
       const parsed = JSON.parse(Buffer.from(data, 'base64url').toString('utf8')) as SessionPayload;
       if (!parsed.exp || Date.now() > parsed.exp) return null;
+      if (!parsed.sid || !parsed.uid) return null;
       if (parsed.role !== 'admin' && parsed.role !== 'vendor') return null;
       return parsed;
     } catch {
@@ -426,39 +454,125 @@ async function buildApiApp(): Promise<express.Express> {
     }
   }
 
-  function extractSession(req: Request): SessionPayload | null {
+  function extractBearerToken(req: Request): string {
     const authHeader = req.headers.authorization;
     if (authHeader && authHeader.startsWith('Bearer ')) {
-      const token = authHeader.slice(7).trim();
-      const verified = verifySessionToken(token);
-      if (verified) return verified;
+      return authHeader.slice(7).trim();
     }
-    const cookies = parseCookies(req.headers.cookie);
-    if (cookies[COOKIE_NAME]) {
-      return verifySessionToken(cookies[COOKIE_NAME]);
-    }
-    return null;
+    return '';
   }
 
-  function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
-    const session = extractSession(req);
+  async function claimSingleSession(
+    userKey: string,
+    role: 'admin' | 'vendor',
+  ): Promise<{ sid: string; token: string } | null> {
+    const now = Date.now();
+    const sid = crypto.randomBytes(16).toString('hex');
+    try {
+      const claimed = await db.transaction(async (tx) => {
+        await tx.execute(
+          'DELETE FROM active_sessions WHERE user_key = ? AND (expires_at <= ? OR (tab_closing_at > 0 AND tab_closing_at <= ?))',
+          [userKey, now, now - TAB_CLOSE_GRACE_MS],
+        );
+        const existing = await tx.queryOne<{ session_id: string }>(
+          db.isPostgres
+            ? 'SELECT session_id FROM active_sessions WHERE user_key = ? FOR UPDATE'
+            : 'SELECT session_id FROM active_sessions WHERE user_key = ?',
+          [userKey],
+        );
+        if (existing) {
+          return false;
+        }
+        await tx.execute(
+          'INSERT INTO active_sessions (user_key, session_id, role, last_seen, expires_at, tab_closing_at) VALUES (?, ?, ?, ?, ?, 0)',
+          [userKey, sid, role, now, now + SESSION_IDLE_MS],
+        );
+        return true;
+      });
+      if (!claimed) return null;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (/unique|constraint|23505|PRIMARY KEY/i.test(msg)) {
+        return null;
+      }
+      throw err;
+    }
+    const token = signSession({
+      uid: userKey,
+      role,
+      sid,
+      exp: now + 1000 * 60 * 60 * 24,
+    });
+    return { sid, token };
+  }
+
+  async function validateActiveSession(
+    req: Request,
+    forceRefresh = false,
+  ): Promise<SessionPayload | null> {
+    const token = extractBearerToken(req);
+    const parsed = verifySessionToken(token);
+    if (!parsed) return null;
+
+    const row = await db.queryOne<{
+      session_id: string;
+      last_seen: number | string;
+      expires_at: number | string;
+      tab_closing_at: number | string;
+    }>(
+      'SELECT session_id, last_seen, expires_at, tab_closing_at FROM active_sessions WHERE user_key = ?',
+      [parsed.uid],
+    );
+    if (!row || String(row.session_id) !== parsed.sid) {
+      return null;
+    }
+
+    const now = Date.now();
+    if (Number(row.expires_at) <= now) {
+      await db.execute('DELETE FROM active_sessions WHERE user_key = ? AND session_id = ?', [
+        parsed.uid,
+        parsed.sid,
+      ]);
+      return null;
+    }
+
+    if (
+      forceRefresh ||
+      Number(row.tab_closing_at) > 0 ||
+      now - Number(row.last_seen) >= 10_000
+    ) {
+      await db.execute(
+        'UPDATE active_sessions SET last_seen = ?, expires_at = ?, tab_closing_at = 0 WHERE user_key = ? AND session_id = ?',
+        [now, now + SESSION_IDLE_MS, parsed.uid, parsed.sid],
+      );
+    }
+
+    return parsed;
+  }
+
+  const requireAuth = wrap(async (req, res, next) => {
+    const session = await validateActiveSession(req);
     if (!session) {
-      res.status(401).json({ error: 'Authentication required.' });
+      res.status(401).json({ error: 'Session expired or logged out. Please sign in again.' });
       return;
     }
     req.session = session;
     next();
-  }
+  });
 
-  function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
-    const session = extractSession(req);
-    if (!session || session.role !== 'admin') {
+  const requireAdmin = wrap(async (req, res, next) => {
+    const session = await validateActiveSession(req);
+    if (!session) {
+      res.status(401).json({ error: 'Session expired or logged out. Please sign in again.' });
+      return;
+    }
+    if (session.role !== 'admin') {
       res.status(403).json({ error: 'Admin access required.' });
       return;
     }
     req.session = session;
     next();
-  }
+  });
 
   interface VendorAccounting {
     issued100: number;
@@ -632,10 +746,12 @@ async function buildApiApp(): Promise<express.Express> {
   // Public portal config + bootstrap status
   app.get(
     '/api/config',
-    wrap(async (_req, res) => {
+    wrap(async (req, res) => {
       const cfg = await getPortalConfig();
+      const session = await validateActiveSession(req);
+      const isAdmin = session?.role === 'admin';
       res.json({
-        config: cfg,
+        config: isAdmin ? cfg : redactConfigForPublic(cfg),
         adminSetupRequired: !(await isAdminConfigured()),
         emailOtpRequired:
           Boolean(cfg.requireStampEmailOtp) && (await hasAnyConfiguredEmailSender(db)),
@@ -672,13 +788,15 @@ async function buildApiApp(): Promise<express.Express> {
         ['admin_cnic_hash', hash],
       );
 
-      const token = signSession({
-        uid: 'admin',
-        role: 'admin',
-        exp: Date.now() + 1000 * 60 * 60 * 24 * 7,
-      });
-      setSessionCookie(res, token);
-      res.json({ token, role: 'admin', vendor: null });
+      const claimed = await claimSingleSession('admin', 'admin');
+      if (!claimed) {
+        res.status(409).json({
+          error: 'This Admin ID is already logged in on another tab or device.',
+        });
+        return;
+      }
+      clearSessionCookie(res);
+      res.json({ token: claimed.token, role: 'admin', vendor: null });
     }),
   );
 
@@ -687,11 +805,11 @@ async function buildApiApp(): Promise<express.Express> {
     res.json(createCaptchaChallenge());
   });
 
-  // Current Session
+  // Current Session (per-tab only — never auto-logged-in from cross-tab cookies)
   app.get(
     '/api/auth/me',
     wrap(async (req, res) => {
-      const session = extractSession(req);
+      const session = await validateActiveSession(req, true);
       if (!session) {
         res.json({ role: null, vendor: null });
         return;
@@ -704,6 +822,10 @@ async function buildApiApp(): Promise<express.Express> {
         session.uid,
       ]);
       if (!row || row.status !== 'active') {
+        await db.execute('DELETE FROM active_sessions WHERE user_key = ? AND session_id = ?', [
+          session.uid,
+          session.sid,
+        ]);
         clearSessionCookie(res);
         res.json({ role: null, vendor: null });
         return;
@@ -712,7 +834,7 @@ async function buildApiApp(): Promise<express.Express> {
     }),
   );
 
-  // Login (CNIC + Password for Vendors, or Hidden Secret Admin ID without password!)
+  // Login (CNIC + Password for Vendors, or Hidden Secret Admin ID without password — strictly 1 active session per ID)
   app.post(
     '/api/auth/login',
     wrap(async (req, res) => {
@@ -726,13 +848,16 @@ async function buildApiApp(): Promise<express.Express> {
       }
 
       if (await matchesAdminSecret(normalized)) {
-        const token = signSession({
-          uid: 'admin',
-          role: 'admin',
-          exp: Date.now() + 1000 * 60 * 60 * 24 * 7,
-        });
-        setSessionCookie(res, token);
-        res.json({ token, role: 'admin', vendor: null });
+        const claimed = await claimSingleSession('admin', 'admin');
+        if (!claimed) {
+          res.status(409).json({
+            error:
+              'This ID is already logged in on another tab or device. Only 1 active login is allowed at a time — please close that tab or log out first.',
+          });
+          return;
+        }
+        clearSessionCookie(res);
+        res.json({ token: claimed.token, role: 'admin', vendor: null });
         return;
       }
 
@@ -779,13 +904,16 @@ async function buildApiApp(): Promise<express.Express> {
       }
 
       const vendor = await mapVendorRow(row);
-      const token = signSession({
-        uid: vendor.uid,
-        role: 'vendor',
-        exp: Date.now() + 1000 * 60 * 60 * 24 * 7,
-      });
-      setSessionCookie(res, token);
-      res.json({ token, role: 'vendor', vendor });
+      const claimed = await claimSingleSession(vendor.uid, 'vendor');
+      if (!claimed) {
+        res.status(409).json({
+          error:
+            'This ID is already logged in on another tab or device. Only 1 active login is allowed at a time — please close that tab or log out first.',
+        });
+        return;
+      }
+      clearSessionCookie(res);
+      res.json({ token: claimed.token, role: 'vendor', vendor });
     }),
   );
 
@@ -1003,10 +1131,63 @@ async function buildApiApp(): Promise<express.Express> {
     }),
   );
 
-  app.post('/api/auth/logout', (_req, res) => {
-    clearSessionCookie(res);
-    res.json({ ok: true });
-  });
+  app.post(
+    '/api/auth/heartbeat',
+    wrap(async (req, res) => {
+      const session = await validateActiveSession(req, true);
+      if (!session) {
+        res.status(401).json({ error: 'Session ended or expired. Please sign in again.' });
+        return;
+      }
+      if (session.role === 'vendor') {
+        const vRow = await db.queryOne<{ status: string }>(
+          'SELECT status FROM vendors WHERE uid = ?',
+          [session.uid],
+        );
+        if (!vRow || vRow.status !== 'active') {
+          await db.execute('DELETE FROM active_sessions WHERE user_key = ? AND session_id = ?', [
+            session.uid,
+            session.sid,
+          ]);
+          res.status(401).json({ error: 'Vendor account is no longer active.' });
+          return;
+        }
+      }
+      res.json({ ok: true });
+    }),
+  );
+
+  app.post(
+    '/api/auth/tab-close',
+    wrap(async (req, res) => {
+      const token = extractBearerToken(req) || String(req.body?.token || '').trim();
+      const parsed = verifySessionToken(token);
+      if (parsed) {
+        await db.execute(
+          'UPDATE active_sessions SET tab_closing_at = ? WHERE user_key = ? AND session_id = ?',
+          [Date.now(), parsed.uid, parsed.sid],
+        );
+      }
+      clearSessionCookie(res);
+      res.json({ ok: true });
+    }),
+  );
+
+  app.post(
+    '/api/auth/logout',
+    wrap(async (req, res) => {
+      const token = extractBearerToken(req) || String(req.body?.token || '').trim();
+      const parsed = verifySessionToken(token);
+      if (parsed) {
+        await db.execute('DELETE FROM active_sessions WHERE user_key = ? AND session_id = ?', [
+          parsed.uid,
+          parsed.sid,
+        ]);
+      }
+      clearSessionCookie(res);
+      res.json({ ok: true });
+    }),
+  );
 
   // Vendor Profile & Password Update
   app.put(
@@ -1129,7 +1310,11 @@ async function buildApiApp(): Promise<express.Express> {
         return;
       }
 
-      const paymentMethod = String(req.body?.paymentMethod || 'JazzCash').trim().slice(0, 50);
+      const cfg = await getPortalConfig();
+      const isCardMode = cfg.paymentMode === 'card';
+      const paymentMethod = isCardMode
+        ? 'Card Payment (Online Checkout)'
+        : String(req.body?.paymentMethod || 'JazzCash').trim().slice(0, 50);
       const transactionId = String(req.body?.transactionId || '').trim().slice(0, 80);
       const senderAccount = String(req.body?.senderAccount || '').trim().slice(0, 50);
       const note = String(req.body?.note || '').trim().slice(0, 300);
@@ -1144,12 +1329,18 @@ async function buildApiApp(): Promise<express.Express> {
 
       if (!transactionId && !slipImage) {
         res.status(400).json({
-          error: 'Please enter your Transaction ID (TID) or upload a payment slip image.',
+          error: isCardMode
+            ? 'Please enter your Card Payment Reference / Auth ID or upload your payment receipt.'
+            : 'Please enter your Transaction ID (TID) or upload a payment slip image.',
         });
         return;
       }
-      if (senderAccount.length < 4) {
-        res.status(400).json({ error: 'Please enter your sender mobile or account number.' });
+      if (senderAccount.length < 3) {
+        res.status(400).json({
+          error: isCardMode
+            ? 'Please enter Cardholder Name or Last 4 Digits.'
+            : 'Please enter your sender mobile or account number.',
+        });
         return;
       }
 
@@ -1622,16 +1813,18 @@ async function buildApiApp(): Promise<express.Express> {
     '/api/admin/overview',
     requireAdmin,
     wrap(async (_req, res) => {
-      const [challanRows, vendorRows, stampRows] = await Promise.all([
+      const [challanRows, vendorRows, stampRows, cfg] = await Promise.all([
         db.queryAll<Record<string, unknown>>('SELECT * FROM challans ORDER BY created_at DESC LIMIT 1000'),
         db.queryAll<Record<string, unknown>>('SELECT * FROM vendors ORDER BY created_at DESC LIMIT 1000'),
         db.queryAll<Record<string, unknown>>('SELECT * FROM stamps ORDER BY created_at DESC LIMIT 1000'),
+        getPortalConfig(),
       ]);
       const vendors = await mapVendorRows(vendorRows, true);
       res.json({
         challans: challanRows.map(mapChallanRow),
         vendors,
         stamps: stampRows.map(mapStampRow),
+        config: cfg,
       });
     }),
   );
@@ -1883,6 +2076,9 @@ async function buildApiApp(): Promise<express.Express> {
         `UPDATE vendors SET stock_100 = ?, stock_200 = ?, stock_300 = ?, vendor_code = ?, status = ?, updated_at = ? WHERE uid = ?`,
         [next100, next200, next300, vendorCode, status, new Date().toISOString(), uid],
       );
+      if (status !== 'active') {
+        await db.execute('DELETE FROM active_sessions WHERE user_key = ?', [uid]);
+      }
 
       const updated = await db.queryOne<Record<string, unknown>>(
         'SELECT * FROM vendors WHERE uid = ?',
@@ -1988,6 +2184,7 @@ async function buildApiApp(): Promise<express.Express> {
       const vendorCode = String(existing.vendor_code || '');
 
       await db.transaction(async (tx) => {
+        await tx.execute('DELETE FROM active_sessions WHERE user_key = ?', [uid]);
         await tx.execute('DELETE FROM email_otps WHERE vendor_uid = ?', [uid]);
         await tx.execute('DELETE FROM challans WHERE vendor_uid = ?', [uid]);
         await tx.execute('DELETE FROM vendors WHERE uid = ?', [uid]);
@@ -2037,6 +2234,27 @@ async function buildApiApp(): Promise<express.Express> {
     requireAdmin,
     wrap(async (req, res) => {
       const current = await getPortalConfig();
+      let cardCheckoutUrl = current.cardCheckoutUrl || '';
+      if (req.body?.cardCheckoutUrl !== undefined) {
+        try {
+          cardCheckoutUrl = validateHttpsCheckoutUrl(req.body.cardCheckoutUrl);
+        } catch (err) {
+          res.status(400).json({
+            error: err instanceof Error ? err.message : 'Invalid Card Payment Link URL.',
+          });
+          return;
+        }
+      }
+
+      const paymentMode =
+        req.body?.paymentMode === 'card'
+          ? 'card'
+          : req.body?.paymentMode === 'normal'
+          ? 'normal'
+          : current.paymentMode === 'card'
+          ? 'card'
+          : 'normal';
+
       const nextConfig = {
         ...current,
         portalName: String(req.body?.portalName || current.portalName).trim().slice(0, 80),
@@ -2047,10 +2265,22 @@ async function buildApiApp(): Promise<express.Express> {
             .trim()
             .toUpperCase()
             .slice(0, 10) || 'PB',
-        bankName: String(req.body?.bankName || current.bankName).trim().slice(0, 80),
-        accountTitle: String(req.body?.accountTitle || current.accountTitle).trim().slice(0, 100),
-        accountNumber: String(req.body?.accountNumber || current.accountNumber).trim().slice(0, 50),
+        paymentMode,
+        bankName: String(req.body?.bankName ?? current.bankName).trim().slice(0, 80),
+        accountTitle: String(req.body?.accountTitle ?? current.accountTitle).trim().slice(0, 100),
+        accountNumber: String(req.body?.accountNumber ?? current.accountNumber).trim().slice(0, 50),
         iban: String(req.body?.iban ?? current.iban).trim().slice(0, 50),
+        cardPaymentTitle:
+          String(req.body?.cardPaymentTitle ?? current.cardPaymentTitle).trim().slice(0, 100) ||
+          DEFAULT_CONFIG.cardPaymentTitle,
+        cardCheckoutUrl,
+        cardPrivateNote: String(req.body?.cardPrivateNote ?? current.cardPrivateNote)
+          .trim()
+          .slice(0, 200),
+        howToPaySteps: String(req.body?.howToPaySteps ?? current.howToPaySteps)
+          .replace(/\r\n/g, '\n')
+          .trim()
+          .slice(0, 1500),
         approvalNotice: String(req.body?.approvalNotice || current.approvalNotice)
           .trim()
           .slice(0, 400),
