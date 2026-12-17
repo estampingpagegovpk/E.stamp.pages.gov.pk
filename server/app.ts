@@ -10,6 +10,8 @@ import {
 } from './db.ts';
 import {
   countActiveEmailSenders,
+  createAndSendPasswordResetOtp,
+  createAndSendProfileOtp,
   createAndSendStampOtp,
   hasAnyConfiguredEmailSender,
   listEmailLogs,
@@ -24,6 +26,8 @@ import {
   notifyVendorWarning,
   sendTestSenderEmail,
   upsertEmailSender,
+  verifyAndConsumePasswordResetOtp,
+  verifyAndConsumeProfileOtp,
   verifyAndConsumeStampOtp,
 } from './mailer.ts';
 
@@ -550,6 +554,45 @@ async function buildApiApp(): Promise<express.Express> {
     return parsed;
   }
 
+  const REMEMBER_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+  function hashRememberToken(rawToken: string): string {
+    return crypto
+      .createHmac('sha256', SESSION_SECRET)
+      .update(`rem:${rawToken}`)
+      .digest('hex');
+  }
+
+  async function issueRememberToken(
+    userKey: string,
+    role: 'admin' | 'vendor',
+    cnicDisplay: string,
+    displayName: string,
+  ): Promise<string> {
+    const raw = crypto.randomBytes(32).toString('hex');
+    const tokenHash = hashRememberToken(raw);
+    const now = Date.now();
+    await db.execute('DELETE FROM remember_tokens WHERE expires_at <= ?', [now]);
+    await db.execute(
+      `INSERT INTO remember_tokens (token_hash, user_key, role, cnic_display, display_name, expires_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
+        tokenHash,
+        userKey,
+        role,
+        cnicDisplay.slice(0, 40),
+        displayName.slice(0, 100),
+        now + REMEMBER_TTL_MS,
+        new Date(now).toISOString(),
+      ],
+    );
+    return raw;
+  }
+
+  async function revokeRememberTokensForUser(userKey: string, exec: DbExecutor = db) {
+    await exec.execute('DELETE FROM remember_tokens WHERE user_key = ?', [userKey]);
+  }
+
   const requireAuth = wrap(async (req, res, next) => {
     const session = await validateActiveSession(req);
     if (!session) {
@@ -856,8 +899,12 @@ async function buildApiApp(): Promise<express.Express> {
           });
           return;
         }
+        const rememberToken =
+          req.body?.rememberMe === true
+            ? await issueRememberToken('admin', 'admin', cnicRaw.trim(), 'Portal Administrator')
+            : undefined;
         clearSessionCookie(res);
-        res.json({ token: claimed.token, role: 'admin', vendor: null });
+        res.json({ token: claimed.token, role: 'admin', vendor: null, rememberToken });
         return;
       }
 
@@ -912,8 +959,246 @@ async function buildApiApp(): Promise<express.Express> {
         });
         return;
       }
+      const rememberToken =
+        req.body?.rememberMe === true
+          ? await issueRememberToken(vendor.uid, 'vendor', vendor.cnic, vendor.name)
+          : undefined;
+      clearSessionCookie(res);
+      res.json({ token: claimed.token, role: 'vendor', vendor, rememberToken });
+    }),
+  );
+
+  // Saved Browser Auto-Login (validates revocable token & enforces 1-session lock)
+  app.post(
+    '/api/auth/remember-login',
+    wrap(async (req, res) => {
+      const rawToken = String(req.body?.rememberToken || '').trim();
+      if (rawToken.length < 16) {
+        res.status(401).json({ error: 'No valid saved login found.' });
+        return;
+      }
+      const tokenHash = hashRememberToken(rawToken);
+      const rec = await db.queryOne<{
+        user_key: string;
+        role: string;
+        expires_at: number | string;
+      }>('SELECT user_key, role, expires_at FROM remember_tokens WHERE token_hash = ?', [
+        tokenHash,
+      ]);
+
+      if (!rec) {
+        res.status(401).json({ error: 'Saved login was cleared or changed. Please sign in again.' });
+        return;
+      }
+      if (Number(rec.expires_at) <= Date.now()) {
+        await db.execute('DELETE FROM remember_tokens WHERE token_hash = ?', [tokenHash]);
+        res.status(401).json({ error: 'Saved login expired. Please sign in again.' });
+        return;
+      }
+
+      if (rec.role === 'admin') {
+        const claimed = await claimSingleSession('admin', 'admin');
+        if (!claimed) {
+          res.status(409).json({
+            error:
+              'This ID is already logged in on another tab or device. Only 1 active login is allowed at a time — please close that tab or log out first.',
+          });
+          return;
+        }
+        clearSessionCookie(res);
+        res.json({ token: claimed.token, role: 'admin', vendor: null });
+        return;
+      }
+
+      const row = await db.queryOne<Record<string, unknown>>(
+        'SELECT * FROM vendors WHERE uid = ?',
+        [rec.user_key],
+      );
+      if (!row || String(row.status) !== 'active') {
+        await db.execute('DELETE FROM remember_tokens WHERE token_hash = ?', [tokenHash]);
+        res.status(403).json({ error: 'Account is not active. Please sign in manually.' });
+        return;
+      }
+
+      const vendor = await mapVendorRow(row);
+      const claimed = await claimSingleSession(vendor.uid, 'vendor');
+      if (!claimed) {
+        res.status(409).json({
+          error:
+            'This ID is already logged in on another tab or device. Only 1 active login is allowed at a time — please close that tab or log out first.',
+        });
+        return;
+      }
       clearSessionCookie(res);
       res.json({ token: claimed.token, role: 'vendor', vendor });
+    }),
+  );
+
+  app.post(
+    '/api/auth/forget-remember',
+    wrap(async (req, res) => {
+      const rawToken = String(req.body?.rememberToken || '').trim();
+      if (rawToken.length >= 16) {
+        await db.execute('DELETE FROM remember_tokens WHERE token_hash = ?', [
+          hashRememberToken(rawToken),
+        ]);
+      }
+      res.json({ ok: true });
+    }),
+  );
+
+  // Forgot Password (Verify CNIC + Registered Gmail -> Send OTP -> Reset Password)
+  app.post(
+    '/api/auth/forgot-password/send-otp',
+    wrap(async (req, res) => {
+      const cnicRaw = String(req.body?.cnic || '');
+      const email = String(req.body?.email || '').trim().toLowerCase();
+      const normalized = normalizeId(cnicRaw);
+
+      if (normalized.length < 7) {
+        res.status(400).json({ error: 'Enter your registered 13-digit CNIC number.' });
+        return;
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 120) {
+        res.status(400).json({ error: 'Enter your registered Gmail address.' });
+        return;
+      }
+      if (await matchesAdminSecret(normalized)) {
+        res.status(400).json({ error: 'Password reset is only for Private Vendor IDs.' });
+        return;
+      }
+
+      const row = await db.queryOne<Record<string, unknown>>(
+        'SELECT * FROM vendors WHERE cnic = ? AND LOWER(email) = ?',
+        [normalized, email],
+      );
+      if (!row) {
+        res.status(404).json({
+          error: 'No Private Vendor ID found matching this CNIC number and registered Gmail address.',
+        });
+        return;
+      }
+
+      const status = String(row.status);
+      if (status === 'pending') {
+        res.status(403).json({
+          error: 'Your Private Vendor ID application is still pending Admin approval.',
+        });
+        return;
+      }
+      if (status === 'rejected') {
+        res.status(403).json({
+          error: 'Your Private Vendor ID application was not approved.',
+        });
+        return;
+      }
+      if (status === 'suspended') {
+        res.status(403).json({
+          error: 'Your Private Vendor ID has been suspended by Administrator.',
+        });
+        return;
+      }
+
+      if (!(await hasAnyConfiguredEmailSender(db))) {
+        res.status(400).json({
+          error:
+            'Cannot send Gmail OTP: Admin has not configured an active Gmail Sender account in Gmail Rotation & Email Alerts yet.',
+        });
+        return;
+      }
+
+      const cfg = await getPortalConfig();
+      const result = await createAndSendPasswordResetOtp(db, cfg, {
+        vendorUid: String(row.uid),
+        vendorName: String(row.name),
+        vendorCode: String(row.vendor_code),
+        vendorEmail: email,
+      });
+
+      if (!result.ok) {
+        res.status(400).json({ error: result.error || 'Failed to send Gmail OTP.' });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        sentTo: email,
+        fromEmail: result.fromEmail,
+      });
+    }),
+  );
+
+  app.post(
+    '/api/auth/forgot-password/reset',
+    wrap(async (req, res) => {
+      const cnicRaw = String(req.body?.cnic || '');
+      const email = String(req.body?.email || '').trim().toLowerCase();
+      const otp = String(req.body?.otp || '');
+      const newPassword = String(req.body?.newPassword || '');
+      const confirmPassword = String(req.body?.confirmPassword || '');
+      const normalized = normalizeId(cnicRaw);
+
+      if (normalized.length < 7) {
+        res.status(400).json({ error: 'Enter your registered 13-digit CNIC number.' });
+        return;
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 120) {
+        res.status(400).json({ error: 'Enter your registered Gmail address.' });
+        return;
+      }
+      if (newPassword.length < 6) {
+        res.status(400).json({ error: 'New password must be at least 6 characters.' });
+        return;
+      }
+      if (newPassword !== confirmPassword) {
+        res.status(400).json({ error: 'New Password and Confirm Password do not match.' });
+        return;
+      }
+      if (await matchesAdminSecret(normalized)) {
+        res.status(400).json({ error: 'Password reset is only for Private Vendor IDs.' });
+        return;
+      }
+
+      const row = await db.queryOne<Record<string, unknown>>(
+        "SELECT * FROM vendors WHERE cnic = ? AND LOWER(email) = ? AND status = 'active'",
+        [normalized, email],
+      );
+      if (!row) {
+        res.status(404).json({
+          error: 'No active Private Vendor ID found matching this CNIC number and registered Gmail address.',
+        });
+        return;
+      }
+
+      if (!(await hasAnyConfiguredEmailSender(db))) {
+        res.status(400).json({
+          error:
+            'Gmail OTP verification is required to reset password, but no active Gmail Sender is configured by Admin.',
+        });
+        return;
+      }
+
+      const vendorUid = String(row.uid);
+      const otpCheck = await verifyAndConsumePasswordResetOtp(db, vendorUid, otp);
+      if (!otpCheck.ok) {
+        res.status(400).json({ error: otpCheck.error || 'Invalid Gmail OTP verification code.' });
+        return;
+      }
+
+      const pwHash = hashSecret(newPassword);
+      const now = new Date().toISOString();
+      await db.execute('UPDATE vendors SET password_hash = ?, updated_at = ? WHERE uid = ?', [
+        pwHash,
+        now,
+        vendorUid,
+      ]);
+      await revokeRememberTokensForUser(vendorUid);
+      await db.execute('DELETE FROM active_sessions WHERE user_key = ?', [vendorUid]);
+
+      res.json({
+        ok: true,
+        cnicDisplay: String(row.cnic_display || formatCnicDisplay(cnicRaw)),
+      });
     }),
   );
 
@@ -1189,7 +1474,52 @@ async function buildApiApp(): Promise<express.Express> {
     }),
   );
 
-  // Vendor Profile & Password Update
+  // Vendor Profile & Password Update (Mandatory Gmail OTP Required)
+  app.post(
+    '/api/vendor/profile/send-otp',
+    requireAuth,
+    wrap(async (req, res) => {
+      if (req.session?.role !== 'vendor') {
+        res.status(403).json({ error: 'Vendor access required.' });
+        return;
+      }
+      const vendorRow = await db.queryOne<Record<string, unknown>>(
+        'SELECT * FROM vendors WHERE uid = ?',
+        [req.session.uid],
+      );
+      if (!vendorRow || vendorRow.status !== 'active') {
+        res.status(403).json({ error: 'Active vendor account required.' });
+        return;
+      }
+      if (!(await hasAnyConfiguredEmailSender(db))) {
+        res.status(400).json({
+          error:
+            'Cannot send Gmail OTP: Admin has not configured an active Gmail Sender account in Gmail Rotation & Email Alerts yet.',
+        });
+        return;
+      }
+
+      const cfg = await getPortalConfig();
+      const result = await createAndSendProfileOtp(db, cfg, {
+        vendorUid: String(vendorRow.uid),
+        vendorName: String(vendorRow.name),
+        vendorCode: String(vendorRow.vendor_code),
+        vendorEmail: String(vendorRow.email || '').trim(),
+        hasPasswordChange: Boolean(req.body?.hasPasswordChange),
+      });
+
+      if (!result.ok) {
+        res.status(400).json({ error: result.error || 'Failed to send Gmail OTP.' });
+        return;
+      }
+      res.json({
+        ok: true,
+        sentTo: String(vendorRow.email || '').trim(),
+        fromEmail: result.fromEmail,
+      });
+    }),
+  );
+
   app.put(
     '/api/vendor/profile',
     requireAuth,
@@ -1198,12 +1528,22 @@ async function buildApiApp(): Promise<express.Express> {
         res.status(403).json({ error: 'Vendor access required.' });
         return;
       }
+      const currentVendor = await db.queryOne<Record<string, unknown>>(
+        'SELECT * FROM vendors WHERE uid = ?',
+        [req.session.uid],
+      );
+      if (!currentVendor || currentVendor.status !== 'active') {
+        res.status(403).json({ error: 'Active vendor account required.' });
+        return;
+      }
+
       const name = String(req.body?.name || '').trim();
       const phone = String(req.body?.phone || '').trim();
       const email = String(req.body?.email || '').trim().toLowerCase();
       const cityCode = String(req.body?.cityCode || 'MLT').trim().toUpperCase();
       const officeLocation = String(req.body?.officeLocation || '').trim();
       const newPassword = String(req.body?.newPassword || '');
+      const profileOtp = String(req.body?.profileOtp || '');
 
       if (name.length < 2 || phone.length < 7 || officeLocation.length < 2) {
         res.status(400).json({ error: 'Name, phone, and office location are required.' });
@@ -1240,17 +1580,33 @@ async function buildApiApp(): Promise<express.Express> {
         }
       }
 
+      if (newPassword && newPassword.length < 6) {
+        res.status(400).json({ error: 'New password must be at least 6 characters.' });
+        return;
+      }
+
+      if (!(await hasAnyConfiguredEmailSender(db))) {
+        res.status(400).json({
+          error:
+            'Gmail OTP verification is mandatory to update profile or password, but no active Gmail Sender is configured by Admin.',
+        });
+        return;
+      }
+
+      const otpCheck = await verifyAndConsumeProfileOtp(db, req.session.uid, profileOtp);
+      if (!otpCheck.ok) {
+        res.status(400).json({ error: otpCheck.error || 'Invalid Gmail OTP verification code.' });
+        return;
+      }
+
       const now = new Date().toISOString();
       if (newPassword) {
-        if (newPassword.length < 6) {
-          res.status(400).json({ error: 'New password must be at least 6 characters.' });
-          return;
-        }
         const pwHash = hashSecret(newPassword);
         await db.execute(
           `UPDATE vendors SET name = ?, phone = ?, phone_norm = ?, email = COALESCE(NULLIF(?, ''), email), city_code = ?, office_location = ?, password_hash = ?, updated_at = ? WHERE uid = ?`,
           [name, phone, phoneNorm, email, cityCode, officeLocation, pwHash, now, req.session.uid],
         );
+        await revokeRememberTokensForUser(req.session.uid);
       } else {
         await db.execute(
           `UPDATE vendors SET name = ?, phone = ?, phone_norm = ?, email = COALESCE(NULLIF(?, ''), email), city_code = ?, office_location = ?, updated_at = ? WHERE uid = ?`,
@@ -2078,6 +2434,7 @@ async function buildApiApp(): Promise<express.Express> {
       );
       if (status !== 'active') {
         await db.execute('DELETE FROM active_sessions WHERE user_key = ?', [uid]);
+        await revokeRememberTokensForUser(uid);
       }
 
       const updated = await db.queryOne<Record<string, unknown>>(
@@ -2185,6 +2542,7 @@ async function buildApiApp(): Promise<express.Express> {
 
       await db.transaction(async (tx) => {
         await tx.execute('DELETE FROM active_sessions WHERE user_key = ?', [uid]);
+        await tx.execute('DELETE FROM remember_tokens WHERE user_key = ?', [uid]);
         await tx.execute('DELETE FROM email_otps WHERE vendor_uid = ?', [uid]);
         await tx.execute('DELETE FROM challans WHERE vendor_uid = ?', [uid]);
         await tx.execute('DELETE FROM vendors WHERE uid = ?', [uid]);
@@ -2309,6 +2667,7 @@ async function buildApiApp(): Promise<express.Express> {
           'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value',
           ['admin_cnic_hash', hashSecret(normalized)],
         );
+        await revokeRememberTokensForUser('admin');
       }
 
       res.json({ config: nextConfig });

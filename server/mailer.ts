@@ -645,13 +645,18 @@ export async function notifyStampIssued(
   });
 }
 
-/* -------------------- Stamp Issuance 6-Digit Email OTP -------------------- */
+/* -------------------- Stamp & Profile 6-Digit Email OTP -------------------- */
 
-async function hashOtpCode(db: DbExecutor, vendorUid: string, code: string): Promise<string> {
+async function hashOtpCode(
+  db: DbExecutor,
+  vendorUid: string,
+  purpose: string,
+  code: string,
+): Promise<string> {
   const key = await getMailerKey(db);
   return crypto
     .createHmac('sha256', key)
-    .update(`otp:${vendorUid}:${code}`)
+    .update(`otp:${purpose}:${vendorUid}:${code}`)
     .digest('hex');
 }
 
@@ -693,7 +698,7 @@ export async function createAndSendStampOtp(
   const id = `otp_${crypto.randomBytes(8).toString('hex')}`;
   const expiresAt = Date.now() + 10 * 60 * 1000;
   const nowIso = new Date().toISOString();
-  const codeHash = await hashOtpCode(db, data.vendorUid, code);
+  const codeHash = await hashOtpCode(db, data.vendorUid, 'stamp_issue', code);
 
   // Mark older unused OTPs as used
   await db.execute(
@@ -749,9 +754,191 @@ export async function createAndSendStampOtp(
   return { ok: true, fromEmail: result.fromEmail };
 }
 
-export async function verifyAndConsumeStampOtp(
+export async function createAndSendProfileOtp(
+  db: DbExecutor,
+  cfg: PortalMailConfig,
+  data: {
+    vendorUid: string;
+    vendorName: string;
+    vendorCode: string;
+    vendorEmail: string;
+    hasPasswordChange: boolean;
+  },
+): Promise<{ ok: boolean; fromEmail?: string; error?: string }> {
+  if (!data.vendorEmail) {
+    return {
+      ok: false,
+      error:
+        'No registered Gmail address found on your Vendor ID. Contact Administrator to add your Gmail.',
+    };
+  }
+
+  const recent = await db.queryOne<{ created_at: string }>(
+    `SELECT created_at FROM email_otps WHERE vendor_uid = ? AND purpose = 'profile_update' ORDER BY created_at DESC LIMIT 1`,
+    [data.vendorUid],
+  );
+  if (recent?.created_at) {
+    const elapsedMs = Date.now() - new Date(recent.created_at).getTime();
+    if (!Number.isNaN(elapsedMs) && elapsedMs < 25_000) {
+      const waitSec = Math.ceil((25_000 - elapsedMs) / 1000);
+      return { ok: false, error: `Please wait ${waitSec} seconds before requesting a new OTP code.` };
+    }
+  }
+
+  const code = String(crypto.randomInt(100000, 1000000));
+  const id = `otp_${crypto.randomBytes(8).toString('hex')}`;
+  const expiresAt = Date.now() + 10 * 60 * 1000;
+  const nowIso = new Date().toISOString();
+  const codeHash = await hashOtpCode(db, data.vendorUid, 'profile_update', code);
+
+  await db.execute(
+    `UPDATE email_otps SET used = 1 WHERE vendor_uid = ? AND purpose = 'profile_update' AND used = 0`,
+    [data.vendorUid],
+  );
+
+  await db.execute(
+    `INSERT INTO email_otps (id, vendor_uid, purpose, code_hash, expires_at, attempts, used, created_at)
+     VALUES (?, ?, 'profile_update', ?, ?, 0, 0, ?)`,
+    [id, data.vendorUid, codeHash, expiresAt, nowIso],
+  );
+
+  const actionLabel = data.hasPasswordChange
+    ? 'Profile & Password Update'
+    : 'Profile Details Update';
+
+  const table = buildRowsTable([
+    ['Vendor ID', `${data.vendorName} (${data.vendorCode})`],
+    ['Requested Action', actionLabel],
+    ['Registered Gmail', data.vendorEmail],
+    ['Code Validity', '10 Minutes'],
+  ]);
+
+  const html = wrapEmailHtml(
+    cfg,
+    'Profile & Password Update Code (OTP)',
+    'Security OTP',
+    '#1a7a3a',
+    `<p style="font-size:13px;line-height:1.6;">Use this 6-digit verification code on the portal to confirm changes to your profile or password:</p>
+     <div style="margin:16px 0;padding:14px;background:#eef7f0;border:2px dashed #1a7a3a;border-radius:6px;text-align:center;">
+       <span style="font-family:monospace;font-size:32px;font-weight:900;letter-spacing:8px;color:#14612e;">${escHtml(code)}</span>
+     </div>
+     ${table}
+     <p style="font-size:11px;color:#777;">If you did not request a profile or password update, ignore this email and secure your account.</p>`,
+  );
+
+  const text = `${cfg.portalName} Profile / Password Update OTP: ${code}\nValid for 10 minutes.\nVendor: ${data.vendorCode}\nAction: ${actionLabel}`;
+
+  const result = await sendRotatedEmail(db, cfg, {
+    templateType: 'profile_otp',
+    toEmail: data.vendorEmail,
+    subject: `[${cfg.portalName}] Profile & Password Update OTP: ${code}`,
+    html,
+    text,
+  });
+
+  if (!result.sent) {
+    await db.execute('DELETE FROM email_otps WHERE id = ?', [id]);
+    return {
+      ok: false,
+      error: result.error || 'Could not deliver OTP email. Check Admin Gmail Sender settings.',
+    };
+  }
+
+  return { ok: true, fromEmail: result.fromEmail };
+}
+
+export async function createAndSendPasswordResetOtp(
+  db: DbExecutor,
+  cfg: PortalMailConfig,
+  data: {
+    vendorUid: string;
+    vendorName: string;
+    vendorCode: string;
+    vendorEmail: string;
+  },
+): Promise<{ ok: boolean; fromEmail?: string; error?: string }> {
+  if (!data.vendorEmail) {
+    return {
+      ok: false,
+      error:
+        'No registered Gmail address found on your Vendor ID. Contact Administrator to add your Gmail.',
+    };
+  }
+
+  const recent = await db.queryOne<{ created_at: string }>(
+    `SELECT created_at FROM email_otps WHERE vendor_uid = ? AND purpose = 'password_reset' ORDER BY created_at DESC LIMIT 1`,
+    [data.vendorUid],
+  );
+  if (recent?.created_at) {
+    const elapsedMs = Date.now() - new Date(recent.created_at).getTime();
+    if (!Number.isNaN(elapsedMs) && elapsedMs < 25_000) {
+      const waitSec = Math.ceil((25_000 - elapsedMs) / 1000);
+      return { ok: false, error: `Please wait ${waitSec} seconds before requesting a new OTP code.` };
+    }
+  }
+
+  const code = String(crypto.randomInt(100000, 1000000));
+  const id = `otp_${crypto.randomBytes(8).toString('hex')}`;
+  const expiresAt = Date.now() + 10 * 60 * 1000;
+  const nowIso = new Date().toISOString();
+  const codeHash = await hashOtpCode(db, data.vendorUid, 'password_reset', code);
+
+  await db.execute(
+    `UPDATE email_otps SET used = 1 WHERE vendor_uid = ? AND purpose = 'password_reset' AND used = 0`,
+    [data.vendorUid],
+  );
+
+  await db.execute(
+    `INSERT INTO email_otps (id, vendor_uid, purpose, code_hash, expires_at, attempts, used, created_at)
+     VALUES (?, ?, 'password_reset', ?, ?, 0, 0, ?)`,
+    [id, data.vendorUid, codeHash, expiresAt, nowIso],
+  );
+
+  const table = buildRowsTable([
+    ['Vendor ID', `${data.vendorName} (${data.vendorCode})`],
+    ['Requested Action', 'Forgot Password Reset'],
+    ['Registered Gmail', data.vendorEmail],
+    ['Code Validity', '10 Minutes'],
+  ]);
+
+  const html = wrapEmailHtml(
+    cfg,
+    'Forgot Password Verification Code (OTP)',
+    'Password Reset OTP',
+    '#b45309',
+    `<p style="font-size:13px;line-height:1.6;">Use this 6-digit verification code on the portal to reset your forgotten Private Vendor ID password:</p>
+     <div style="margin:16px 0;padding:14px;background:#eef7f0;border:2px dashed #1a7a3a;border-radius:6px;text-align:center;">
+       <span style="font-family:monospace;font-size:32px;font-weight:900;letter-spacing:8px;color:#14612e;">${escHtml(code)}</span>
+     </div>
+     ${table}
+     <p style="font-size:11px;color:#777;">Do not share this code with anyone. If you did not request a password reset, you can ignore this email.</p>`,
+  );
+
+  const text = `${cfg.portalName} Password Reset OTP: ${code}\nValid for 10 minutes.\nVendor: ${data.vendorCode}`;
+
+  const result = await sendRotatedEmail(db, cfg, {
+    templateType: 'password_reset_otp',
+    toEmail: data.vendorEmail,
+    subject: `[${cfg.portalName}] Password Reset OTP Code: ${code}`,
+    html,
+    text,
+  });
+
+  if (!result.sent) {
+    await db.execute('DELETE FROM email_otps WHERE id = ?', [id]);
+    return {
+      ok: false,
+      error: result.error || 'Could not deliver OTP email. Check Admin Gmail Sender settings.',
+    };
+  }
+
+  return { ok: true, fromEmail: result.fromEmail };
+}
+
+async function verifyAndConsumeOtpByPurpose(
   db: DbExecutor,
   vendorUid: string,
+  purpose: string,
   rawCode: string,
 ): Promise<{ ok: boolean; error?: string }> {
   const cleanCode = String(rawCode || '').replace(/\D/g, '').trim();
@@ -761,13 +948,13 @@ export async function verifyAndConsumeStampOtp(
 
   const row = await db.queryOne<Record<string, unknown>>(
     `SELECT * FROM email_otps
-     WHERE vendor_uid = ? AND purpose = 'stamp_issue' AND used = 0
+     WHERE vendor_uid = ? AND purpose = ? AND used = 0
      ORDER BY created_at DESC LIMIT 1`,
-    [vendorUid],
+    [vendorUid, purpose],
   );
 
   if (!row) {
-    return { ok: false, error: 'No active OTP found. Please click "Send Code to Gmail" first.' };
+    return { ok: false, error: 'No active OTP found. Please click "Send OTP to Gmail" first.' };
   }
 
   const otpId = String(row.id);
@@ -784,7 +971,7 @@ export async function verifyAndConsumeStampOtp(
   }
 
   const expectedHash = String(row.code_hash);
-  const actualHash = await hashOtpCode(db, vendorUid, cleanCode);
+  const actualHash = await hashOtpCode(db, vendorUid, purpose, cleanCode);
   const a = Buffer.from(actualHash, 'utf8');
   const b = Buffer.from(expectedHash, 'utf8');
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
@@ -794,6 +981,30 @@ export async function verifyAndConsumeStampOtp(
 
   await db.execute('UPDATE email_otps SET used = 1 WHERE id = ?', [otpId]);
   return { ok: true };
+}
+
+export async function verifyAndConsumeStampOtp(
+  db: DbExecutor,
+  vendorUid: string,
+  rawCode: string,
+): Promise<{ ok: boolean; error?: string }> {
+  return verifyAndConsumeOtpByPurpose(db, vendorUid, 'stamp_issue', rawCode);
+}
+
+export async function verifyAndConsumeProfileOtp(
+  db: DbExecutor,
+  vendorUid: string,
+  rawCode: string,
+): Promise<{ ok: boolean; error?: string }> {
+  return verifyAndConsumeOtpByPurpose(db, vendorUid, 'profile_update', rawCode);
+}
+
+export async function verifyAndConsumePasswordResetOtp(
+  db: DbExecutor,
+  vendorUid: string,
+  rawCode: string,
+): Promise<{ ok: boolean; error?: string }> {
+  return verifyAndConsumeOtpByPurpose(db, vendorUid, 'password_reset', rawCode);
 }
 
 export async function sendTestSenderEmail(

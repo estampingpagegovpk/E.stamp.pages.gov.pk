@@ -306,6 +306,16 @@ async function initSchema(db: DbClient): Promise<void> {
         tab_closing_at BIGINT NOT NULL DEFAULT 0
       );
 
+      CREATE TABLE IF NOT EXISTS remember_tokens (
+        token_hash TEXT PRIMARY KEY,
+        user_key TEXT NOT NULL,
+        role TEXT NOT NULL,
+        cnic_display TEXT NOT NULL,
+        display_name TEXT NOT NULL DEFAULT '',
+        expires_at BIGINT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+
       ALTER TABLE vendors ADD COLUMN IF NOT EXISTS email TEXT NOT NULL DEFAULT '';
       ALTER TABLE vendors ADD COLUMN IF NOT EXISTS phone_norm TEXT NOT NULL DEFAULT '';
       ALTER TABLE vendors ADD COLUMN IF NOT EXISTS photo_image TEXT NOT NULL DEFAULT '';
@@ -435,6 +445,16 @@ async function initSchema(db: DbClient): Promise<void> {
         last_seen INTEGER NOT NULL,
         expires_at INTEGER NOT NULL,
         tab_closing_at INTEGER NOT NULL DEFAULT 0
+      );
+
+      CREATE TABLE IF NOT EXISTS remember_tokens (
+        token_hash TEXT PRIMARY KEY,
+        user_key TEXT NOT NULL,
+        role TEXT NOT NULL,
+        cnic_display TEXT NOT NULL,
+        display_name TEXT NOT NULL DEFAULT '',
+        expires_at INTEGER NOT NULL,
+        created_at TEXT NOT NULL
       );
     `);
 

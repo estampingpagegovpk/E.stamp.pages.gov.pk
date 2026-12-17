@@ -133,6 +133,7 @@ function PortalApp() {
   const [emailOtpRequired, setEmailOtpRequired] = useState(false);
   const [adminSetupRequired, setAdminSetupRequired] = useState(false);
   const [showBootstrap, setShowBootstrap] = useState(getSetupFlagFromUrl());
+  const [justLoggedOut, setJustLoggedOut] = useState(false);
 
   const [page, setPage] = useState<PageId>('home');
   const [showPublicVerify, setShowPublicVerify] = useState(false);
@@ -178,6 +179,7 @@ function PortalApp() {
 
   useEffect(() => {
     setOnUnauthorized(() => {
+      setJustLoggedOut(true);
       setRole(null);
       setVendor(null);
       setPage('home');
@@ -262,6 +264,7 @@ function PortalApp() {
   };
 
   const handleLogOff = async () => {
+    setJustLoggedOut(true);
     try {
       await apiFetch('/api/auth/logout', { method: 'POST', body: JSON.stringify({}) });
     } catch {
@@ -480,13 +483,16 @@ function PortalApp() {
 
               <AuthView
                 showBootstrap={showBootstrap && adminSetupRequired}
+                skipAutoLogin={justLoggedOut}
                 onAuthenticated={(nextRole, nextVendor) => {
+                  setJustLoggedOut(false);
                   setRole(nextRole);
                   setVendor(nextVendor);
                   setShowBootstrap(false);
                   setPage('home');
                 }}
                 onAdminClaimed={() => {
+                  setJustLoggedOut(false);
                   setAdminSetupRequired(false);
                   setShowBootstrap(false);
                 }}

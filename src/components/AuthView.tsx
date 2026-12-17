@@ -1,14 +1,18 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
   Camera,
   CheckCircle2,
   Clock,
+  KeyRound,
   Lock,
+  Mail,
   RefreshCw,
   ShieldCheck,
   Trash2,
   Upload,
+  UserCheck,
   UserPlus,
   XCircle,
 } from 'lucide-react';
@@ -20,8 +24,72 @@ import {
   VendorProfile,
 } from '../types';
 
+const SAVED_LOGIN_STORAGE_KEY = 'estamp_saved_login_v1';
+
+interface SavedLoginInfo {
+  cnicDisplay: string;
+  displayName: string;
+  rememberToken: string;
+  autoLogin: boolean;
+}
+
+function readSavedLogin(): SavedLoginInfo | null {
+  try {
+    if (typeof window === 'undefined') return null;
+    const raw = window.localStorage.getItem(SAVED_LOGIN_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SavedLoginInfo>;
+    if (typeof parsed?.cnicDisplay !== 'string' || !parsed.cnicDisplay.trim()) {
+      return null;
+    }
+    return {
+      cnicDisplay: parsed.cnicDisplay.trim(),
+      displayName: typeof parsed.displayName === 'string' ? parsed.displayName : '',
+      rememberToken: typeof parsed.rememberToken === 'string' ? parsed.rememberToken : '',
+      autoLogin: Boolean(parsed.autoLogin),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeSavedLogin(info: SavedLoginInfo | null) {
+  try {
+    if (typeof window === 'undefined') return;
+    if (!info) {
+      window.localStorage.removeItem(SAVED_LOGIN_STORAGE_KEY);
+    } else {
+      window.localStorage.setItem(SAVED_LOGIN_STORAGE_KEY, JSON.stringify(info));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+async function storeBrowserPasswordCredential(id: string, password: string, name?: string) {
+  try {
+    const win = window as unknown as {
+      PasswordCredential?: new (data: {
+        id: string;
+        password: string;
+        name?: string;
+      }) => Credential;
+    };
+    if (!password || !win.PasswordCredential || !navigator.credentials?.store) return;
+    const cred = new win.PasswordCredential({
+      id,
+      password,
+      name: name || id,
+    });
+    await navigator.credentials.store(cred);
+  } catch {
+    // ignore unsupported or blocked credential manager
+  }
+}
+
 interface AuthViewProps {
   showBootstrap: boolean;
+  skipAutoLogin?: boolean;
   onAuthenticated: (role: 'admin' | 'vendor', vendor: VendorProfile | null) => void;
   onAdminClaimed: () => void;
   onCloseBootstrap: () => void;
@@ -76,17 +144,37 @@ async function compressPhotoFile(file: File): Promise<string> {
 
 export function AuthView({
   showBootstrap,
+  skipAutoLogin = false,
   onAuthenticated,
   onAdminClaimed,
   onCloseBootstrap,
 }: AuthViewProps) {
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [mode, setMode] = useState<'login' | 'forgot' | 'register'>('login');
 
-  // Login state
-  const [loginCnic, setLoginCnic] = useState('');
+  // Login state + Saved Last Login state
+  const [savedLogin, setSavedLogin] = useState<SavedLoginInfo | null>(() => readSavedLogin());
+  const [loginCnic, setLoginCnic] = useState(() => readSavedLogin()?.cnicDisplay || '');
   const [loginPassword, setLoginPassword] = useState('');
+  const [rememberMe, setRememberMe] = useState(true);
+  const [autoLoginChecked, setAutoLoginChecked] = useState(() =>
+    Boolean(readSavedLogin()?.autoLogin),
+  );
   const [loginBusy, setLoginBusy] = useState(false);
+  const [autoLoggingIn, setAutoLoggingIn] = useState(false);
   const [loginError, setLoginError] = useState('');
+  const [loginNotice, setLoginNotice] = useState('');
+  const autoLoginAttemptedRef = useRef(false);
+
+  // Forgot Password via Registered Gmail OTP state
+  const [forgotCnic, setForgotCnic] = useState('');
+  const [forgotEmail, setForgotEmail] = useState('');
+  const [forgotOtp, setForgotOtp] = useState('');
+  const [forgotNewPassword, setForgotNewPassword] = useState('');
+  const [forgotConfirmPassword, setForgotConfirmPassword] = useState('');
+  const [forgotOtpSending, setForgotOtpSending] = useState(false);
+  const [forgotOtpSentInfo, setForgotOtpSentInfo] = useState('');
+  const [forgotResetBusy, setForgotResetBusy] = useState(false);
+  const [forgotError, setForgotError] = useState('');
 
   // Application / Registration state
   const [regName, setRegName] = useState('');
@@ -115,6 +203,83 @@ export function AuthView({
   const [claimAdminId, setClaimAdminId] = useState('');
   const [claimBusy, setClaimBusy] = useState(false);
   const [claimError, setClaimError] = useState('');
+
+  const runRememberTokenLogin = useCallback(
+    async (saved: SavedLoginInfo) => {
+      if (!saved.rememberToken) return;
+      setAutoLoggingIn(true);
+      setLoginError('');
+      try {
+        const res = await apiFetch<{
+          token: string;
+          role: 'admin' | 'vendor';
+          vendor: VendorProfile | null;
+        }>('/api/auth/remember-login', {
+          method: 'POST',
+          body: JSON.stringify({ rememberToken: saved.rememberToken }),
+        });
+        setAuthToken(res.token);
+        onAuthenticated(res.role, res.vendor);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Saved login failed.';
+        setLoginError(msg);
+        if (!msg.toLowerCase().includes('already logged in')) {
+          const cleared: SavedLoginInfo = {
+            ...saved,
+            rememberToken: '',
+            autoLogin: false,
+          };
+          setSavedLogin(cleared);
+          setAutoLoginChecked(false);
+          writeSavedLogin(cleared);
+        }
+      } finally {
+        setAutoLoggingIn(false);
+      }
+    },
+    [onAuthenticated],
+  );
+
+  // 1) Try browser password manager silent autofill & optional saved auto-login on mount
+  useEffect(() => {
+    if (showBootstrap) return;
+
+    let cancelled = false;
+    const tryBrowserCredential = async () => {
+      try {
+        if (!navigator.credentials?.get) return;
+        const cred = (await navigator.credentials.get({
+          password: true,
+          mediation: 'silent',
+        } as CredentialRequestOptions)) as { id?: string; password?: string } | null;
+        if (!cancelled && cred) {
+          if (cred.id && !loginCnic) {
+            setLoginCnic(formatLoginCnic(cred.id));
+          }
+          if (cred.password && !loginPassword) {
+            setLoginPassword(cred.password);
+          }
+        }
+      } catch {
+        // ignore unsupported browser credential API
+      }
+    };
+    void tryBrowserCredential();
+
+    if (
+      savedLogin?.autoLogin &&
+      savedLogin.rememberToken &&
+      !skipAutoLogin &&
+      !autoLoginAttemptedRef.current
+    ) {
+      autoLoginAttemptedRef.current = true;
+      void runRememberTokenLogin(savedLogin);
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [showBootstrap, skipAutoLogin, savedLogin, runRememberTokenLogin, loginCnic, loginPassword]);
 
   const loadCaptcha = useCallback(async () => {
     setCaptchaLoading(true);
@@ -149,28 +314,189 @@ export function AuthView({
     }
   };
 
+  const handleForgetSavedLogin = async () => {
+    if (savedLogin?.rememberToken) {
+      void apiFetch('/api/auth/forget-remember', {
+        method: 'POST',
+        body: JSON.stringify({ rememberToken: savedLogin.rememberToken }),
+      }).catch(() => {});
+    }
+    writeSavedLogin(null);
+    setSavedLogin(null);
+    setLoginCnic('');
+    setLoginPassword('');
+    setAutoLoginChecked(false);
+    setLoginError('');
+  };
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError('');
+    setLoginNotice('');
     setLoginBusy(true);
     try {
       const res = await apiFetch<{
         token: string;
         role: 'admin' | 'vendor';
         vendor: VendorProfile | null;
+        rememberToken?: string;
       }>('/api/auth/login', {
         method: 'POST',
         body: JSON.stringify({
           cnic: loginCnic.trim(),
           password: loginPassword,
+          rememberMe,
         }),
       });
+
+      if (rememberMe) {
+        if (savedLogin?.rememberToken && savedLogin.rememberToken !== res.rememberToken) {
+          void apiFetch('/api/auth/forget-remember', {
+            method: 'POST',
+            body: JSON.stringify({ rememberToken: savedLogin.rememberToken }),
+          }).catch(() => {});
+        }
+        const nextSaved: SavedLoginInfo = {
+          cnicDisplay: loginCnic.trim(),
+          displayName:
+            res.vendor?.name || (res.role === 'admin' ? 'Portal Administrator' : ''),
+          rememberToken: res.rememberToken || '',
+          autoLogin: autoLoginChecked,
+        };
+        writeSavedLogin(nextSaved);
+        setSavedLogin(nextSaved);
+
+        if (loginPassword) {
+          await storeBrowserPasswordCredential(
+            loginCnic.trim(),
+            loginPassword,
+            res.vendor?.name || loginCnic.trim(),
+          );
+        }
+      } else {
+        if (savedLogin?.rememberToken) {
+          void apiFetch('/api/auth/forget-remember', {
+            method: 'POST',
+            body: JSON.stringify({ rememberToken: savedLogin.rememberToken }),
+          }).catch(() => {});
+        }
+        writeSavedLogin(null);
+        setSavedLogin(null);
+      }
+
       setAuthToken(res.token);
       onAuthenticated(res.role, res.vendor);
     } catch (err) {
       setLoginError(err instanceof Error ? err.message : 'Login failed.');
     } finally {
       setLoginBusy(false);
+    }
+  };
+
+  const openForgotPassword = () => {
+    setMode('forgot');
+    setLoginError('');
+    setLoginNotice('');
+    setForgotError('');
+    setForgotOtpSentInfo('');
+    setForgotOtp('');
+    setForgotNewPassword('');
+    setForgotConfirmPassword('');
+    if (!forgotCnic && loginCnic) {
+      setForgotCnic(loginCnic);
+    }
+  };
+
+  const handleSendForgotOtp = async () => {
+    setForgotError('');
+    setForgotOtpSentInfo('');
+    if (!forgotCnic.trim() || !forgotEmail.trim()) {
+      setForgotError('Please enter both your registered CNIC number and Gmail address.');
+      return;
+    }
+    setForgotOtpSending(true);
+    try {
+      const res = await apiFetch<{ ok: boolean; sentTo: string; fromEmail?: string }>(
+        '/api/auth/forgot-password/send-otp',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            cnic: forgotCnic.trim(),
+            email: forgotEmail.trim(),
+          }),
+        },
+      );
+      setForgotOtpSentInfo(
+        `6-digit OTP sent to ${res.sentTo}${res.fromEmail ? ` (via ${res.fromEmail})` : ''}. Check your phone / Gmail (valid 10 minutes).`,
+      );
+    } catch (err) {
+      setForgotError(err instanceof Error ? err.message : 'Failed to send Gmail OTP.');
+    } finally {
+      setForgotOtpSending(false);
+    }
+  };
+
+  const handleForgotPasswordReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setForgotError('');
+
+    const otpDigits = forgotOtp.replace(/\D/g, '');
+    if (otpDigits.length !== 6) {
+      setForgotError('Please send and enter the 6-digit OTP code from your Gmail.');
+      return;
+    }
+    if (forgotNewPassword.length < 6) {
+      setForgotError('New password must be at least 6 characters.');
+      return;
+    }
+    if (forgotNewPassword !== forgotConfirmPassword) {
+      setForgotError('New Password and Confirm Password do not match.');
+      return;
+    }
+
+    setForgotResetBusy(true);
+    try {
+      const res = await apiFetch<{ ok: boolean; cnicDisplay: string }>(
+        '/api/auth/forgot-password/reset',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            cnic: forgotCnic.trim(),
+            email: forgotEmail.trim(),
+            otp: otpDigits,
+            newPassword: forgotNewPassword,
+            confirmPassword: forgotConfirmPassword,
+          }),
+        },
+      );
+
+      const finalCnic = res.cnicDisplay || forgotCnic.trim();
+      setLoginCnic(finalCnic);
+      setLoginPassword('');
+      if (savedLogin) {
+        const updatedSaved: SavedLoginInfo = {
+          ...savedLogin,
+          cnicDisplay: finalCnic,
+          rememberToken: '',
+          autoLogin: false,
+        };
+        setSavedLogin(updatedSaved);
+        setAutoLoginChecked(false);
+        writeSavedLogin(updatedSaved);
+      }
+
+      setForgotOtp('');
+      setForgotNewPassword('');
+      setForgotConfirmPassword('');
+      setForgotOtpSentInfo('');
+      setMode('login');
+      setLoginNotice(
+        'Password reset successfully via Gmail OTP! Please sign in with your new password.',
+      );
+    } catch (err) {
+      setForgotError(err instanceof Error ? err.message : 'Password reset failed.');
+    } finally {
+      setForgotResetBusy(false);
     }
   };
 
@@ -336,7 +662,7 @@ export function AuthView({
               type="button"
               onClick={() => setMode('login')}
               className={`flex-1 py-3 px-4 text-xs sm:text-sm font-bold flex items-center justify-center gap-2 border-b-2 transition-colors cursor-pointer ${
-                mode === 'login'
+                mode === 'login' || mode === 'forgot'
                   ? 'border-[#1a7a3a] text-[#1a7a3a] bg-white'
                   : 'border-transparent text-neutral-600 hover:text-neutral-900'
               }`}
@@ -349,6 +675,7 @@ export function AuthView({
               onClick={() => {
                 setMode('register');
                 setLoginError('');
+                setLoginNotice('');
               }}
               className={`flex-1 py-3 px-4 text-xs sm:text-sm font-bold flex items-center justify-center gap-2 border-b-2 transition-colors cursor-pointer ${
                 mode === 'register'
@@ -362,13 +689,73 @@ export function AuthView({
           </div>
 
           {mode === 'login' ? (
-            <form onSubmit={handleLogin} className="p-6 space-y-4">
+            <form
+              method="post"
+              autoComplete="on"
+              onSubmit={handleLogin}
+              className="p-6 space-y-4"
+            >
+              {loginNotice && (
+                <div className="bg-emerald-50 border border-emerald-300 rounded p-3 flex items-start gap-2 text-xs text-emerald-950 font-semibold">
+                  <CheckCircle2 className="w-4 h-4 text-[#1a7a3a] shrink-0 mt-0.5" />
+                  <span>{loginNotice}</span>
+                </div>
+              )}
+
+              {savedLogin && (
+                <div className="bg-emerald-50 border border-emerald-200 rounded p-3 space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start gap-2 min-w-0">
+                      <UserCheck className="w-4 h-4 text-[#1a7a3a] shrink-0 mt-0.5" />
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-bold text-[#1a7a3a] uppercase tracking-wide">
+                          Last Saved Login
+                        </p>
+                        <p className="text-xs font-bold text-neutral-900 truncate">
+                          {savedLogin.displayName || 'Saved Account'}
+                        </p>
+                        <p className="text-[11px] font-mono text-neutral-700">
+                          {savedLogin.cnicDisplay}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleForgetSavedLogin()}
+                      className="text-[11px] font-semibold text-red-700 hover:underline shrink-0 cursor-pointer"
+                    >
+                      Forget / Change
+                    </button>
+                  </div>
+
+                  {savedLogin.rememberToken && (
+                    <button
+                      type="button"
+                      disabled={autoLoggingIn || loginBusy}
+                      onClick={() => void runRememberTokenLogin(savedLogin)}
+                      className="w-full py-2 px-3 text-xs font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] disabled:opacity-50 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <KeyRound className="w-3.5 h-3.5" />
+                      {autoLoggingIn
+                        ? 'Auto-Signing In...'
+                        : 'Quick Sign In with Saved Account'}
+                    </button>
+                  )}
+                </div>
+              )}
+
               <div>
-                <label className="block text-xs font-semibold text-neutral-800 mb-1.5">
+                <label
+                  htmlFor="portal-login-cnic"
+                  className="block text-xs font-semibold text-neutral-800 mb-1.5"
+                >
                   CNIC Number
                 </label>
                 <input
+                  id="portal-login-cnic"
+                  name="username"
                   type="text"
+                  autoComplete="username"
                   required
                   value={loginCnic}
                   onChange={(e) => setLoginCnic(formatLoginCnic(e.target.value))}
@@ -378,16 +765,71 @@ export function AuthView({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-neutral-800 mb-1.5">
-                  Password
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label
+                    htmlFor="portal-login-password"
+                    className="block text-xs font-semibold text-neutral-800"
+                  >
+                    Password
+                  </label>
+                  <button
+                    type="button"
+                    onClick={openForgotPassword}
+                    className="text-xs font-bold text-[#1a7a3a] hover:underline cursor-pointer"
+                  >
+                    Forgot Password?
+                  </button>
+                </div>
                 <input
+                  id="portal-login-password"
+                  name="password"
                   type="password"
+                  autoComplete="current-password"
                   value={loginPassword}
                   onChange={(e) => setLoginPassword(e.target.value)}
                   placeholder="Enter account password"
                   className="w-full px-3.5 py-2.5 text-sm bg-white border border-neutral-300 rounded focus:outline-none focus:border-[#1a7a3a] transition-colors"
                 />
+              </div>
+
+              <div className="bg-neutral-50 border border-neutral-200 rounded p-3 space-y-2 text-xs">
+                <label className="flex items-start gap-2 cursor-pointer text-neutral-800">
+                  <input
+                    type="checkbox"
+                    checked={rememberMe}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setRememberMe(checked);
+                      if (!checked) {
+                        setAutoLoginChecked(false);
+                      }
+                    }}
+                    className="mt-0.5 accent-[#1a7a3a] cursor-pointer"
+                  />
+                  <span>
+                    <strong>Save Last Login</strong> (keeps CNIC ready &amp; allows browser
+                    password autofill; you can change or forget anytime)
+                  </span>
+                </label>
+
+                <label className="flex items-start gap-2 cursor-pointer text-neutral-800">
+                  <input
+                    type="checkbox"
+                    checked={autoLoginChecked}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setAutoLoginChecked(checked);
+                      if (checked) {
+                        setRememberMe(true);
+                      }
+                    }}
+                    className="mt-0.5 accent-[#1a7a3a] cursor-pointer"
+                  />
+                  <span>
+                    <strong>Auto-Login automatically</strong> when opening this portal (still
+                    enforces 1 active user at a time)
+                  </span>
+                </label>
               </div>
 
               {loginError && isPendingLoginError && (
@@ -428,10 +870,144 @@ export function AuthView({
 
               <button
                 type="submit"
-                disabled={loginBusy}
+                disabled={loginBusy || autoLoggingIn}
                 className="w-full py-2.5 px-4 text-sm font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] disabled:opacity-50 transition-colors cursor-pointer"
               >
-                {loginBusy ? 'Signing In...' : 'Sign In to Portal'}
+                {autoLoggingIn
+                  ? 'Auto-Signing In...'
+                  : loginBusy
+                  ? 'Signing In...'
+                  : 'Sign In to Portal'}
+              </button>
+            </form>
+          ) : mode === 'forgot' ? (
+            <form onSubmit={handleForgotPasswordReset} className="p-6 space-y-4">
+              <div className="flex items-center justify-between border-b border-neutral-200 pb-3">
+                <div>
+                  <h2 className="text-sm font-bold text-neutral-900">
+                    Reset Forgotten Password via Gmail OTP
+                  </h2>
+                  <p className="text-[11px] text-neutral-600 mt-0.5">
+                    Enter your registered CNIC and Gmail to get a 6-digit OTP code on your Gmail.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('login');
+                    setForgotError('');
+                  }}
+                  className="inline-flex items-center gap-1 text-xs font-bold text-[#1a7a3a] hover:underline shrink-0 cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  Back
+                </button>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-neutral-800 mb-1.5">
+                  CNIC Number *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={forgotCnic}
+                  onChange={(e) => setForgotCnic(formatLoginCnic(e.target.value))}
+                  placeholder="00000-*******-0"
+                  className="w-full px-3.5 py-2.5 text-sm font-mono bg-white border border-neutral-300 rounded focus:outline-none focus:border-[#1a7a3a]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-neutral-800 mb-1.5">
+                  Registered Gmail Address *
+                </label>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="email"
+                    required
+                    value={forgotEmail}
+                    onChange={(e) => setForgotEmail(e.target.value)}
+                    placeholder="yourname@gmail.com"
+                    className="flex-1 px-3.5 py-2.5 text-sm bg-white border border-neutral-300 rounded focus:outline-none focus:border-[#1a7a3a]"
+                  />
+                  <button
+                    type="button"
+                    disabled={forgotOtpSending || forgotResetBusy}
+                    onClick={() => void handleSendForgotOtp()}
+                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-xs font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] disabled:opacity-50 cursor-pointer shrink-0"
+                  >
+                    <Mail className="w-3.5 h-3.5" />
+                    {forgotOtpSending ? 'Sending OTP...' : 'Send OTP'}
+                  </button>
+                </div>
+              </div>
+
+              {forgotOtpSentInfo && (
+                <div className="bg-emerald-50 border border-emerald-300 rounded p-2.5 text-xs font-semibold text-[#1a7a3a]">
+                  {forgotOtpSentInfo}
+                </div>
+              )}
+
+              <div className="border-t border-neutral-200 pt-3 space-y-3">
+                <div>
+                  <label className="block text-xs font-semibold text-neutral-800 mb-1">
+                    Enter 6-Digit Gmail OTP *
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    required
+                    maxLength={6}
+                    value={forgotOtp}
+                    onChange={(e) => setForgotOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder="000000"
+                    className="w-48 px-3 py-2 text-sm font-mono tracking-[0.25em] text-center bg-white border border-emerald-400 rounded focus:outline-none focus:border-[#1a7a3a]"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-neutral-800 mb-1">
+                      New Password (min 6 chars) *
+                    </label>
+                    <input
+                      type="password"
+                      required
+                      minLength={6}
+                      value={forgotNewPassword}
+                      onChange={(e) => setForgotNewPassword(e.target.value)}
+                      placeholder="Create new password"
+                      className="w-full px-3 py-2 text-sm bg-white border border-neutral-300 rounded focus:outline-none focus:border-[#1a7a3a]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-neutral-800 mb-1">
+                      Confirm New Password *
+                    </label>
+                    <input
+                      type="password"
+                      required
+                      minLength={6}
+                      value={forgotConfirmPassword}
+                      onChange={(e) => setForgotConfirmPassword(e.target.value)}
+                      placeholder="Re-enter new password"
+                      className="w-full px-3 py-2 text-sm bg-white border border-neutral-300 rounded focus:outline-none focus:border-[#1a7a3a]"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {forgotError && (
+                <p className="text-xs text-red-700 font-semibold">{forgotError}</p>
+              )}
+
+              <button
+                type="submit"
+                disabled={forgotResetBusy}
+                className="w-full py-2.5 px-4 text-sm font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] disabled:opacity-50 transition-colors cursor-pointer"
+              >
+                {forgotResetBusy ? 'Resetting Password...' : 'Verify OTP & Change Password'}
               </button>
             </form>
           ) : submittedApp ? (
