@@ -434,16 +434,16 @@ export async function notifyApplicationSubmitted(
     ['CNIC Number', data.cnic],
     ['Provisional Vendor ID', data.vendorCode],
     ['Office Location', data.officeLocation],
-    ['Current Status', 'Pending Admin Verification'],
+    ['Current Status', 'Under Review'],
   ]);
   const html = wrapEmailHtml(
     cfg,
     'Private Vendor ID Application Received',
     'Application Submitted',
     '#b45309',
-    `<p style="font-size:13px;line-height:1.6;">Dear <strong>${escHtml(data.name)}</strong>, your Private Vendor ID application and verification photos have been received. You will receive an email once the Administrator reviews and approves your ID.</p>${table}`,
+    `<p style="font-size:13px;line-height:1.6;">Dear <strong>${escHtml(data.name)}</strong>, your Private Vendor ID application and verification photos have been received and are currently under review. You will receive an email once your application review is complete.</p>${table}`,
   );
-  const text = `${cfg.portalName} - Application Received\nName: ${data.name}\nCNIC: ${data.cnic}\nProvisional ID: ${data.vendorCode}\nStatus: Pending Admin Approval`;
+  const text = `${cfg.portalName} - Application Received\nName: ${data.name}\nCNIC: ${data.cnic}\nProvisional ID: ${data.vendorCode}\nStatus: Under Review`;
   return sendRotatedEmail(db, cfg, {
     templateType: 'application_submitted',
     toEmail: data.email,
@@ -471,14 +471,14 @@ export async function notifyVendorApproved(
     ['Assigned Vendor Code', data.vendorCode],
     ['Office Location', data.officeLocation],
     ['Account Status', 'ACTIVE — Ready for Sign In'],
-    ...(data.adminNote ? [['Admin Note', data.adminNote] as [string, string]] : []),
+    ...(data.adminNote ? [['Review Note', data.adminNote] as [string, string]] : []),
   ]);
   const html = wrapEmailHtml(
     cfg,
     'Your Private Vendor ID Is Approved!',
     'ID Approved',
     '#1a7a3a',
-    `<p style="font-size:13px;line-height:1.6;">Congratulations <strong>${escHtml(data.name)}</strong>, your Private Vendor ID has been verified and approved by the Administrator. You can now sign in with your CNIC and password to generate Challan 32-A and issue e-Stamps.</p>${table}`,
+    `<p style="font-size:13px;line-height:1.6;">Congratulations <strong>${escHtml(data.name)}</strong>, your Private Vendor ID has been verified and approved. You can now sign in with your CNIC and password to generate Challan 32-A and issue e-Stamps.</p>${table}`,
   );
   const text = `${cfg.portalName} - Private Vendor ID Approved\nName: ${data.name}\nVendor Code: ${data.vendorCode}\nStatus: ACTIVE`;
   return sendRotatedEmail(db, cfg, {
@@ -553,7 +553,7 @@ export async function notifyChallanApproved(
     'Payment Verified & Challan 32-A Approved',
     'Challan Approved',
     '#1a7a3a',
-    `<p style="font-size:13px;line-height:1.6;">Your Challan 32-A payment has been verified and approved by the Administrator. Your requested stamp stock has been credited to your Private Vendor ID.</p>${table}`,
+    `<p style="font-size:13px;line-height:1.6;">Your Challan 32-A payment has been verified and approved. Your requested stamp stock has been credited to your Private Vendor ID.</p>${table}`,
   );
   const text = `${cfg.portalName} - Challan Approved (${data.challanId})\nPaid: Rs ${data.totalAmount}/-\nAdded: 100x${data.qty100}, 200x${data.qty200}, 300x${data.qty300}`;
   return sendRotatedEmail(db, cfg, {
@@ -747,7 +747,7 @@ export async function createAndSendStampOtp(
     await db.execute('DELETE FROM email_otps WHERE id = ?', [id]);
     return {
       ok: false,
-      error: result.error || 'Could not deliver OTP email. Check Admin Gmail Sender settings.',
+      error: result.error || 'Could not deliver OTP email at the moment. Please try again later.',
     };
   }
 
@@ -768,8 +768,7 @@ export async function createAndSendProfileOtp(
   if (!data.vendorEmail) {
     return {
       ok: false,
-      error:
-        'No registered Gmail address found on your Vendor ID. Contact Administrator to add your Gmail.',
+      error: 'No registered Gmail address found on your Vendor ID.',
     };
   }
 
@@ -840,7 +839,7 @@ export async function createAndSendProfileOtp(
     await db.execute('DELETE FROM email_otps WHERE id = ?', [id]);
     return {
       ok: false,
-      error: result.error || 'Could not deliver OTP email. Check Admin Gmail Sender settings.',
+      error: result.error || 'Could not deliver OTP email at the moment. Please try again later.',
     };
   }
 
@@ -860,8 +859,7 @@ export async function createAndSendPasswordResetOtp(
   if (!data.vendorEmail) {
     return {
       ok: false,
-      error:
-        'No registered Gmail address found on your Vendor ID. Contact Administrator to add your Gmail.',
+      error: 'No registered Gmail address found on your Vendor ID.',
     };
   }
 
@@ -928,7 +926,7 @@ export async function createAndSendPasswordResetOtp(
     await db.execute('DELETE FROM email_otps WHERE id = ?', [id]);
     return {
       ok: false,
-      error: result.error || 'Could not deliver OTP email. Check Admin Gmail Sender settings.',
+      error: result.error || 'Could not deliver OTP email at the moment. Please try again later.',
     };
   }
 
@@ -1013,7 +1011,7 @@ export async function createAndSendRegistrationOtp(
     await db.execute('DELETE FROM email_otps WHERE id = ?', [id]);
     return {
       ok: false,
-      error: result.error || 'Could not deliver OTP email. Check Admin Gmail Sender settings.',
+      error: result.error || 'Could not deliver OTP email at the moment. Please try again later.',
     };
   }
 
@@ -1162,7 +1160,7 @@ export async function notifyVendorWarning(
     safeTitle,
     'Official Warning',
     '#b91c1c',
-    `<p style="font-size:13px;line-height:1.6;">Dear <strong>${escHtml(data.name)}</strong>, please read the following official warning from the Portal Administrator:</p>
+    `<p style="font-size:13px;line-height:1.6;">Dear <strong>${escHtml(data.name)}</strong>, please read the following official portal warning notice:</p>
      <div style="margin:14px 0;padding:14px 16px;background:#fef2f2;border:1px solid #fca5a5;border-left:4px solid #b91c1c;border-radius:4px;font-size:14px;line-height:1.65;color:#7f1d1d;white-space:pre-wrap;word-break:break-word;">${verbatimHtml}</div>
      ${table}`,
   );
@@ -1196,14 +1194,14 @@ export async function notifyVendorDeleted(
     ['Deleted Vendor Code', data.vendorCode],
     ['CNIC Number', data.cnic],
     ['Action Date (PKT)', data.timeDisplay],
-    ['Account Status', 'Deleted / Removed by Administrator'],
+    ['Account Status', 'Account Removed'],
   ]);
   const html = wrapEmailHtml(
     cfg,
     'Private Vendor ID Deleted',
     'Account Removed',
     '#991b1b',
-    `<p style="font-size:13px;line-height:1.6;">Dear <strong>${escHtml(data.name)}</strong>, your Private Vendor ID has been permanently deleted from the portal by the Administrator.</p>${verbatimReason}${table}`,
+    `<p style="font-size:13px;line-height:1.6;">Dear <strong>${escHtml(data.name)}</strong>, your Private Vendor ID has been permanently removed from the portal.</p>${verbatimReason}${table}`,
   );
   const text = `${cfg.portalName} — Private Vendor ID Deleted\nVendor: ${data.name} (${data.vendorCode}) [${data.cnic}]\nDate: ${data.timeDisplay}${data.reason.trim() ? `\n\n${data.reason.trim()}` : ''}`;
   return sendRotatedEmail(db, cfg, {

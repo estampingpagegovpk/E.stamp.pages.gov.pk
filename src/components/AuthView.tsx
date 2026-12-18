@@ -956,7 +956,7 @@ export function AuthView({
                 <div className="bg-amber-50 border border-amber-300 rounded p-3 flex items-start gap-2.5 text-xs text-amber-950">
                   <Clock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
                   <div>
-                    <p className="font-bold">Application Pending Admin Approval</p>
+                    <p className="font-bold">Application Under Review</p>
                     <p className="mt-0.5 leading-relaxed">{loginError}</p>
                   </div>
                 </div>
@@ -1135,11 +1135,12 @@ export function AuthView({
               <div className="bg-emerald-50 border border-emerald-300 rounded p-5 text-center space-y-3">
                 <CheckCircle2 className="w-10 h-10 text-[#1a7a3a] mx-auto" />
                 <h3 className="text-base font-bold text-neutral-900">
-                  Application Submitted — Pending Admin Approval
+                  Application Submitted — Under Review
                 </h3>
                 <p className="text-xs text-neutral-700 leading-relaxed max-w-md mx-auto">
-                  Your Private Vendor ID application and verification photos have been sent to the
-                  Administrator. Once approved, you can sign in using your CNIC and password.
+                  Your Private Vendor ID application and verification photos have been submitted and
+                  are currently under review. Once review is complete, you can sign in using your
+                  CNIC and password.
                 </p>
 
                 <div className="bg-white border border-emerald-200 rounded p-3 text-left text-xs space-y-1 max-w-sm mx-auto">
@@ -1159,7 +1160,7 @@ export function AuthView({
                   </div>
                   <div className="flex justify-between">
                     <span className="text-neutral-500">Status:</span>
-                    <span className="font-bold text-amber-700">Pending Admin Review</span>
+                    <span className="font-bold text-amber-700">Under Review</span>
                   </div>
                 </div>
               </div>
@@ -1354,7 +1355,7 @@ export function AuthView({
                 <span>
                   <strong>Final Confirmation:</strong> I confirm that all application details and
                   uploaded photos are genuine and accurate. Submit my Private Vendor ID application
-                  for Administrator approval.
+                  for verification review.
                 </span>
               </label>
 
@@ -1483,7 +1484,7 @@ export function AuthView({
                 <div className="flex items-center gap-2">
                   <Camera className="w-4 h-4 text-[#1a7a3a]" />
                   <span className="text-xs font-bold text-neutral-900">
-                    Mandatory Identity Photos (All 3 Required for Admin Approval)
+                    Mandatory Identity Photos (All 3 Required for Verification)
                   </span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1687,8 +1688,8 @@ export function AuthView({
                 can only be linked to <strong>one</strong> Private Vendor ID.
               </li>
               <li>
-                <strong>Admin Verification Required:</strong> Your Applicant Photo and CNIC Front
-                &amp; Back photos will be reviewed by the Administrator before your ID is enabled.
+                <strong>Verification Review Required:</strong> Your Applicant Photo and CNIC Front
+                &amp; Back photos will be reviewed before your ID is enabled.
               </li>
               <li>
                 <strong>Official Vendor Stamp Seal:</strong> Once approved, it is your{' '}

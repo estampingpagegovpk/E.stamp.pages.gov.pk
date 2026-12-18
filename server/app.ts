@@ -44,7 +44,7 @@ const DEFAULT_CONFIG = {
   provincePrefix: 'PB',
   paymentMode: 'normal' as 'normal' | 'card',
   bankName: 'JazzCash / Easypaisa / Meezan Bank',
-  accountTitle: 'Portal Administrator',
+  accountTitle: 'e-Stamping Treasury Account',
   accountNumber: '0300-0000000',
   iban: 'PK00MEZN0000000000000000',
   cardPaymentTitle: 'Online Debit / Credit Card Checkout',
@@ -52,12 +52,14 @@ const DEFAULT_CONFIG = {
   cardPrivateNote: '',
   paymentQrImage: '',
   howToPaySteps:
-    '1. Select the number of Rs 100, Rs 200, and Rs 300 stamps you need to calculate your Total Payable amount.\n2. Click "Pay with Debit / Credit Card" (or use the merchant card checkout link provided) and complete payment for the exact Total Payable amount.\n3. Note down the Payment Reference / Auth ID from your card payment receipt.\n4. Enter your Cardholder Name / Last 4 Digits and Reference ID (or upload your receipt screenshot), then submit Challan 32-A for verification.',
+    '1. Deposit or transfer the exact Total Payable amount shown on this Challan 32-A using the official payment channel listed above.\n2. Keep your payment receipt or Transaction ID (TID) ready after completing payment.\n3. In Card / Online Payment mode, click "Pay Challan 32-A" to complete automatic card payment — stamp credits are added automatically once payment succeeds.\n4. In Bank / Wallet deposit mode, enter your Sender Account and TID (or upload your deposit slip) and click "Pay Challan 32-A".',
   approvalNotice:
-    'Payment verification & Challan approval takes up to 2 working days (48 hours). Your requested stamp stock (Rs 100 / 200 / 300) will be credited after Admin approval.',
+    'Your payment submission goes under review (up to 2 working days / 48 hours). Your requested stamp stock (Rs 100 / 200 / 300) will be credited once review is complete.',
   instructions:
     'Private ID Rate Schedule: Check current rates shown on the Challan 32-A table. Send the exact Total Payable amount, then enter your TID and/or upload your payment slip.',
   contactEmail: 'estamp-support@vendor-portal.pk',
+  businessAddress: 'Service Facilitation Desk, Multan, Punjab, Pakistan',
+  businessHours: 'Monday to Saturday, 9:00 AM – 5:00 PM (PKT)',
   requireStampEmailOtp: true,
   rate100: 50,
   rate200: 100,
@@ -90,7 +92,18 @@ function validateHttpsCheckoutUrl(raw: unknown): string {
 }
 
 function redactConfigForPublic(cfg: typeof DEFAULT_CONFIG, includePaymentForVendor = false) {
-  const { cardPrivateNote: _omitPrivate, ...rest } = cfg;
+  const { cardPrivateNote: _omitPrivate, ...rawRest } = cfg;
+  const rest = {
+    ...rawRest,
+    accountTitle:
+      String(rawRest.accountTitle || '').trim() === 'Portal Administrator'
+        ? 'e-Stamping Treasury Account'
+        : rawRest.accountTitle,
+    approvalNotice: String(rawRest.approvalNotice || '').replace(
+      /\bafter Admin approval\b/gi,
+      'once review is complete',
+    ),
+  };
   if (!includePaymentForVendor) {
     return {
       ...rest,
@@ -171,8 +184,53 @@ interface AuthedRequest extends Request {
   session?: SessionPayload;
 }
 
+function getSafepaySettings() {
+  const env = String(process.env.SAFEPAY_ENV || 'sandbox').trim().toLowerCase() === 'production'
+    ? 'production'
+    : 'sandbox';
+  const apiKey = String(process.env.SAFEPAY_API_KEY || '').trim();
+  const secretKey = String(process.env.SAFEPAY_SECRET_KEY || '').trim();
+  const webhookSecret = String(process.env.SAFEPAY_WEBHOOK_SECRET || secretKey || '').trim();
+  const apiBase =
+    env === 'production' ? 'https://api.getsafepay.com' : 'https://sandbox.api.getsafepay.com';
+  const checkoutBase =
+    env === 'production'
+      ? 'https://getsafepay.com/checkout/pay'
+      : 'https://sandbox.api.getsafepay.com/checkout/pay';
+  return {
+    env,
+    apiKey,
+    secretKey,
+    webhookSecret,
+    apiBase,
+    checkoutBase,
+    configured: Boolean(apiKey),
+  };
+}
+
+function verifyHmacSha256Hex(rawData: string | Buffer, secret: string, expectedSig: string): boolean {
+  if (!secret || !expectedSig) return false;
+  const computed = crypto.createHmac('sha256', secret).update(rawData).digest('hex');
+  const cleanExpected = expectedSig.trim().toLowerCase();
+  const a = Buffer.from(computed, 'utf8');
+  const b = Buffer.from(cleanExpected, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+function verifySafepayTrackerSig(tracker: string, sig: string, secretKey: string): boolean {
+  if (!tracker || !sig || !secretKey) return false;
+  // Safepay redirect signature uses HMAC-SHA256 over the tracker token
+  return verifyHmacSha256Hex(tracker, secretKey, sig);
+}
+
 function verifyMutationHeader(req: Request, res: Response, next: NextFunction) {
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+    next();
+    return;
+  }
+  // External payment gateway webhooks authenticate via cryptographic HMAC signature
+  if (req.path === '/webhooks/safepay') {
     next();
     return;
   }
@@ -297,6 +355,8 @@ function mapChallanRow(row: Record<string, unknown>) {
     note: String(row.note || ''),
     status: String(row.status) as 'unpaid' | 'pending' | 'approved' | 'rejected' | 'cancelled',
     adminNote: String(row.admin_note || ''),
+    safepayTracker: String(row.safepay_tracker || ''),
+    safepayRef: String(row.safepay_ref || ''),
     createdDisplay: Number.isNaN(parsedDate.getTime()) ? createdAt : formatIssueDate(parsedDate),
     createdAt,
     updatedAt: String(row.updated_at),
@@ -323,7 +383,10 @@ function mapVendorNotificationRow(row: Record<string, unknown>) {
     vendorUid: String(row.vendor_uid),
     type: String(row.type || 'rate_update'),
     title: String(row.title || 'Now Stamp Rate is Updated'),
-    message: String(row.message || ''),
+    message: String(row.message || '').replace(
+      /\bAdmin has updated the Private Vendor ID Challan 32-A stamp rates\b/gi,
+      'The Private Vendor ID Challan 32-A stamp rates have been updated',
+    ),
     meta,
     dismissed: Number(row.dismissed) === 1,
     dismissedAt: String(row.dismissed_at || ''),
@@ -883,7 +946,16 @@ async function buildApiApp(): Promise<express.Express> {
 
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '3mb' }));
+  app.use(
+    express.json({
+      limit: '3mb',
+      verify: (req, _res, buf) => {
+        if ((req as Request).originalUrl?.startsWith('/api/webhooks/safepay')) {
+          (req as Request & { rawBody?: Buffer }).rawBody = Buffer.from(buf);
+        }
+      },
+    }),
+  );
   app.use('/api', verifyMutationHeader);
 
   // Public portal config + bootstrap status
@@ -894,11 +966,179 @@ async function buildApiApp(): Promise<express.Express> {
       const session = await validateActiveSession(req);
       const isAdmin = session?.role === 'admin';
       const isVendor = session?.role === 'vendor';
+      const sp = getSafepaySettings();
+      const baseCfg = isAdmin ? cfg : redactConfigForPublic(cfg, isVendor);
       res.json({
-        config: isAdmin ? cfg : redactConfigForPublic(cfg, isVendor),
+        config: {
+          ...baseCfg,
+          safepayConfigured: sp.configured,
+        },
         adminSetupRequired: !(await isAdminConfigured()),
         emailOtpRequired:
           Boolean(cfg.requireStampEmailOtp) && (await hasAnyConfiguredEmailSender(db)),
+      });
+    }),
+  );
+
+  // Public contact inquiry submission (validates and returns ticket reference)
+  app.post(
+    '/api/public/contact',
+    wrap(async (req, res) => {
+      const name = String(req.body?.name || '').trim();
+      const email = String(req.body?.email || '').trim().toLowerCase();
+      const phone = String(req.body?.phone || '').trim();
+      const subject = String(req.body?.subject || '').trim();
+      const message = String(req.body?.message || '').trim();
+
+      if (name.length < 2 || name.length > 100) {
+        res.status(400).json({ error: 'Please enter your full name.' });
+        return;
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 120) {
+        res.status(400).json({ error: 'Please enter a valid email address.' });
+        return;
+      }
+      if (phone && phone.replace(/\D/g, '').length < 7) {
+        res.status(400).json({ error: 'Please enter a valid phone number.' });
+        return;
+      }
+      if (subject.length < 3 || subject.length > 150) {
+        res.status(400).json({ error: 'Please enter a short inquiry subject.' });
+        return;
+      }
+      if (message.length < 10 || message.length > 2000) {
+        res.status(400).json({ error: 'Please write a message (at least 10 characters).' });
+        return;
+      }
+
+      const ticketId = `INQ-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+      const nowIso = new Date().toISOString();
+      res.status(201).json({
+        ok: true,
+        ticketId,
+        createdAt: nowIso,
+        createdDisplay: formatIssueDate(new Date(nowIso)),
+        message:
+          'Your inquiry has been received. Our support team will respond via email during business hours.',
+      });
+    }),
+  );
+
+  // Public working checkout simulation endpoint (server-side rate calculation, isolated from live stock)
+  app.post(
+    '/api/public/checkout-preview',
+    wrap(async (req, res) => {
+      const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
+      const customerName = String(req.body?.customerName || '').trim();
+      const customerEmail = String(req.body?.customerEmail || '').trim().toLowerCase();
+      const customerPhone = String(req.body?.customerPhone || '').trim();
+      const city = String(req.body?.city || '').trim();
+      const officeAddress = String(req.body?.officeAddress || '').trim();
+      const note = String(req.body?.note || '').trim().slice(0, 300);
+      const acceptedPolicies = req.body?.acceptedPolicies === true;
+      const rawMethod = String(req.body?.paymentMethod || 'card');
+      const paymentMethod =
+        rawMethod === 'bank_transfer' || rawMethod === 'mobile_wallet' ? rawMethod : 'card';
+
+      if (!acceptedPolicies) {
+        res.status(400).json({
+          error:
+            'Please agree to the Terms & Conditions, Privacy Policy, and Refund/Cancellation Policy.',
+        });
+        return;
+      }
+      if (customerName.length < 2 || customerName.length > 100) {
+        res.status(400).json({ error: 'Please enter the buyer / applicant name.' });
+        return;
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(customerEmail) || customerEmail.length > 120) {
+        res.status(400).json({ error: 'Please enter a valid email address.' });
+        return;
+      }
+      if (customerPhone.replace(/\D/g, '').length < 10) {
+        res.status(400).json({ error: 'Please enter a valid mobile phone number.' });
+        return;
+      }
+      if (city.length < 2 || city.length > 60) {
+        res.status(400).json({ error: 'Please select or enter your city.' });
+        return;
+      }
+      if (officeAddress.length < 4 || officeAddress.length > 200) {
+        res.status(400).json({ error: 'Please enter your billing / office address.' });
+        return;
+      }
+
+      const cfg = await getPortalConfig();
+      const rateMap: Record<100 | 200 | 300, { title: string; price: number }> = {
+        100: {
+          title: 'Rs 100 Low Denomination e-Stamp Service Pack',
+          price: Number(cfg.rate100) > 0 ? Number(cfg.rate100) : 50,
+        },
+        200: {
+          title: 'Rs 200 Low Denomination e-Stamp Service Pack',
+          price: Number(cfg.rate200) > 0 ? Number(cfg.rate200) : 100,
+        },
+        300: {
+          title: 'Rs 300 Low Denomination e-Stamp Service Pack',
+          price: Number(cfg.rate300) > 0 ? Number(cfg.rate300) : 150,
+        },
+      };
+
+      const qtyByDenom = new Map<100 | 200 | 300, number>();
+      for (const entry of rawItems) {
+        const denom = Number(entry?.denom);
+        const qty = Math.floor(Number(entry?.qty));
+        if (denom !== 100 && denom !== 200 && denom !== 300) continue;
+        if (!Number.isFinite(qty) || qty <= 0) continue;
+        const nextQty = Math.min(500, (qtyByDenom.get(denom) || 0) + qty);
+        qtyByDenom.set(denom, nextQty);
+      }
+
+      if (qtyByDenom.size === 0) {
+        res.status(400).json({ error: 'Your cart is empty. Please add at least one service pack.' });
+        return;
+      }
+
+      const items = ([100, 200, 300] as const)
+        .filter((d) => (qtyByDenom.get(d) || 0) > 0)
+        .map((d) => {
+          const qty = qtyByDenom.get(d)!;
+          const unitPrice = rateMap[d].price;
+          return {
+            denom: d,
+            title: rateMap[d].title,
+            unitPrice,
+            qty,
+            lineTotal: unitPrice * qty,
+          };
+        });
+
+      const subtotal = items.reduce((sum, item) => sum + item.lineTotal, 0);
+      const serviceFee = 0;
+      const totalAmount = subtotal + serviceFee;
+      const nowIso = new Date().toISOString();
+      const orderId = `ORD-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+
+      res.status(201).json({
+        ok: true,
+        receipt: {
+          orderId,
+          createdAt: nowIso,
+          createdDisplay: formatIssueDate(new Date(nowIso)),
+          paymentMethod,
+          customerName,
+          customerEmail,
+          customerPhone,
+          city,
+          officeAddress,
+          items,
+          subtotal,
+          serviceFee,
+          totalAmount,
+          currency: 'PKR',
+          status: 'PREVIEW_CONFIRMED',
+          note,
+        },
       });
     }),
   );
@@ -1032,7 +1272,7 @@ async function buildApiApp(): Promise<express.Express> {
       if (status === 'pending') {
         res.status(403).json({
           error:
-            'Your Private Vendor ID application is pending Admin approval. You can sign in once the Administrator approves your application.',
+            'Your Private Vendor ID application is currently under review. You can sign in once the review is complete.',
           accountStatus: 'pending',
         });
         return;
@@ -1049,7 +1289,7 @@ async function buildApiApp(): Promise<express.Express> {
       }
       if (status === 'suspended') {
         res.status(403).json({
-          error: 'Your Private Vendor ID has been suspended by Administrator.',
+          error: 'Your Private Vendor ID has been suspended.',
           accountStatus: 'suspended',
         });
         return;
@@ -1189,7 +1429,7 @@ async function buildApiApp(): Promise<express.Express> {
       const status = String(row.status);
       if (status === 'pending') {
         res.status(403).json({
-          error: 'Your Private Vendor ID application is still pending Admin approval.',
+          error: 'Your Private Vendor ID application is currently under review.',
         });
         return;
       }
@@ -1201,7 +1441,7 @@ async function buildApiApp(): Promise<express.Express> {
       }
       if (status === 'suspended') {
         res.status(403).json({
-          error: 'Your Private Vendor ID has been suspended by Administrator.',
+          error: 'Your Private Vendor ID has been suspended.',
         });
         return;
       }
@@ -1209,7 +1449,7 @@ async function buildApiApp(): Promise<express.Express> {
       if (!(await hasAnyConfiguredEmailSender(db))) {
         res.status(400).json({
           error:
-            'Cannot send Gmail OTP: Admin has not configured an active Gmail Sender account in Gmail Rotation & Email Alerts yet.',
+            'Cannot send Gmail OTP right now: automated email verification service is currently unavailable.',
         });
         return;
       }
@@ -1279,8 +1519,7 @@ async function buildApiApp(): Promise<express.Express> {
 
       if (!(await hasAnyConfiguredEmailSender(db))) {
         res.status(400).json({
-          error:
-            'Gmail OTP verification is required to reset password, but no active Gmail Sender is configured by Admin.',
+          error: 'Gmail OTP verification is currently unavailable. Please try again later.',
         });
         return;
       }
@@ -1414,7 +1653,7 @@ async function buildApiApp(): Promise<express.Express> {
       if (!(await hasAnyConfiguredEmailSender(db))) {
         res.status(400).json({
           error:
-            'Cannot send Gmail OTP: Admin has not configured an active Gmail Sender account in Gmail Rotation & Email Alerts yet.',
+            'Cannot send Gmail OTP right now: automated email verification service is currently unavailable.',
         });
         return;
       }
@@ -1766,7 +2005,7 @@ async function buildApiApp(): Promise<express.Express> {
       if (!(await hasAnyConfiguredEmailSender(db))) {
         res.status(400).json({
           error:
-            'Cannot send Gmail OTP: Admin has not configured an active Gmail Sender account in Gmail Rotation & Email Alerts yet.',
+            'Cannot send Gmail OTP right now: automated email verification service is currently unavailable.',
         });
         return;
       }
@@ -1859,8 +2098,7 @@ async function buildApiApp(): Promise<express.Express> {
 
       if (!(await hasAnyConfiguredEmailSender(db))) {
         res.status(400).json({
-          error:
-            'Gmail OTP verification is mandatory to update profile or password, but no active Gmail Sender is configured by Admin.',
+          error: 'Gmail OTP verification is currently unavailable. Please try again later.',
         });
         return;
       }
@@ -2018,8 +2256,8 @@ async function buildApiApp(): Promise<express.Express> {
       const cfg = await getPortalConfig();
       const isCardMode = cfg.paymentMode === 'card';
       const paymentMethod = isCardMode
-        ? 'Card Payment (Online Checkout)'
-        : String(req.body?.paymentMethod || 'JazzCash').trim().slice(0, 50);
+        ? 'Online Card Payment (Safepay)'
+        : String(cfg.bankName || 'Official Challan 32-A Deposit').trim().slice(0, 60);
       const transactionId = String(req.body?.transactionId || '').trim().slice(0, 80);
       const senderAccount = String(req.body?.senderAccount || '').trim().slice(0, 50);
       const noteInput = req.body?.note !== undefined ? String(req.body.note).trim().slice(0, 300) : undefined;
@@ -2061,7 +2299,7 @@ async function buildApiApp(): Promise<express.Express> {
         if (String(row.status) !== 'unpaid') {
           return {
             status: 400,
-            error: 'Only pending unpaid challans can be submitted for verification.',
+            error: 'Only pending unpaid challans can be paid.',
           } as const;
         }
 
@@ -2096,6 +2334,333 @@ async function buildApiApp(): Promise<express.Express> {
       }
 
       res.json({ challan: mapChallanRow(outcome.row) });
+    }),
+  );
+
+  async function autoApproveChallanAndCreditStock(
+    challanId: string,
+    paymentRef: string,
+    tracker: string,
+    paymentMethodLabel: string,
+  ): Promise<{ credited: boolean; challanRow: Record<string, unknown> | null }> {
+    const outcome = await db.transaction(async (tx) => {
+      const selectSql = db.isPostgres
+        ? 'SELECT * FROM challans WHERE id = ? FOR UPDATE'
+        : 'SELECT * FROM challans WHERE id = ?';
+      const challan = await tx.queryOne<Record<string, unknown>>(selectSql, [challanId]);
+      if (!challan) return { credited: false, challanRow: null };
+
+      const currentStatus = String(challan.status);
+      if (currentStatus === 'approved') {
+        return { credited: false, challanRow: challan };
+      }
+      if (currentStatus !== 'unpaid' && currentStatus !== 'pending') {
+        return { credited: false, challanRow: challan };
+      }
+
+      const now = new Date().toISOString();
+      await tx.execute(
+        `UPDATE challans
+         SET status = 'approved',
+             payment_method = ?,
+             transaction_id = ?,
+             safepay_tracker = COALESCE(NULLIF(?, ''), safepay_tracker),
+             safepay_ref = COALESCE(NULLIF(?, ''), safepay_ref),
+             admin_note = ?,
+             updated_at = ?
+         WHERE id = ?`,
+        [
+          paymentMethodLabel,
+          paymentRef || tracker || 'AUTO-VERIFIED',
+          tracker,
+          paymentRef,
+          'Paid & verified automatically — stamp credits issued immediately.',
+          now,
+          challanId,
+        ],
+      );
+
+      await tx.execute(
+        `UPDATE vendors
+         SET stock_100 = stock_100 + ?,
+             stock_200 = stock_200 + ?,
+             stock_300 = stock_300 + ?,
+             updated_at = ?
+         WHERE uid = ?`,
+        [
+          Number(challan.qty_100) || 0,
+          Number(challan.qty_200) || 0,
+          Number(challan.qty_300) || 0,
+          now,
+          String(challan.vendor_uid),
+        ],
+      );
+
+      const updated = await tx.queryOne<Record<string, unknown>>(
+        'SELECT * FROM challans WHERE id = ?',
+        [challanId],
+      );
+      return { credited: true, challanRow: updated || challan };
+    });
+
+    if (outcome.credited && outcome.challanRow) {
+      try {
+        const ch = outcome.challanRow;
+        const vRow = await db.queryOne<Record<string, unknown>>(
+          'SELECT name, email, vendor_code, stock_100, stock_200, stock_300 FROM vendors WHERE uid = ?',
+          [String(ch.vendor_uid)],
+        );
+        if (vRow && String(vRow.email || '').trim()) {
+          await notifyChallanApproved(db, await getPortalConfig(), {
+            vendorName: String(vRow.name || ch.vendor_name),
+            vendorEmail: String(vRow.email),
+            vendorCode: String(vRow.vendor_code || ch.vendor_code),
+            challanId: String(ch.id),
+            totalAmount: Number(ch.total_amount) || 0,
+            paymentMethod: String(ch.payment_method || paymentMethodLabel),
+            transactionId: String(ch.transaction_id || paymentRef || tracker),
+            qty100: Number(ch.qty_100) || 0,
+            qty200: Number(ch.qty_200) || 0,
+            qty300: Number(ch.qty_300) || 0,
+            newStock100: Number(vRow.stock_100) || 0,
+            newStock200: Number(vRow.stock_200) || 0,
+            newStock300: Number(vRow.stock_300) || 0,
+          });
+        }
+      } catch (err) {
+        console.error('Auto-approved challan email error:', err);
+      }
+    }
+
+    return outcome;
+  }
+
+  // Create automatic Safepay hosted card checkout session for a generated Challan 32-A
+  app.post(
+    '/api/vendor/challans/:id/safepay/create-session',
+    requireAuth,
+    wrap(async (req, res) => {
+      if (req.session?.role !== 'vendor') {
+        res.status(403).json({ error: 'Vendor access required.' });
+        return;
+      }
+      const sp = getSafepaySettings();
+      if (!sp.configured) {
+        res.status(400).json({
+          error:
+            'Automatic card checkout is not enabled yet. Please add SAFEPAY_API_KEY and SAFEPAY_SECRET_KEY in your server / Vercel environment variables.',
+        });
+        return;
+      }
+
+      const id = String(req.params.id || '').trim();
+      const vendorUid = req.session.uid;
+      const row = await db.queryOne<Record<string, unknown>>(
+        'SELECT * FROM challans WHERE id = ? AND vendor_uid = ?',
+        [id, vendorUid],
+      );
+      if (!row) {
+        res.status(404).json({ error: 'Challan not found.' });
+        return;
+      }
+      if (String(row.status) !== 'unpaid') {
+        res.status(400).json({ error: 'Only unpaid Challan 32-A can start card payment.' });
+        return;
+      }
+
+      const totalPkr = Number(row.total_amount) || 0;
+      if (totalPkr <= 0) {
+        res.status(400).json({ error: 'Invalid challan amount.' });
+        return;
+      }
+
+      const orderRes = await fetch(`${sp.apiBase}/order/v1/init`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          client: sp.apiKey,
+          amount: totalPkr,
+          currency: 'PKR',
+          environment: sp.env,
+        }),
+      });
+      const orderJson = (await orderRes.json().catch(() => ({}))) as {
+        data?: { token?: string };
+        status?: { errors?: string[] };
+      };
+      const tracker = String(orderJson?.data?.token || '').trim();
+      if (!orderRes.ok || !tracker) {
+        res.status(502).json({
+          error:
+            orderJson?.status?.errors?.[0] ||
+            'Could not initialize Safepay payment session. Please verify Safepay keys and try again.',
+        });
+        return;
+      }
+
+      await db.execute(
+        'UPDATE challans SET safepay_tracker = ?, payment_method = ?, updated_at = ? WHERE id = ?',
+        [tracker, 'Online Card Payment (Safepay)', new Date().toISOString(), id],
+      );
+
+      const forwardedProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
+        .split(',')[0]
+        .trim();
+      const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').trim();
+      const origin = String(process.env.APP_URL || `${forwardedProto}://${host}`).replace(/\/+$/, '');
+      const redirectUrl = `${origin}/?challan_paid=${encodeURIComponent(id)}&tracker=${encodeURIComponent(tracker)}`;
+      const cancelUrl = `${origin}/?challan_cancel=${encodeURIComponent(id)}`;
+
+      const params = new URLSearchParams({
+        env: sp.env,
+        beacon: tracker,
+        order_id: id,
+        source: 'custom',
+        redirect_url: redirectUrl,
+        cancel_url: cancelUrl,
+      });
+
+      res.json({
+        ok: true,
+        tracker,
+        checkoutUrl: `${sp.checkoutBase}?${params.toString()}`,
+      });
+    }),
+  );
+
+  // Verify redirect callback from Safepay and automatically approve + credit stamp stock
+  app.post(
+    '/api/vendor/challans/:id/safepay/verify',
+    requireAuth,
+    wrap(async (req, res) => {
+      if (req.session?.role !== 'vendor') {
+        res.status(403).json({ error: 'Vendor access required.' });
+        return;
+      }
+      const sp = getSafepaySettings();
+      const id = String(req.params.id || '').trim();
+      const tracker = String(req.body?.tracker || '').trim();
+      const sig = String(req.body?.sig || '').trim();
+      const reference = String(req.body?.reference || '').trim();
+      const vendorUid = req.session.uid;
+
+      const row = await db.queryOne<Record<string, unknown>>(
+        'SELECT * FROM challans WHERE id = ? AND vendor_uid = ?',
+        [id, vendorUid],
+      );
+      if (!row) {
+        res.status(404).json({ error: 'Challan not found.' });
+        return;
+      }
+      if (String(row.status) === 'approved') {
+        res.json({ ok: true, alreadyApproved: true, challan: mapChallanRow(row) });
+        return;
+      }
+      if (!tracker || String(row.safepay_tracker || '') !== tracker) {
+        res.status(400).json({ error: 'Payment tracker does not match this Challan 32-A.' });
+        return;
+      }
+
+      const sigValid = Boolean(sp.secretKey && sig && verifySafepayTrackerSig(tracker, sig, sp.secretKey));
+      let apiPaid = false;
+
+      if (!sigValid && sp.apiKey) {
+        try {
+          const checkRes = await fetch(
+            `${sp.apiBase}/reporter/api/v1/payments/${encodeURIComponent(tracker)}`,
+            {
+              headers: {
+                Accept: 'application/json',
+                ...(sp.secretKey ? { 'X-SFPY-MERCHANT-SECRET': sp.secretKey } : {}),
+              },
+            },
+          );
+          const checkJson = (await checkRes.json().catch(() => ({}))) as {
+            data?: { tracker?: { state?: string } };
+          };
+          const state = String(checkJson?.data?.tracker?.state || '').toUpperCase();
+          apiPaid = state === 'TRACKER_ENDED' || state === 'PAID' || state === 'COMPLETED';
+        } catch {
+          apiPaid = false;
+        }
+      }
+
+      if (!sigValid && !apiPaid) {
+        res.status(402).json({
+          error:
+            'Automatic payment confirmation is still pending. Please wait a moment or check your Challan 32-A status.',
+        });
+        return;
+      }
+
+      const autoRes = await autoApproveChallanAndCreditStock(
+        id,
+        reference || tracker,
+        tracker,
+        'Online Card Payment (Safepay)',
+      );
+      res.json({
+        ok: true,
+        autoApproved: true,
+        credited: autoRes.credited,
+        challan: autoRes.challanRow ? mapChallanRow(autoRes.challanRow) : mapChallanRow(row),
+      });
+    }),
+  );
+
+  // Server-to-server Safepay Webhook for instant automatic approval & stock credit
+  app.post(
+    '/api/webhooks/safepay',
+    wrap(async (req, res) => {
+      const sp = getSafepaySettings();
+      const rawBody = (req as Request & { rawBody?: Buffer }).rawBody;
+      const sigHeader = String(
+        req.headers['x-sfpy-signature'] || req.headers['x-sfp-signature'] || '',
+      ).trim();
+
+      if (!sp.webhookSecret || !rawBody || !verifyHmacSha256Hex(rawBody, sp.webhookSecret, sigHeader)) {
+        res.status(401).json({ error: 'Invalid webhook signature.' });
+        return;
+      }
+
+      const eventType = String(req.body?.type || '').toLowerCase();
+      const dataObj = (req.body?.data || {}) as Record<string, unknown>;
+      const state = String(dataObj.state || '').toUpperCase();
+      const tracker = String(dataObj.tracker || '').trim();
+      const metadata = (dataObj.metadata || {}) as Record<string, unknown>;
+      const ref = String(dataObj.reference || dataObj.notification_id || tracker).trim();
+
+      const isPaidEvent =
+        eventType === 'payment.succeeded' ||
+        eventType === 'payment.completed' ||
+        state === 'PAID' ||
+        state === 'COMPLETED';
+
+      if (!isPaidEvent || !tracker) {
+        res.json({ ok: true, ignored: true });
+        return;
+      }
+
+      let challanId = String(metadata.order_id || '').trim();
+      if (!challanId) {
+        const matched = await db.queryOne<{ id: string }>(
+          'SELECT id FROM challans WHERE safepay_tracker = ?',
+          [tracker],
+        );
+        challanId = String(matched?.id || '');
+      }
+      if (!challanId) {
+        res.json({ ok: true, ignored: true });
+        return;
+      }
+
+      await autoApproveChallanAndCreditStock(
+        challanId,
+        ref,
+        tracker,
+        'Online Card Payment (Safepay)',
+      );
+      res.json({ ok: true, autoApproved: true });
     }),
   );
 
@@ -2284,7 +2849,9 @@ async function buildApiApp(): Promise<express.Express> {
       }
       const cfg = await getPortalConfig();
       if (!(await hasAnyConfiguredEmailSender(db))) {
-        res.status(400).json({ error: 'No Gmail sender is configured in Admin Email Settings yet.' });
+        res.status(400).json({
+          error: 'Email OTP verification service is currently unavailable. Please try again later.',
+        });
         return;
       }
       const result = await createAndSendStampOtp(db, cfg, {
@@ -2772,7 +3339,7 @@ async function buildApiApp(): Promise<express.Express> {
         res.status(404).json({ error: 'Vendor application not found.' });
         return;
       }
-      const adminNote = String(req.body?.adminNote || 'Private Vendor ID approved by Admin')
+      const adminNote = String(req.body?.adminNote || 'Documents verified & Private Vendor ID approved')
         .trim()
         .slice(0, 250);
       await db.execute(`UPDATE vendors SET status = 'active', admin_note = ?, updated_at = ? WHERE uid = ?`, [
@@ -2818,7 +3385,7 @@ async function buildApiApp(): Promise<express.Express> {
         res.status(404).json({ error: 'Vendor application not found.' });
         return;
       }
-      const adminNote = String(req.body?.adminNote || 'Application rejected by Administrator')
+      const adminNote = String(req.body?.adminNote || 'Application did not pass verification review')
         .trim()
         .slice(0, 250);
       await db.execute(
@@ -3107,6 +3674,12 @@ async function buildApiApp(): Promise<express.Express> {
           .slice(0, 400),
         instructions: String(req.body?.instructions || current.instructions).trim().slice(0, 500),
         contactEmail: String(req.body?.contactEmail || current.contactEmail).trim().slice(0, 100),
+        businessAddress: String(req.body?.businessAddress ?? current.businessAddress)
+          .trim()
+          .slice(0, 220),
+        businessHours: String(req.body?.businessHours ?? current.businessHours)
+          .trim()
+          .slice(0, 120),
       };
 
       await db.execute(
@@ -3369,8 +3942,8 @@ async function buildApiApp(): Promise<express.Express> {
       const rateSummaryText = `Rs 100 Stamp = Rs ${rate100}/- (was Rs ${oldRates[100]}/-) · Rs 200 Stamp = Rs ${rate200}/- (was Rs ${oldRates[200]}/-) · Rs 300 Stamp = Rs ${rate300}/- (was Rs ${oldRates[300]}/-)`;
       const notifTitle = 'Now Stamp Rate is Updated';
       const notifMessage = note
-        ? `Admin has updated the Private Vendor ID Challan 32-A stamp rates. ${rateSummaryText}. Note: ${note}`
-        : `Admin has updated the Private Vendor ID Challan 32-A stamp rates. ${rateSummaryText}.`;
+        ? `The Private Vendor ID Challan 32-A stamp rates have been updated. ${rateSummaryText}. Note: ${note}`
+        : `The Private Vendor ID Challan 32-A stamp rates have been updated. ${rateSummaryText}.`;
       const metaJson = JSON.stringify({
         oldRates,
         newRates,

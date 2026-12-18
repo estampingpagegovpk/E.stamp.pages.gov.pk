@@ -39,7 +39,7 @@ export const COPY: Record<
     challanTileTitle: 'Generate Challan 32-A (Low Denomination)',
     challanTileDesc: 'Generate Challan 32-A to buy Rs 100, 200 & 300 Stamps',
     reprintChallanTitle: 'Track & Re-print Challan 32-A',
-    reprintChallanDesc: 'Check 2-day approval status or Re-print Challan Form 32-A',
+    reprintChallanDesc: 'Check review status or Re-print Challan Form 32-A',
     reportsTileTitle: 'View Reports',
     reportsTileDesc: 'View Stock Report (100/200/300) and Stamp Issuance Report',
     profileTileTitle: 'Vendor Profile & Password',

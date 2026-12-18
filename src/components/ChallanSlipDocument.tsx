@@ -273,7 +273,7 @@ export function ChallanSlipDocument({
         </div>
       </div>
 
-      {/* Section 3: Payment Destination Details + Optional Admin QR Code */}
+      {/* Section 3: Payment Destination Details + Optional QR Code */}
       <div className="mt-4 border border-neutral-400 break-inside-avoid">
         <div className="bg-[#1a7a3a] text-white px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider">
           3. Payment Details (Where to Send / Deposit Payment)
@@ -331,9 +331,20 @@ export function ChallanSlipDocument({
             )}
 
             {config.instructions && (
-              <p className="text-[10px] text-neutral-700 pt-1 border-t border-neutral-200 leading-relaxed">
+              <p className="text-[10px] text-neutral-700 pt-1.5 border-t border-neutral-200 leading-relaxed">
                 {config.instructions}
               </p>
+            )}
+
+            {config.howToPaySteps && (
+              <div className="mt-2 pt-2 border-t border-neutral-200 text-[10px] text-neutral-800 space-y-1">
+                <p className="font-bold uppercase tracking-wide text-[#1a7a3a]">
+                  How to Pay This Challan 32-A:
+                </p>
+                <div className="whitespace-pre-line leading-relaxed text-neutral-700">
+                  {config.howToPaySteps}
+                </div>
+              </div>
             )}
 
             {challan.status !== 'unpaid' &&
@@ -341,7 +352,7 @@ export function ChallanSlipDocument({
               (challan.paymentMethod || challan.transactionId) && (
                 <div className="mt-2 pt-2 border-t border-neutral-300 grid grid-cols-1 sm:grid-cols-3 gap-2 text-[10px] bg-neutral-50 p-2 border">
                   <div>
-                    <span className="text-neutral-500 block">Paid Via</span>
+                    <span className="text-neutral-500 block">Payment Channel</span>
                     <strong className="text-black">{challan.paymentMethod || '—'}</strong>
                   </div>
                   <div>
@@ -349,7 +360,7 @@ export function ChallanSlipDocument({
                     <strong className="font-mono text-black">{challan.senderAccount || '—'}</strong>
                   </div>
                   <div>
-                    <span className="text-neutral-500 block">Transaction ID (TID)</span>
+                    <span className="text-neutral-500 block">Transaction ID / Ref</span>
                     <strong className="font-mono text-black">{challan.transactionId || '—'}</strong>
                   </div>
                 </div>
@@ -380,7 +391,7 @@ export function ChallanSlipDocument({
           )}
           {challan.adminNote && (
             <p>
-              <strong>Admin Remarks:</strong> {challan.adminNote}
+              <strong>Review Remarks:</strong> {challan.adminNote}
             </p>
           )}
         </div>
@@ -390,9 +401,11 @@ export function ChallanSlipDocument({
       <div className="mt-4 pt-3 border-t border-neutral-400 flex flex-col sm:flex-row sm:items-end justify-between gap-4 text-[10px] text-neutral-700">
         <div className="max-w-md space-y-1 leading-relaxed">
           <p>
-            <strong>Treasury &amp; Verification Notice:</strong> Send the exact Total Payable amount
-            using the Payment Details printed above, then submit your Transaction ID / Slip on the
-            portal. {config.approvalNotice}
+            <strong>Treasury &amp; Payment Notice:</strong> Pay the exact Total Payable amount only
+            through the official instructions printed on this Challan 32-A.{' '}
+            {isCardMode
+              ? 'Online card payments are verified automatically and stamp credits are added immediately upon successful payment.'
+              : config.approvalNotice}
           </p>
           <p className="font-mono text-[9px] text-neutral-500">
             Generated under {config.portalName} · Helpline: {config.helpline}

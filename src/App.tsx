@@ -25,6 +25,17 @@ import { AdminDashboardView, AdminSection } from './components/AdminDashboardVie
 import { AuthView } from './components/AuthView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { IssueStampView } from './components/IssueStampView';
+import {
+  HomeQuickInfoStrip,
+  PrivacyPolicyView,
+  PublicCheckoutView,
+  PublicContactView,
+  PublicRoutePath,
+  RefundPolicyView,
+  ServicesCatalogSection,
+  TermsPolicyView,
+  WorkflowStepsSection,
+} from './components/PublicPortalPages';
 import { PublicQrVerifyPage } from './components/PublicQrVerifyPage';
 import { VendorChallanView } from './components/VendorChallanView';
 import { VendorHistoryView } from './components/VendorHistoryView';
@@ -53,23 +64,43 @@ const INITIAL_CONFIG: PortalConfig = {
   provincePrefix: 'PB',
   paymentMode: 'normal',
   bankName: 'JazzCash / Easypaisa / Meezan Bank',
-  accountTitle: 'Portal Administrator',
+  accountTitle: 'e-Stamping Treasury Account',
   accountNumber: '0300-0000000',
   iban: 'PK00MEZN0000000000000000',
   cardPaymentTitle: 'Online Debit / Credit Card Checkout',
   cardCheckoutUrl: '',
   howToPaySteps:
-    '1. Select the number of Rs 100, Rs 200, and Rs 300 stamps you need to calculate your Total Payable amount.\n2. Click "Pay with Debit / Credit Card" (or use the merchant card checkout link provided) and complete payment for the exact Total Payable amount.\n3. Note down the Payment Reference / Auth ID from your card payment receipt.\n4. Enter your Cardholder Name / Last 4 Digits and Reference ID (or upload your receipt screenshot), then submit Challan 32-A for verification.',
+    '1. Deposit the exact Total Payable PKR amount printed on this Challan 32-A using the bank/account details or QR code shown above.\n2. Return to the Track Challan 32-A page and click "Pay Challan 32-A" to complete online card checkout or record your payment reference / receipt.\n3. Verified online card payments credit your stamp stock automatically. Manual deposit proofs enter review (up to 48 hours).',
   approvalNotice:
-    'Payment verification & Challan approval takes up to 2 working days (48 hours). Your requested stamp stock (Rs 100 / 200 / 300) will be credited after Admin approval.',
+    'Your payment submission goes under review (up to 2 working days / 48 hours). Your requested stamp stock (Rs 100 / 200 / 300) will be credited once review is complete.',
   instructions:
     'Private ID Rate Schedule: Check current rates shown on the Challan 32-A table. Send the exact Total Payable amount to the account above, then enter your Transaction ID (TID) and/or upload your payment slip.',
   contactEmail: 'estamp-support@vendor-portal.pk',
+  businessAddress: 'Service Facilitation Desk, Multan, Punjab, Pakistan',
+  businessHours: 'Monday to Saturday, 9:00 AM – 5:00 PM (PKT)',
   rate100: 50,
   rate200: 100,
   rate300: 150,
   ratesUpdatedAt: '',
 };
+
+const PUBLIC_PATHS: PublicRoutePath[] = [
+  '/',
+  '/login',
+  '/services',
+  '/checkout',
+  '/verify',
+  '/contact',
+  '/privacy-policy',
+  '/refund-policy',
+  '/terms',
+];
+
+function getInitialPublicPath(): PublicRoutePath {
+  if (typeof window === 'undefined') return '/';
+  const clean = window.location.pathname.replace(/\/+$/, '') || '/';
+  return (PUBLIC_PATHS as string[]).includes(clean) ? (clean as PublicRoutePath) : '/';
+}
 
 function getZameenVerifyIdFromUrl(): string {
   if (typeof window === 'undefined') return '';
@@ -144,10 +175,39 @@ function PortalApp() {
   const [justLoggedOut, setJustLoggedOut] = useState(false);
 
   const [page, setPage] = useState<PageId>('home');
-  const [showPublicVerify, setShowPublicVerify] = useState(false);
+  const [publicPath, setPublicPath] = useState<PublicRoutePath>(getInitialPublicPath);
+  const [activeInfoPath, setActiveInfoPath] = useState<
+    '/privacy-policy' | '/refund-policy' | '/terms' | '/contact' | null
+  >(() => {
+    const p = getInitialPublicPath();
+    return p === '/privacy-policy' || p === '/refund-policy' || p === '/terms' || p === '/contact'
+      ? p
+      : null;
+  });
+  const [showPublicVerify, setShowPublicVerify] = useState(getInitialPublicPath() === '/verify');
   const [reportTab, setReportTab] = useState<'stock' | 'issuance'>('stock');
   const [notifications, setNotifications] = useState<VendorNotification[]>([]);
   const [dismissingNotifId, setDismissingNotifId] = useState('');
+
+  useEffect(() => {
+    const handlePop = () => {
+      const next = getInitialPublicPath();
+      setPublicPath(next);
+      setShowPublicVerify(next === '/verify');
+      if (
+        next === '/privacy-policy' ||
+        next === '/refund-policy' ||
+        next === '/terms' ||
+        next === '/contact'
+      ) {
+        setActiveInfoPath(next);
+      } else {
+        setActiveInfoPath(null);
+      }
+    };
+    window.addEventListener('popstate', handlePop);
+    return () => window.removeEventListener('popstate', handlePop);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -201,6 +261,15 @@ function PortalApp() {
     });
     return () => setOnUnauthorized(null);
   }, []);
+
+  useEffect(() => {
+    if (role !== 'vendor' || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('challan_paid') || params.get('challan_cancel')) {
+      setActiveInfoPath(null);
+      setPage('challan-track');
+    }
+  }, [role]);
 
   useEffect(() => {
     if (!role) return;
@@ -277,6 +346,7 @@ function PortalApp() {
 
   const navigate = (next: PageId) => {
     setPage(next);
+    setActiveInfoPath(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
     if (next === 'challan-create' || next === 'challan-track' || next === 'admin-settings') {
       void apiFetch<{ config: PortalConfig; emailOtpRequired?: boolean }>('/api/config')
@@ -288,6 +358,30 @@ function PortalApp() {
         })
         .catch(() => {});
     }
+  };
+
+  const navigatePublic = (next: PublicRoutePath) => {
+    setPublicPath(next);
+    setShowPublicVerify(next === '/verify');
+    if (
+      next === '/privacy-policy' ||
+      next === '/refund-policy' ||
+      next === '/terms' ||
+      next === '/contact'
+    ) {
+      setActiveInfoPath(next);
+    } else {
+      setActiveInfoPath(null);
+      if (next === '/verify') {
+        setPage('verify');
+      } else {
+        setPage('home');
+      }
+    }
+    if (typeof window !== 'undefined' && window.location.pathname !== next) {
+      window.history.pushState({}, '', next);
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleDismissNotification = async (notifId: string) => {
@@ -317,7 +411,12 @@ function PortalApp() {
     setVendor(null);
     setNotifications([]);
     setPage('home');
+    setActiveInfoPath(null);
+    setPublicPath('/');
     setShowPublicVerify(false);
+    if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+      window.history.pushState({}, '', '/');
+    }
   };
 
   const breadcrumbLabel: Record<PageId, string> = {
@@ -372,8 +471,13 @@ function PortalApp() {
           <button
             type="button"
             onClick={() => {
-              setShowPublicVerify(false);
-              navigate('home');
+              if (role) {
+                setActiveInfoPath(null);
+                setShowPublicVerify(false);
+                navigate('home');
+              } else {
+                navigatePublic('/');
+              }
             }}
             className="text-left cursor-pointer focus:outline-none whitespace-nowrap shrink-0"
           >
@@ -441,29 +545,39 @@ function PortalApp() {
                 </div>
               </>
             ) : (
-              <div className="flex items-center gap-3 pt-1">
+              <nav
+                aria-label="Primary Navigation"
+                className="flex flex-wrap items-center justify-end gap-x-3.5 gap-y-1 pt-1"
+              >
                 <button
                   type="button"
-                  onClick={() => {
-                    setShowPublicVerify(false);
-                    navigate('home');
-                  }}
+                  onClick={() => navigatePublic('/services')}
                   className="hover:underline cursor-pointer font-semibold"
                 >
-                  Private ID Sign In
+                  Stamp Schedule
                 </button>
-                <span>|</span>
                 <button
                   type="button"
-                  onClick={() => {
-                    setShowPublicVerify(true);
-                    navigate('verify');
-                  }}
+                  onClick={() => navigatePublic('/verify')}
                   className="hover:underline cursor-pointer font-semibold"
                 >
-                  Verify E-Stamp
+                  Verify e-Stamp
                 </button>
-              </div>
+                <button
+                  type="button"
+                  onClick={() => navigatePublic('/contact')}
+                  className="hover:underline cursor-pointer font-semibold"
+                >
+                  Contact
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigatePublic('/')}
+                  className="px-2.5 py-1 bg-white text-[#1a7a3a] rounded hover:bg-neutral-100 cursor-pointer font-bold"
+                >
+                  Sign In
+                </button>
+              </nav>
             )}
           </div>
         </div>
@@ -475,15 +589,47 @@ function PortalApp() {
           <button
             type="button"
             onClick={() => {
-              setShowPublicVerify(false);
-              navigate('home');
+              if (role) {
+                setActiveInfoPath(null);
+                setShowPublicVerify(false);
+                navigate('home');
+              } else {
+                navigatePublic('/');
+              }
             }}
             className="text-[#1a7a3a] font-semibold hover:underline cursor-pointer"
           >
             Home
           </button>
-          {page !== 'home' && breadcrumbLabel[page] && (
-            <span className="text-[#555]"> &gt; {breadcrumbLabel[page]}</span>
+          {activeInfoPath ? (
+            <span className="text-[#555]">
+              {' '}
+              &gt;{' '}
+              {activeInfoPath === '/privacy-policy'
+                ? 'Privacy Policy'
+                : activeInfoPath === '/refund-policy'
+                ? 'Refund, Return & Cancellation Policy'
+                : activeInfoPath === '/terms'
+                ? 'Terms & Conditions'
+                : 'Contact Us'}
+            </span>
+          ) : !role && publicPath !== '/' ? (
+            <span className="text-[#555]">
+              {' '}
+              &gt;{' '}
+              {publicPath === '/services'
+                ? 'Stamp Schedule & Rates'
+                : publicPath === '/checkout'
+                ? 'Fee Calculator & Preview'
+                : publicPath === '/verify'
+                ? 'Verify e-Stamp'
+                : 'Private ID Sign In'}
+            </span>
+          ) : (
+            page !== 'home' &&
+            breadcrumbLabel[page] && (
+              <span className="text-[#555]"> &gt; {breadcrumbLabel[page]}</span>
+            )
           )}
         </div>
 
@@ -507,23 +653,40 @@ function PortalApp() {
           <div className="bg-white border border-[#ddd] rounded p-10 text-center text-sm text-neutral-600">
             Loading portal...
           </div>
+        ) : activeInfoPath === '/privacy-policy' ? (
+          <PrivacyPolicyView config={config} onNavigate={navigatePublic} />
+        ) : activeInfoPath === '/refund-policy' ? (
+          <RefundPolicyView config={config} onNavigate={navigatePublic} />
+        ) : activeInfoPath === '/terms' ? (
+          <TermsPolicyView config={config} onNavigate={navigatePublic} />
+        ) : activeInfoPath === '/contact' ? (
+          <PublicContactView config={config} />
         ) : !role ? (
-          showPublicVerify || page === 'verify' ? (
+          showPublicVerify || page === 'verify' || publicPath === '/verify' ? (
             <div className="space-y-4">
               <h1 className="no-print text-center text-[22px] sm:text-[24px] font-bold text-[#222]">
                 Verify / Re-print Issued Low Denomination Stamp
               </h1>
               <VerifyStampView lang="en" />
             </div>
+          ) : publicPath === '/services' ? (
+            <div className="space-y-6 pt-1">
+              <ServicesCatalogSection config={config} onNavigate={navigatePublic} />
+              <WorkflowStepsSection />
+            </div>
+          ) : publicPath === '/checkout' ? (
+            <div className="pt-1">
+              <PublicCheckoutView config={config} onNavigate={navigatePublic} />
+            </div>
           ) : (
-            <div className="space-y-5 pt-1">
+            <div className="space-y-6 pt-2 pb-4">
               <div className="text-center max-w-2xl mx-auto">
                 <h1 className="text-[22px] sm:text-[24px] font-bold text-[#222]">
-                  Stamp Vendor Management Portal
+                  Private Vendor ID Sign In &amp; Registration
                 </h1>
                 <p className="text-xs text-[#555] mt-1">
-                  Private Vendor ID Sign In — Enter your registered CNIC and password, or register a
-                  new Private Vendor ID.
+                  Sign in with your registered CNIC and password, or register a new Private Vendor
+                  ID to generate Challan 32-A and issue QR-verified e-Stamps.
                 </p>
               </div>
 
@@ -536,7 +699,20 @@ function PortalApp() {
                   setVendor(nextVendor);
                   setNotifications(nextNotifications || []);
                   setShowBootstrap(false);
-                  setPage('home');
+                  setActiveInfoPath(null);
+                  setPublicPath('/');
+                  const hasSafepayReturn =
+                    typeof window !== 'undefined' &&
+                    (new URLSearchParams(window.location.search).has('challan_paid') ||
+                      new URLSearchParams(window.location.search).has('challan_cancel'));
+                  setPage(nextRole === 'vendor' && hasSafepayReturn ? 'challan-track' : 'home');
+                  if (
+                    typeof window !== 'undefined' &&
+                    !hasSafepayReturn &&
+                    window.location.pathname !== '/'
+                  ) {
+                    window.history.pushState({}, '', '/');
+                  }
                   void apiFetch<{ config: PortalConfig; emailOtpRequired?: boolean }>('/api/config')
                     .then((cfgRes) => {
                       setConfig(cfgRes.config);
@@ -554,19 +730,9 @@ function PortalApp() {
                 onCloseBootstrap={() => setShowBootstrap(false)}
               />
 
-              <div className="text-center pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowPublicVerify(true);
-                    navigate('verify');
-                  }}
-                  className="inline-flex items-center gap-1.5 text-xs font-bold text-[#1a7a3a] hover:underline cursor-pointer"
-                >
-                  <Search className="w-3.5 h-3.5" />
-                  Verify an Issued E-Stamp Online
-                </button>
-              </div>
+              {publicPath !== '/login' && (
+                <HomeQuickInfoStrip config={config} onNavigate={navigatePublic} />
+              )}
             </div>
           )
         ) : role === 'vendor' && vendor ? (
@@ -665,7 +831,7 @@ function PortalApp() {
                     <AlertTriangle className="w-5 h-5 text-red-700 shrink-0 mt-0.5" />
                     <div className="space-y-1 text-xs">
                       <p className="font-bold text-sm text-red-800">
-                        Official Warning Notice from Portal Administrator
+                        Official Portal Warning Notice
                       </p>
                       <p className="whitespace-pre-wrap leading-relaxed text-red-900">
                         {vendor.warningMessage}
@@ -687,7 +853,7 @@ function PortalApp() {
                   colorClass="bg-[#1aa3b8]"
                   icon={<Printer className="w-9 h-9" />}
                   title="Track & Re-print Challan 32-A"
-                  description="Verify 2-day approval status, search by Challan ID/TID, or re-print Challan Form 32-A"
+                  description="Check review status, search by Challan ID/TID, or re-print Challan Form 32-A"
                   onClick={() => navigate('challan-track')}
                 />
                 <PortalTile
@@ -849,32 +1015,56 @@ function PortalApp() {
         ) : null}
       </main>
 
-      {/* Footer matching Hh.html (#6e6e6e) */}
-      <footer className="no-print bg-[#6e6e6e] text-white py-6 px-4 sm:px-6 mt-auto">
-        <div className="max-w-[1000px] mx-auto grid grid-cols-1 sm:grid-cols-3 gap-6 text-xs">
+      {/* Footer matching Hh.html (#6e6e6e) with Full Compliance & Policy Links */}
+      <footer className="no-print bg-[#6e6e6e] text-white py-7 px-4 sm:px-6 mt-auto">
+        <div className="max-w-[1000px] mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 text-xs">
           <div>
-            <b className="block text-sm mb-2">About Us</b>
+            <b className="block text-sm mb-2">About {config.portalName}</b>
+            <p className="opacity-90 leading-relaxed">
+              Digital e-Stamp service portal for low denomination packages (Rs 100 / 200 / 300),
+              Challan 32-A preparation, and online QR verification.
+            </p>
+          </div>
+
+          <div>
+            <b className="block text-sm mb-2">Portal Links</b>
             <button
               type="button"
-              onClick={() => navigate('home')}
-              className="block hover:underline cursor-pointer mb-1"
+              onClick={() => navigatePublic('/services')}
+              className="block hover:underline cursor-pointer mb-1.5"
             >
-              {config.portalName}
+              Stamp Schedule &amp; Rates
             </button>
-            <span className="block opacity-90">Private Vendor ID Portal</span>
-          </div>
-          <div>
-            <b className="block text-sm mb-2">Help</b>
+            <button
+              type="button"
+              onClick={() => navigatePublic('/checkout')}
+              className="block hover:underline cursor-pointer mb-1.5"
+            >
+              Fee Calculator
+            </button>
             <button
               type="button"
               onClick={() => {
-                setShowPublicVerify(true);
-                navigate('verify');
+                if (role) {
+                  setActiveInfoPath(null);
+                  navigate('verify');
+                } else {
+                  navigatePublic('/verify');
+                }
               }}
-              className="block hover:underline cursor-pointer mb-1"
+              className="block hover:underline cursor-pointer mb-1.5"
             >
               Online Stamp Verification
             </button>
+            {!role && (
+              <button
+                type="button"
+                onClick={() => navigatePublic('/login')}
+                className="block hover:underline cursor-pointer mb-1.5"
+              >
+                Private Vendor ID Sign In
+              </button>
+            )}
             {adminSetupRequired && !role && (
               <button
                 type="button"
@@ -888,14 +1078,56 @@ function PortalApp() {
               </button>
             )}
           </div>
+
+          <div>
+            <b className="block text-sm mb-2">Policies</b>
+            <button
+              type="button"
+              onClick={() => navigatePublic('/terms')}
+              className="block hover:underline cursor-pointer mb-1.5"
+            >
+              Terms &amp; Conditions
+            </button>
+            <button
+              type="button"
+              onClick={() => navigatePublic('/privacy-policy')}
+              className="block hover:underline cursor-pointer mb-1.5"
+            >
+              Privacy Policy
+            </button>
+            <button
+              type="button"
+              onClick={() => navigatePublic('/refund-policy')}
+              className="block hover:underline cursor-pointer mb-1.5 text-left"
+            >
+              Refund, Return &amp; Cancellation Policy
+            </button>
+          </div>
+
           <div>
             <b className="block text-sm mb-2">Contact Us</b>
-            <span className="block opacity-90">{config.contactEmail}</span>
+            <a
+              href={`mailto:${config.contactEmail}`}
+              className="block hover:underline opacity-95 break-all"
+            >
+              {config.contactEmail}
+            </a>
             <span className="block opacity-90 mt-1">{config.helpline}</span>
+            <span className="block opacity-90 mt-1">
+              {config.businessAddress || 'Service Facilitation Desk, Multan, Punjab, Pakistan'}
+            </span>
+            <button
+              type="button"
+              onClick={() => navigatePublic('/contact')}
+              className="block font-bold underline cursor-pointer mt-2"
+            >
+              Open Contact Form →
+            </button>
           </div>
         </div>
-        <div className="text-center text-[11px] opacity-80 mt-5">
-          © {config.portalName} — Private Vendor ID Portal
+        <div className="max-w-[1000px] mx-auto border-t border-white/20 text-center text-[11px] opacity-85 mt-6 pt-4">
+          © {new Date().getFullYear()} {config.portalName} — Private Vendor ID Portal. All rights
+          reserved.
         </div>
       </footer>
     </div>

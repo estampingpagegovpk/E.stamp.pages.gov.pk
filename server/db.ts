@@ -232,6 +232,8 @@ async function initSchema(db: DbClient): Promise<void> {
         note TEXT NOT NULL DEFAULT '',
         status TEXT NOT NULL DEFAULT 'pending',
         admin_note TEXT NOT NULL DEFAULT '',
+        safepay_tracker TEXT NOT NULL DEFAULT '',
+        safepay_ref TEXT NOT NULL DEFAULT '',
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -343,6 +345,8 @@ async function initSchema(db: DbClient): Promise<void> {
       ALTER TABLE challans ADD COLUMN IF NOT EXISTS rate_100 INTEGER NOT NULL DEFAULT 50;
       ALTER TABLE challans ADD COLUMN IF NOT EXISTS rate_200 INTEGER NOT NULL DEFAULT 100;
       ALTER TABLE challans ADD COLUMN IF NOT EXISTS rate_300 INTEGER NOT NULL DEFAULT 150;
+      ALTER TABLE challans ADD COLUMN IF NOT EXISTS safepay_tracker TEXT NOT NULL DEFAULT '';
+      ALTER TABLE challans ADD COLUMN IF NOT EXISTS safepay_ref TEXT NOT NULL DEFAULT '';
     `);
   } else {
     await db.execute(`
@@ -500,6 +504,12 @@ async function initSchema(db: DbClient): Promise<void> {
     }
     if (!challanColNames.has('rate_300')) {
       await db.execute('ALTER TABLE challans ADD COLUMN rate_300 INTEGER NOT NULL DEFAULT 150;');
+    }
+    if (!challanColNames.has('safepay_tracker')) {
+      await db.execute("ALTER TABLE challans ADD COLUMN safepay_tracker TEXT NOT NULL DEFAULT '';");
+    }
+    if (!challanColNames.has('safepay_ref')) {
+      await db.execute("ALTER TABLE challans ADD COLUMN safepay_ref TEXT NOT NULL DEFAULT '';");
     }
 
     const stampCols = await db.queryAll<{ name: string }>('PRAGMA table_info(stamps)');

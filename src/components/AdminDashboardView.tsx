@@ -175,6 +175,8 @@ export function AdminDashboardView({
   const [approvalNotice, setApprovalNotice] = useState(config.approvalNotice);
   const [instructions, setInstructions] = useState(config.instructions);
   const [contactEmail, setContactEmail] = useState(config.contactEmail);
+  const [businessAddress, setBusinessAddress] = useState(config.businessAddress || '');
+  const [businessHours, setBusinessHours] = useState(config.businessHours || '');
   const [newAdminCnic, setNewAdminCnic] = useState('');
   const [savingConfig, setSavingConfig] = useState(false);
   const [configMsg, setConfigMsg] = useState('');
@@ -234,6 +236,8 @@ export function AdminDashboardView({
     setApprovalNotice(config.approvalNotice);
     setInstructions(config.instructions);
     setContactEmail(config.contactEmail);
+    setBusinessAddress(config.businessAddress || '');
+    setBusinessHours(config.businessHours || '');
     setRequireStampOtp(Boolean(config.requireStampEmailOtp ?? true));
     setRate100(config.rate100 ?? CHALLAN_RATES[100]);
     setRate200(config.rate200 ?? CHALLAN_RATES[200]);
@@ -624,6 +628,8 @@ export function AdminDashboardView({
           approvalNotice,
           instructions,
           contactEmail,
+          businessAddress,
+          businessHours,
           newAdminCnic: newAdminCnic.trim() || undefined,
         }),
       });
@@ -2566,20 +2572,41 @@ export function AdminDashboardView({
                   />
                 </div>
 
-                <div>
-                  <label className="block text-xs font-bold mb-1">
-                    &quot;How to Pay&quot; Dropdown Steps (Shown Clearly Open on Challan Page)
-                  </label>
-                  <textarea
-                    rows={4}
-                    value={howToPaySteps}
-                    onChange={(e) => setHowToPaySteps(e.target.value)}
-                    placeholder="One step per line explaining how vendors complete card payment and submit Challan 32-A..."
-                    className="w-full px-3 py-2 text-xs bg-white border border-neutral-300 rounded leading-relaxed"
-                  />
+                <div className="p-3 bg-white border border-neutral-200 rounded text-xs space-y-1">
+                  <p className="font-bold text-neutral-900">
+                    Safepay Automatic Verification:{' '}
+                    {config.safepayConfigured ? (
+                      <span className="text-[#1a7a3a]">Connected &amp; Active</span>
+                    ) : (
+                      <span className="text-amber-700">API Keys Not Added Yet</span>
+                    )}
+                  </p>
+                  <p className="text-neutral-600 leading-relaxed">
+                    {config.safepayConfigured
+                      ? 'Vendors clicking "Pay Challan 32-A" go straight to Safepay hosted card checkout. Successful payments are verified automatically and stamp credits are added immediately without manual approval.'
+                      : 'Add SAFEPAY_API_KEY, SAFEPAY_SECRET_KEY, and SAFEPAY_WEBHOOK_SECRET in Vercel Environment Variables to enable automatic card checkout & instant auto-crediting.'}
+                  </p>
                 </div>
               </div>
             )}
+
+            {/* Printed on Generated Challan 32-A in BOTH Normal & Card Modes */}
+            <div>
+              <label className="block text-xs font-bold mb-1">
+                How to Pay / Deposit Instructions (Printed Directly on Generated Challan 32-A)
+              </label>
+              <textarea
+                rows={4}
+                value={howToPaySteps}
+                onChange={(e) => setHowToPaySteps(e.target.value)}
+                placeholder="Write step-by-step instructions explaining exactly how and where vendors must pay this Challan 32-A..."
+                className="w-full px-3 py-2 text-xs bg-white border border-neutral-300 rounded leading-relaxed"
+              />
+              <p className="text-[11px] text-neutral-500 mt-1">
+                Vendors cannot pick a payment method manually — whatever you configure here prints
+                directly on their generated Challan 32-A slip.
+              </p>
+            </div>
 
             {/* Optional Payment QR Code Upload */}
             <div className="border border-neutral-200 rounded p-4 bg-neutral-50 space-y-3">
@@ -2657,6 +2684,30 @@ export function AdminDashboardView({
               </div>
 
               <div>
+                <label className="block text-xs font-bold mb-1">
+                  Business / Office Address (Shown on Contact Page)
+                </label>
+                <input
+                  type="text"
+                  value={businessAddress}
+                  onChange={(e) => setBusinessAddress(e.target.value)}
+                  placeholder="Office No., Street, City, Pakistan"
+                  className="w-full px-3 py-2 text-sm border border-neutral-300 rounded"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold mb-1">Support / Business Hours</label>
+                <input
+                  type="text"
+                  value={businessHours}
+                  onChange={(e) => setBusinessHours(e.target.value)}
+                  placeholder="Monday to Saturday, 9:00 AM – 5:00 PM (PKT)"
+                  className="w-full px-3 py-2 text-sm border border-neutral-300 rounded"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
                 <label className="block text-xs font-bold mb-1">
                   Change Secret Admin CNIC / Access ID (Optional)
                 </label>
