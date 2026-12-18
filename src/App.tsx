@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowUpRight,
   BarChart3,
+  BellRing,
   FileCheck2,
   FilePlus2,
   FileSpreadsheet,
@@ -12,12 +13,14 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  Tag,
   UserCog,
   Users,
   Wallet,
+  X,
 } from 'lucide-react';
 import { apiFetch, getAuthToken, setAuthToken, setOnUnauthorized } from './api';
-import { PortalConfig, VendorProfile } from './types';
+import { PortalConfig, VendorNotification, VendorProfile } from './types';
 import { AdminDashboardView, AdminSection } from './components/AdminDashboardView';
 import { AuthView } from './components/AuthView';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -40,7 +43,8 @@ type PageId =
   | 'admin-vendors'
   | 'admin-stamps'
   | 'admin-email'
-  | 'admin-settings';
+  | 'admin-settings'
+  | 'admin-rates';
 
 const INITIAL_CONFIG: PortalConfig = {
   portalName: 'e-Stamping',
@@ -59,8 +63,12 @@ const INITIAL_CONFIG: PortalConfig = {
   approvalNotice:
     'Payment verification & Challan approval takes up to 2 working days (48 hours). Your requested stamp stock (Rs 100 / 200 / 300) will be credited after Admin approval.',
   instructions:
-    'Private ID Half-Rate Schedule: Rs 100 Stamp = Rs 50, Rs 200 Stamp = Rs 100, Rs 300 Stamp = Rs 150. Send the exact Total Payable amount to the account above, then enter your Transaction ID (TID) and/or upload your payment slip.',
+    'Private ID Rate Schedule: Check current rates shown on the Challan 32-A table. Send the exact Total Payable amount to the account above, then enter your Transaction ID (TID) and/or upload your payment slip.',
   contactEmail: 'estamp-support@vendor-portal.pk',
+  rate100: 50,
+  rate200: 100,
+  rate300: 150,
+  ratesUpdatedAt: '',
 };
 
 function getZameenVerifyIdFromUrl(): string {
@@ -138,6 +146,8 @@ function PortalApp() {
   const [page, setPage] = useState<PageId>('home');
   const [showPublicVerify, setShowPublicVerify] = useState(false);
   const [reportTab, setReportTab] = useState<'stock' | 'issuance'>('stock');
+  const [notifications, setNotifications] = useState<VendorNotification[]>([]);
+  const [dismissingNotifId, setDismissingNotifId] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -147,9 +157,11 @@ function PortalApp() {
         adminSetupRequired: boolean;
         emailOtpRequired?: boolean;
       }>('/api/config'),
-      apiFetch<{ role: 'admin' | 'vendor' | null; vendor: VendorProfile | null }>(
-        '/api/auth/me',
-      ),
+      apiFetch<{
+        role: 'admin' | 'vendor' | null;
+        vendor: VendorProfile | null;
+        notifications?: VendorNotification[];
+      }>('/api/auth/me'),
     ])
       .then(([cfgRes, meRes]) => {
         if (!active) return;
@@ -164,6 +176,7 @@ function PortalApp() {
         }
         setRole(meRes.role);
         setVendor(meRes.vendor);
+        setNotifications(meRes.notifications || []);
       })
       .catch((err) => {
         console.error('Startup load error:', err);
@@ -182,6 +195,7 @@ function PortalApp() {
       setJustLoggedOut(true);
       setRole(null);
       setVendor(null);
+      setNotifications([]);
       setPage('home');
       setShowPublicVerify(false);
     });
@@ -195,10 +209,23 @@ function PortalApp() {
 
     const pingHeartbeat = () => {
       if (!getAuthToken()) return;
-      void apiFetch<{ ok: boolean }>('/api/auth/heartbeat', {
+      void apiFetch<{
+        ok: boolean;
+        notifications?: VendorNotification[];
+        config?: PortalConfig;
+      }>('/api/auth/heartbeat', {
         method: 'POST',
         body: JSON.stringify({}),
-      }).catch(() => {});
+      })
+        .then((res) => {
+          if (Array.isArray(res.notifications)) {
+            setNotifications(res.notifications);
+          }
+          if (res.config) {
+            setConfig(res.config);
+          }
+        })
+        .catch(() => {});
     };
 
     const sendTabClose = () => {
@@ -263,6 +290,21 @@ function PortalApp() {
     }
   };
 
+  const handleDismissNotification = async (notifId: string) => {
+    setDismissingNotifId(notifId);
+    try {
+      const res = await apiFetch<{ ok: boolean; notifications: VendorNotification[] }>(
+        `/api/vendor/notifications/${encodeURIComponent(notifId)}/dismiss`,
+        { method: 'POST', body: JSON.stringify({}) },
+      );
+      setNotifications(res.notifications || []);
+    } catch {
+      // ignore transient error
+    } finally {
+      setDismissingNotifId('');
+    }
+  };
+
   const handleLogOff = async () => {
     setJustLoggedOut(true);
     try {
@@ -273,6 +315,7 @@ function PortalApp() {
     setAuthToken(null);
     setRole(null);
     setVendor(null);
+    setNotifications([]);
     setPage('home');
     setShowPublicVerify(false);
   };
@@ -290,6 +333,7 @@ function PortalApp() {
     'admin-stamps': 'All Issued E-Stamps',
     'admin-email': 'Gmail Rotation & Email Alerts',
     'admin-settings': 'Payment & Portal Settings',
+    'admin-rates': 'Stamp Rates & Notifications',
   };
 
   const adminSection: AdminSection =
@@ -301,10 +345,12 @@ function PortalApp() {
       ? 'email'
       : page === 'admin-settings'
       ? 'settings'
+      : page === 'admin-rates'
+      ? 'rates'
       : 'challans';
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#f5f0e6] text-[#333333]">
+    <div className="min-h-screen flex flex-col bg-[#f4f5f6] text-[#333333]">
       {/* Helpline Utility Bar (Hh.html style) */}
       <div className="no-print bg-[#e8e8e8] text-[11px] px-4 sm:px-6 py-1.5 border-b border-[#d6d6d6]">
         <div className="max-w-[1060px] mx-auto flex items-center justify-between gap-4">
@@ -456,7 +502,7 @@ function PortalApp() {
       </div>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-[1060px] w-full mx-auto px-4 sm:px-6 py-4 pb-10">
+      <main className="flex-1 max-w-[1060px] w-full mx-auto px-3 sm:px-5 py-3 pb-6">
         {booting ? (
           <div className="bg-white border border-[#ddd] rounded p-10 text-center text-sm text-neutral-600">
             Loading portal...
@@ -484,12 +530,21 @@ function PortalApp() {
               <AuthView
                 showBootstrap={showBootstrap && adminSetupRequired}
                 skipAutoLogin={justLoggedOut}
-                onAuthenticated={(nextRole, nextVendor) => {
+                onAuthenticated={(nextRole, nextVendor, nextNotifications) => {
                   setJustLoggedOut(false);
                   setRole(nextRole);
                   setVendor(nextVendor);
+                  setNotifications(nextNotifications || []);
                   setShowBootstrap(false);
                   setPage('home');
+                  void apiFetch<{ config: PortalConfig; emailOtpRequired?: boolean }>('/api/config')
+                    .then((cfgRes) => {
+                      setConfig(cfgRes.config);
+                      if (typeof cfgRes.emailOtpRequired === 'boolean') {
+                        setEmailOtpRequired(cfgRes.emailOtpRequired);
+                      }
+                    })
+                    .catch(() => {});
                 }}
                 onAdminClaimed={() => {
                   setJustLoggedOut(false);
@@ -515,35 +570,119 @@ function PortalApp() {
             </div>
           )
         ) : role === 'vendor' && vendor ? (
-          page === 'home' ? (
-            <div className="pt-2 pb-6">
-              <h1 className="text-center text-[22px] sm:text-[24px] font-bold text-[#222] mb-5">
-                Stamp Vendor Management Portal
-              </h1>
+          <div className="space-y-4">
+            {notifications.length > 0 && (
+              <div className="no-print max-w-[1000px] mx-auto space-y-3">
+                {notifications.map((notif) => (
+                  <div
+                    key={notif.id}
+                    role="status"
+                    className="bg-white border border-[#1a7a3a] rounded-md p-4 shadow-xs space-y-3"
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                      <div className="flex items-start gap-2.5">
+                        <BellRing className="w-5 h-5 text-[#1a7a3a] shrink-0 mt-0.5" />
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h2 className="text-sm font-bold text-[#1a7a3a]">{notif.title}</h2>
+                            {notif.createdDisplay && (
+                              <span className="text-[11px] font-mono text-neutral-500 tabular-nums">
+                                · {notif.createdDisplay}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-neutral-800 leading-relaxed">
+                            {notif.message}
+                          </p>
+                        </div>
+                      </div>
 
-              {vendor.warningMessage && (
-                <div className="max-w-[1000px] mx-auto mb-6 bg-red-50 border border-red-300 border-l-4 border-l-red-700 rounded p-4 flex items-start gap-3 text-red-950">
-                  <AlertTriangle className="w-5 h-5 text-red-700 shrink-0 mt-0.5" />
-                  <div className="space-y-1 text-xs">
-                    <p className="font-bold text-sm text-red-800">
-                      Official Warning Notice from Portal Administrator
-                    </p>
-                    <p className="whitespace-pre-wrap leading-relaxed text-red-900">
-                      {vendor.warningMessage}
-                    </p>
+                      <div className="flex items-center gap-2 shrink-0 self-end sm:self-start">
+                        <button
+                          type="button"
+                          onClick={() => navigate('challan-create')}
+                          className="px-3 py-1.5 text-xs font-semibold text-[#1a7a3a] bg-[#eef7f0] border border-[#b7d9bf] rounded hover:bg-[#dff0e3] cursor-pointer whitespace-nowrap"
+                        >
+                          View Challan Rates
+                        </button>
+                        <button
+                          type="button"
+                          disabled={dismissingNotifId === notif.id}
+                          onClick={() => void handleDismissNotification(notif.id)}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          {dismissingNotifId === notif.id ? 'Dismissing...' : 'Dismiss'}
+                        </button>
+                      </div>
+                    </div>
+
+                    {notif.meta?.newRates && (
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-neutral-200 text-xs font-mono tabular-nums">
+                        {([100, 200, 300] as const).map((denom) => {
+                          const oldRate = notif.meta?.oldRates?.[denom];
+                          const newRate = notif.meta?.newRates?.[denom];
+                          return (
+                            <div
+                              key={denom}
+                              className="bg-[#f4fbf6] border border-[#d6ebd9] rounded px-3 py-2 flex items-center justify-between"
+                            >
+                              <span className="font-sans font-semibold text-neutral-800">
+                                Rs {denom}/- Stamp
+                              </span>
+                              <span>
+                                {oldRate !== undefined &&
+                                newRate !== undefined &&
+                                oldRate !== newRate ? (
+                                  <>
+                                    <span className="line-through text-neutral-400 mr-1.5">
+                                      Rs {oldRate}
+                                    </span>
+                                    <strong className="text-[#1a7a3a]">Rs {newRate}/-</strong>
+                                  </>
+                                ) : (
+                                  <strong className="text-[#1a7a3a]">Rs {newRate}/-</strong>
+                                )}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
-                </div>
-              )}
+                ))}
+              </div>
+            )}
 
-              {/* Clean 3-Column Circular Grid matching Hh.html — NO front-page table */}
-              <div className="max-w-[1000px] mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-7">
-                <PortalTile
-                  colorClass="bg-[#1da851]"
-                  icon={<FileSpreadsheet className="w-9 h-9" />}
-                  title="Generate Challan 32-A (Private ID)"
-                  description="Generate Challan Form 32-A at half rates (Rs 50 / 100 / 150) to add Rs 100, 200 & 300 stock"
-                  onClick={() => navigate('challan-create')}
-                />
+            {page === 'home' ? (
+              <div className="pt-2 pb-6">
+                <h1 className="text-center text-[22px] sm:text-[24px] font-bold text-[#222] mb-5">
+                  Stamp Vendor Management Portal
+                </h1>
+
+                {vendor.warningMessage && (
+                  <div className="max-w-[1000px] mx-auto mb-6 bg-red-50 border border-red-300 rounded p-4 flex items-start gap-3 text-red-950">
+                    <AlertTriangle className="w-5 h-5 text-red-700 shrink-0 mt-0.5" />
+                    <div className="space-y-1 text-xs">
+                      <p className="font-bold text-sm text-red-800">
+                        Official Warning Notice from Portal Administrator
+                      </p>
+                      <p className="whitespace-pre-wrap leading-relaxed text-red-900">
+                        {vendor.warningMessage}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {/* Clean 3-Column Circular Grid matching Hh.html — NO front-page table */}
+                <div className="max-w-[1000px] mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-7">
+                  <PortalTile
+                    colorClass="bg-[#1da851]"
+                    icon={<FileSpreadsheet className="w-9 h-9" />}
+                    title="Generate Challan 32-A (Private ID)"
+                    description={`Generate Challan Form 32-A at current rates (Rs ${config.rate100 ?? 50} / ${config.rate200 ?? 100} / ${config.rate300 ?? 150}) to add Rs 100, 200 & 300 stock`}
+                    onClick={() => navigate('challan-create')}
+                  />
                 <PortalTile
                   colorClass="bg-[#1aa3b8]"
                   icon={<Printer className="w-9 h-9" />}
@@ -562,7 +701,7 @@ function PortalApp() {
                   colorClass="bg-[#e6c85a]"
                   icon={<BarChart3 className="w-9 h-9" />}
                   title="Private ID Stock & Reports"
-                  description="View Stock Account, total issued stamps, and search by CNIC, Serial #, or Date"
+                  description="View stamp stock summary and search issued stamp register by CNIC, Serial #, or Date"
                   onClick={() => {
                     setReportTab('stock');
                     navigate('reports');
@@ -620,13 +759,36 @@ function PortalApp() {
               lang="en"
               onUpdated={setVendor}
             />
-          ) : null
+          ) : null}
+          </div>
         ) : role === 'admin' ? (
           page === 'home' ? (
             <div className="pt-2 pb-6">
-              <h1 className="text-center text-[22px] sm:text-[24px] font-bold text-[#222] mb-7">
+              <h1 className="text-center text-[22px] sm:text-[24px] font-bold text-[#222] mb-5">
                 Stamp Vendor Management Portal — Administration
               </h1>
+
+              <div className="max-w-[1000px] mx-auto mb-7 bg-white border border-neutral-200 rounded-md px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start sm:items-center gap-2.5 text-xs">
+                  <Tag className="w-4 h-4 text-[#1a7a3a] shrink-0 mt-0.5 sm:mt-0" />
+                  <div>
+                    <span className="font-bold text-neutral-900">Current Stamp Challan Rates:</span>{' '}
+                    <span className="font-mono tabular-nums text-neutral-700">
+                      Rs 100 → <strong>Rs {config.rate100 ?? 50}</strong> · Rs 200 →{' '}
+                      <strong>Rs {config.rate200 ?? 100}</strong> · Rs 300 →{' '}
+                      <strong>Rs {config.rate300 ?? 150}</strong>
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => navigate('admin-rates')}
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Tag className="w-3.5 h-3.5" />
+                  Update Stamp Rates &amp; Notify Vendors
+                </button>
+              </div>
 
               <div className="max-w-[1000px] mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-7">
                 <PortalTile

@@ -50,14 +50,19 @@ const DEFAULT_CONFIG = {
   cardPaymentTitle: 'Online Debit / Credit Card Checkout',
   cardCheckoutUrl: '',
   cardPrivateNote: '',
+  paymentQrImage: '',
   howToPaySteps:
     '1. Select the number of Rs 100, Rs 200, and Rs 300 stamps you need to calculate your Total Payable amount.\n2. Click "Pay with Debit / Credit Card" (or use the merchant card checkout link provided) and complete payment for the exact Total Payable amount.\n3. Note down the Payment Reference / Auth ID from your card payment receipt.\n4. Enter your Cardholder Name / Last 4 Digits and Reference ID (or upload your receipt screenshot), then submit Challan 32-A for verification.',
   approvalNotice:
     'Payment verification & Challan approval takes up to 2 working days (48 hours). Your requested stamp stock (Rs 100 / 200 / 300) will be credited after Admin approval.',
   instructions:
-    'Private ID Half-Rate Schedule: Rs 50 for Rs 100 stamp, Rs 100 for Rs 200 stamp, Rs 150 for Rs 300 stamp. Send the exact Total Payable amount, then enter your TID and/or upload your payment slip.',
+    'Private ID Rate Schedule: Check current rates shown on the Challan 32-A table. Send the exact Total Payable amount, then enter your TID and/or upload your payment slip.',
   contactEmail: 'estamp-support@vendor-portal.pk',
   requireStampEmailOtp: true,
+  rate100: 50,
+  rate200: 100,
+  rate300: 150,
+  ratesUpdatedAt: '',
 };
 
 function validateHttpsCheckoutUrl(raw: unknown): string {
@@ -84,8 +89,19 @@ function validateHttpsCheckoutUrl(raw: unknown): string {
   return parsed.toString().slice(0, 500);
 }
 
-function redactConfigForPublic(cfg: typeof DEFAULT_CONFIG) {
+function redactConfigForPublic(cfg: typeof DEFAULT_CONFIG, includePaymentForVendor = false) {
   const { cardPrivateNote: _omitPrivate, ...rest } = cfg;
+  if (!includePaymentForVendor) {
+    return {
+      ...rest,
+      bankName: '',
+      accountTitle: '',
+      accountNumber: '',
+      iban: '',
+      cardCheckoutUrl: '',
+      paymentQrImage: '',
+    };
+  }
   if (cfg.paymentMode === 'card') {
     return {
       ...rest,
@@ -270,17 +286,49 @@ function mapChallanRow(row: Record<string, unknown>) {
     qty100: Number(row.qty_100) || 0,
     qty200: Number(row.qty_200) || 0,
     qty300: Number(row.qty_300) || 0,
+    rate100: Number(row.rate_100) || 50,
+    rate200: Number(row.rate_200) || 100,
+    rate300: Number(row.rate_300) || 150,
     totalAmount: Number(row.total_amount) || 0,
     paymentMethod: String(row.payment_method),
     transactionId: String(row.transaction_id),
     senderAccount: String(row.sender_account),
     slipImage: String(row.slip_image || ''),
     note: String(row.note || ''),
-    status: String(row.status) as 'pending' | 'approved' | 'rejected',
+    status: String(row.status) as 'unpaid' | 'pending' | 'approved' | 'rejected' | 'cancelled',
     adminNote: String(row.admin_note || ''),
     createdDisplay: Number.isNaN(parsedDate.getTime()) ? createdAt : formatIssueDate(parsedDate),
     createdAt,
     updatedAt: String(row.updated_at),
+  };
+}
+
+function mapVendorNotificationRow(row: Record<string, unknown>) {
+  const createdAt = String(row.created_at || '');
+  const parsedDate = new Date(createdAt);
+  let meta: {
+    oldRates: { 100: number; 200: number; 300: number };
+    newRates: { 100: number; 200: number; 300: number };
+    note?: string;
+  } | null = null;
+  if (row.meta_json) {
+    try {
+      meta = JSON.parse(String(row.meta_json));
+    } catch {
+      meta = null;
+    }
+  }
+  return {
+    id: String(row.id),
+    vendorUid: String(row.vendor_uid),
+    type: String(row.type || 'rate_update'),
+    title: String(row.title || 'Now Stamp Rate is Updated'),
+    message: String(row.message || ''),
+    meta,
+    dismissed: Number(row.dismissed) === 1,
+    dismissedAt: String(row.dismissed_at || ''),
+    createdAt,
+    createdDisplay: Number.isNaN(parsedDate.getTime()) ? createdAt : formatIssueDate(parsedDate),
   };
 }
 
@@ -336,6 +384,14 @@ async function buildApiApp(): Promise<express.Express> {
     } catch {
       return DEFAULT_CONFIG;
     }
+  }
+
+  async function getActiveVendorNotifications(exec: DbExecutor, vendorUid: string) {
+    const rows = await exec.queryAll<Record<string, unknown>>(
+      'SELECT * FROM vendor_notifications WHERE vendor_uid = ? AND dismissed = 0 ORDER BY created_at DESC LIMIT 20',
+      [vendorUid],
+    );
+    return rows.map(mapVendorNotificationRow);
   }
 
   async function getStoredAdminHash(): Promise<string | null> {
@@ -837,8 +893,9 @@ async function buildApiApp(): Promise<express.Express> {
       const cfg = await getPortalConfig();
       const session = await validateActiveSession(req);
       const isAdmin = session?.role === 'admin';
+      const isVendor = session?.role === 'vendor';
       res.json({
-        config: isAdmin ? cfg : redactConfigForPublic(cfg),
+        config: isAdmin ? cfg : redactConfigForPublic(cfg, isVendor),
         adminSetupRequired: !(await isAdminConfigured()),
         emailOtpRequired:
           Boolean(cfg.requireStampEmailOtp) && (await hasAnyConfiguredEmailSender(db)),
@@ -917,7 +974,11 @@ async function buildApiApp(): Promise<express.Express> {
         res.json({ role: null, vendor: null });
         return;
       }
-      res.json({ role: 'vendor', vendor: await mapVendorRow(row) });
+      const [mappedVendor, notifications] = await Promise.all([
+        mapVendorRow(row),
+        getActiveVendorNotifications(db, session.uid),
+      ]);
+      res.json({ role: 'vendor', vendor: mappedVendor, notifications });
     }),
   );
 
@@ -1007,8 +1068,9 @@ async function buildApiApp(): Promise<express.Express> {
         req.body?.rememberMe === true
           ? await issueRememberToken(vendor.uid, 'vendor', vendor.cnic, vendor.name)
           : undefined;
+      const notifications = await getActiveVendorNotifications(db, vendor.uid);
       clearSessionCookie(res);
-      res.json({ token: claimed.token, role: 'vendor', vendor, rememberToken });
+      res.json({ token: claimed.token, role: 'vendor', vendor, rememberToken, notifications });
     }),
   );
 
@@ -1073,8 +1135,9 @@ async function buildApiApp(): Promise<express.Express> {
         });
         return;
       }
+      const notifications = await getActiveVendorNotifications(db, vendor.uid);
       clearSessionCookie(res);
-      res.json({ token: claimed.token, role: 'vendor', vendor });
+      res.json({ token: claimed.token, role: 'vendor', vendor, notifications });
     }),
   );
 
@@ -1640,6 +1703,12 @@ async function buildApiApp(): Promise<express.Express> {
           res.status(401).json({ error: 'Vendor account is no longer active.' });
           return;
         }
+        const [notifications, cfg] = await Promise.all([
+          getActiveVendorNotifications(db, session.uid),
+          getPortalConfig(),
+        ]);
+        res.json({ ok: true, notifications, config: redactConfigForPublic(cfg, true) });
+        return;
       }
       res.json({ ok: true });
     }),
@@ -1849,26 +1918,103 @@ async function buildApiApp(): Promise<express.Express> {
         res.status(403).json({ error: 'Vendor access required.' });
         return;
       }
-      const vendorRow = await db.queryOne<Record<string, unknown>>(
-        'SELECT * FROM vendors WHERE uid = ?',
-        [req.session.uid],
-      );
-      if (!vendorRow) {
-        res.status(404).json({ error: 'Vendor account not found.' });
-        return;
-      }
 
       const qty100 = Math.max(0, Math.min(500, Math.floor(Number(req.body?.qty100) || 0)));
       const qty200 = Math.max(0, Math.min(500, Math.floor(Number(req.body?.qty200) || 0)));
       const qty300 = Math.max(0, Math.min(500, Math.floor(Number(req.body?.qty300) || 0)));
-      // Private ID Half-Rate Schedule: Rs 50 for 100, Rs 100 for 200, Rs 150 for 300
-      const totalAmount = qty100 * 50 + qty200 * 100 + qty300 * 150;
 
-      if (totalAmount <= 0) {
+      if (qty100 + qty200 + qty300 <= 0) {
         res.status(400).json({ error: 'Select at least 1 stamp (Rs 100, 200, or 300).' });
         return;
       }
 
+      const note = String(req.body?.note || '').trim().slice(0, 300);
+      const cfg = await getPortalConfig();
+      const rate100 = Math.max(1, Math.floor(Number(cfg.rate100) || 50));
+      const rate200 = Math.max(1, Math.floor(Number(cfg.rate200) || 100));
+      const rate300 = Math.max(1, Math.floor(Number(cfg.rate300) || 150));
+      const totalAmount = qty100 * rate100 + qty200 * rate200 + qty300 * rate300;
+      const vendorUid = req.session.uid;
+
+      const outcome = await db.transaction(async (tx) => {
+        const selectVendorSql = db.isPostgres
+          ? 'SELECT * FROM vendors WHERE uid = ? FOR UPDATE'
+          : 'SELECT * FROM vendors WHERE uid = ?';
+        const vendorRow = await tx.queryOne<Record<string, unknown>>(selectVendorSql, [vendorUid]);
+        if (!vendorRow) {
+          return { status: 404, error: 'Vendor account not found.' } as const;
+        }
+        if (vendorRow.status !== 'active') {
+          return { status: 403, error: 'Active vendor account required.' } as const;
+        }
+
+        const unpaidRow = await tx.queryOne<{ cnt: number | string }>(
+          "SELECT COUNT(*) AS cnt FROM challans WHERE vendor_uid = ? AND status = 'unpaid'",
+          [vendorUid],
+        );
+        const unpaidCount = Number(unpaidRow?.cnt) || 0;
+        if (unpaidCount >= 3) {
+          return {
+            status: 400,
+            error:
+              'You already have pending unpaid challans saved. Please pay or cancel an existing pending challan before generating a new one.',
+          } as const;
+        }
+
+        const id = generateChallanId();
+        const now = new Date().toISOString();
+
+        await tx.execute(
+          `INSERT INTO challans (
+            id, vendor_uid, vendor_name, vendor_code, vendor_phone, vendor_cnic,
+            qty_100, qty_200, qty_300, rate_100, rate_200, rate_300, total_amount,
+            payment_method, transaction_id, sender_account, slip_image, note, status, admin_note, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', '', '', ?, 'unpaid', '', ?, ?)`,
+          [
+            id,
+            String(vendorRow.uid),
+            String(vendorRow.name),
+            String(vendorRow.vendor_code),
+            String(vendorRow.phone),
+            String(vendorRow.cnic_display),
+            qty100,
+            qty200,
+            qty300,
+            rate100,
+            rate200,
+            rate300,
+            totalAmount,
+            note,
+            now,
+            now,
+          ],
+        );
+
+        const inserted = await tx.queryOne<Record<string, unknown>>(
+          'SELECT * FROM challans WHERE id = ?',
+          [id],
+        );
+        return { status: 201, row: inserted! } as const;
+      });
+
+      if ('error' in outcome) {
+        res.status(outcome.status).json({ error: outcome.error });
+        return;
+      }
+
+      res.status(201).json({ challan: mapChallanRow(outcome.row) });
+    }),
+  );
+
+  app.post(
+    '/api/vendor/challans/:id/pay',
+    requireAuth,
+    wrap(async (req, res) => {
+      if (req.session?.role !== 'vendor') {
+        res.status(403).json({ error: 'Vendor access required.' });
+        return;
+      }
+      const id = String(req.params.id || '').trim();
       const cfg = await getPortalConfig();
       const isCardMode = cfg.paymentMode === 'card';
       const paymentMethod = isCardMode
@@ -1876,7 +2022,7 @@ async function buildApiApp(): Promise<express.Express> {
         : String(req.body?.paymentMethod || 'JazzCash').trim().slice(0, 50);
       const transactionId = String(req.body?.transactionId || '').trim().slice(0, 80);
       const senderAccount = String(req.body?.senderAccount || '').trim().slice(0, 50);
-      const note = String(req.body?.note || '').trim().slice(0, 300);
+      const noteInput = req.body?.note !== undefined ? String(req.body.note).trim().slice(0, 300) : undefined;
 
       let slipImage = '';
       try {
@@ -1903,41 +2049,137 @@ async function buildApiApp(): Promise<express.Express> {
         return;
       }
 
-      const id = generateChallanId();
+      const vendorUid = req.session.uid;
+      const outcome = await db.transaction(async (tx) => {
+        const selectSql = db.isPostgres
+          ? 'SELECT * FROM challans WHERE id = ? FOR UPDATE'
+          : 'SELECT * FROM challans WHERE id = ?';
+        const row = await tx.queryOne<Record<string, unknown>>(selectSql, [id]);
+        if (!row || String(row.vendor_uid) !== vendorUid) {
+          return { status: 404, error: 'Challan not found.' } as const;
+        }
+        if (String(row.status) !== 'unpaid') {
+          return {
+            status: 400,
+            error: 'Only pending unpaid challans can be submitted for verification.',
+          } as const;
+        }
+
+        const now = new Date().toISOString();
+        const nextNote = noteInput !== undefined ? noteInput : String(row.note || '');
+        await tx.execute(
+          `UPDATE challans
+           SET payment_method = ?, transaction_id = ?, sender_account = ?, slip_image = ?, note = ?, status = 'pending', updated_at = ?
+           WHERE id = ? AND vendor_uid = ?`,
+          [
+            paymentMethod,
+            transactionId || 'SLIP-UPLOADED',
+            senderAccount,
+            slipImage,
+            nextNote,
+            now,
+            id,
+            vendorUid,
+          ],
+        );
+
+        const updated = await tx.queryOne<Record<string, unknown>>(
+          'SELECT * FROM challans WHERE id = ?',
+          [id],
+        );
+        return { status: 200, row: updated! } as const;
+      });
+
+      if ('error' in outcome) {
+        res.status(outcome.status).json({ error: outcome.error });
+        return;
+      }
+
+      res.json({ challan: mapChallanRow(outcome.row) });
+    }),
+  );
+
+  app.post(
+    '/api/vendor/challans/:id/cancel',
+    requireAuth,
+    wrap(async (req, res) => {
+      if (req.session?.role !== 'vendor') {
+        res.status(403).json({ error: 'Vendor access required.' });
+        return;
+      }
+      if (req.body?.confirmed !== true) {
+        res.status(400).json({ error: 'Please confirm challan cancellation before proceeding.' });
+        return;
+      }
+      const id = String(req.params.id || '').trim();
+      const vendorUid = req.session.uid;
+
+      const outcome = await db.transaction(async (tx) => {
+        const selectSql = db.isPostgres
+          ? 'SELECT * FROM challans WHERE id = ? FOR UPDATE'
+          : 'SELECT * FROM challans WHERE id = ?';
+        const row = await tx.queryOne<Record<string, unknown>>(selectSql, [id]);
+        if (!row || String(row.vendor_uid) !== vendorUid) {
+          return { status: 404, error: 'Challan not found.' } as const;
+        }
+        if (String(row.status) !== 'unpaid') {
+          return {
+            status: 400,
+            error: 'Only unpaid pending challans can be cancelled.',
+          } as const;
+        }
+
+        const now = new Date().toISOString();
+        await tx.execute(
+          `UPDATE challans SET status = 'cancelled', updated_at = ? WHERE id = ? AND vendor_uid = ?`,
+          [now, id, vendorUid],
+        );
+        const updated = await tx.queryOne<Record<string, unknown>>(
+          'SELECT * FROM challans WHERE id = ?',
+          [id],
+        );
+        return { status: 200, row: updated! } as const;
+      });
+
+      if ('error' in outcome) {
+        res.status(outcome.status).json({ error: outcome.error });
+        return;
+      }
+
+      res.json({ ok: true, challan: mapChallanRow(outcome.row) });
+    }),
+  );
+
+  // Vendor ID Notifications (List active & Dismiss)
+  app.get(
+    '/api/vendor/notifications',
+    requireAuth,
+    wrap(async (req, res) => {
+      if (req.session?.role !== 'vendor') {
+        res.status(403).json({ error: 'Vendor access required.' });
+        return;
+      }
+      const notifications = await getActiveVendorNotifications(db, req.session.uid);
+      res.json({ notifications });
+    }),
+  );
+
+  app.post(
+    '/api/vendor/notifications/:id/dismiss',
+    requireAuth,
+    wrap(async (req, res) => {
+      if (req.session?.role !== 'vendor') {
+        res.status(403).json({ error: 'Vendor access required.' });
+        return;
+      }
+      const id = String(req.params.id || '').trim();
       const now = new Date().toISOString();
-
       await db.execute(
-        `INSERT INTO challans (
-          id, vendor_uid, vendor_name, vendor_code, vendor_phone, vendor_cnic,
-          qty_100, qty_200, qty_300, total_amount, payment_method, transaction_id,
-          sender_account, slip_image, note, status, admin_note, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', ?, ?)`,
-        [
-          id,
-          String(vendorRow.uid),
-          String(vendorRow.name),
-          String(vendorRow.vendor_code),
-          String(vendorRow.phone),
-          String(vendorRow.cnic_display),
-          qty100,
-          qty200,
-          qty300,
-          totalAmount,
-          paymentMethod,
-          transactionId || 'SLIP-UPLOADED',
-          senderAccount,
-          slipImage,
-          note,
-          now,
-          now,
-        ],
+        'UPDATE vendor_notifications SET dismissed = 1, dismissed_at = ? WHERE id = ? AND vendor_uid = ?',
+        [now, id, req.session.uid],
       );
-
-      const inserted = await db.queryOne<Record<string, unknown>>(
-        'SELECT * FROM challans WHERE id = ?',
-        [id],
-      );
-      res.status(201).json({ challan: mapChallanRow(inserted!) });
+      const notifications = await getActiveVendorNotifications(db, req.session.uid);
+      res.json({ ok: true, notifications });
     }),
   );
 
@@ -2373,7 +2615,9 @@ async function buildApiApp(): Promise<express.Express> {
     requireAdmin,
     wrap(async (_req, res) => {
       const [challanRows, vendorRows, stampRows, cfg] = await Promise.all([
-        db.queryAll<Record<string, unknown>>('SELECT * FROM challans ORDER BY created_at DESC LIMIT 1000'),
+        db.queryAll<Record<string, unknown>>(
+          "SELECT * FROM challans WHERE status NOT IN ('unpaid', 'cancelled') ORDER BY created_at DESC LIMIT 1000",
+        ),
         db.queryAll<Record<string, unknown>>('SELECT * FROM vendors ORDER BY created_at DESC LIMIT 1000'),
         db.queryAll<Record<string, unknown>>('SELECT * FROM stamps ORDER BY created_at DESC LIMIT 1000'),
         getPortalConfig(),
@@ -2747,6 +2991,7 @@ async function buildApiApp(): Promise<express.Express> {
         await tx.execute('DELETE FROM active_sessions WHERE user_key = ?', [uid]);
         await tx.execute('DELETE FROM remember_tokens WHERE user_key = ?', [uid]);
         await tx.execute('DELETE FROM email_otps WHERE vendor_uid = ?', [uid]);
+        await tx.execute('DELETE FROM vendor_notifications WHERE vendor_uid = ?', [uid]);
         await tx.execute('DELETE FROM challans WHERE vendor_uid = ?', [uid]);
         await tx.execute('DELETE FROM vendors WHERE uid = ?', [uid]);
       });
@@ -2816,6 +3061,20 @@ async function buildApiApp(): Promise<express.Express> {
           ? 'card'
           : 'normal';
 
+      let paymentQrImage = current.paymentQrImage || '';
+      if (req.body?.paymentQrImage !== undefined) {
+        try {
+          paymentQrImage = req.body.paymentQrImage
+            ? validateImageDataUrl(req.body.paymentQrImage, 'Payment QR Code', 450_000)
+            : '';
+        } catch (err) {
+          res.status(400).json({
+            error: err instanceof Error ? err.message : 'Invalid Payment QR Code image.',
+          });
+          return;
+        }
+      }
+
       const nextConfig = {
         ...current,
         portalName: String(req.body?.portalName || current.portalName).trim().slice(0, 80),
@@ -2838,6 +3097,7 @@ async function buildApiApp(): Promise<express.Express> {
         cardPrivateNote: String(req.body?.cardPrivateNote ?? current.cardPrivateNote)
           .trim()
           .slice(0, 200),
+        paymentQrImage,
         howToPaySteps: String(req.body?.howToPaySteps ?? current.howToPaySteps)
           .replace(/\r\n/g, '\n')
           .trim()
@@ -3014,6 +3274,148 @@ async function buildApiApp(): Promise<express.Express> {
         config: nextConfig,
         emailOtpRequired:
           Boolean(nextConfig.requireStampEmailOtp) && (await hasAnyConfiguredEmailSender(db)),
+      });
+    }),
+  );
+
+  // Admin Stamp Rate Update Authority & Broadcast Notification to All Vendor IDs
+  app.get(
+    '/api/admin/rates/status',
+    requireAdmin,
+    wrap(async (_req, res) => {
+      const cfg = await getPortalConfig();
+      const rows = await db.queryAll<{
+        id: string;
+        vendor_uid: string;
+        title: string;
+        message: string;
+        dismissed: number;
+        dismissed_at: string;
+        created_at: string;
+      }>(
+        "SELECT id, vendor_uid, title, message, dismissed, dismissed_at, created_at FROM vendor_notifications WHERE type = 'rate_update' ORDER BY created_at DESC LIMIT 500",
+      );
+
+      let latestCreatedAt = '';
+      if (rows.length > 0) {
+        latestCreatedAt = rows[0].created_at;
+      }
+      const latestBatch = latestCreatedAt
+        ? rows.filter((r) => r.created_at === latestCreatedAt)
+        : [];
+      const totalSent = latestBatch.length;
+      const dismissedCount = latestBatch.filter((r) => Number(r.dismissed) === 1).length;
+      const pendingCount = totalSent - dismissedCount;
+
+      res.json({
+        rates: {
+          rate100: Number(cfg.rate100) || 50,
+          rate200: Number(cfg.rate200) || 100,
+          rate300: Number(cfg.rate300) || 150,
+          ratesUpdatedAt: cfg.ratesUpdatedAt || '',
+        },
+        latestBroadcast: latestCreatedAt
+          ? {
+              createdAt: latestCreatedAt,
+              createdDisplay: formatIssueDate(new Date(latestCreatedAt)),
+              title: latestBatch[0].title,
+              message: latestBatch[0].message,
+              totalSent,
+              dismissedCount,
+              pendingCount,
+            }
+          : null,
+      });
+    }),
+  );
+
+  app.put(
+    '/api/admin/rates',
+    requireAdmin,
+    wrap(async (req, res) => {
+      const rate100 = Math.floor(Number(req.body?.rate100));
+      const rate200 = Math.floor(Number(req.body?.rate200));
+      const rate300 = Math.floor(Number(req.body?.rate300));
+      const note = String(req.body?.note || '').trim().slice(0, 300);
+
+      for (const [label, val] of [
+        ['Rs 100 stamp rate', rate100],
+        ['Rs 200 stamp rate', rate200],
+        ['Rs 300 stamp rate', rate300],
+      ] as const) {
+        if (!Number.isFinite(val) || val < 1 || val > 50_000) {
+          res.status(400).json({ error: `${label} must be a valid amount between Rs 1 and Rs 50,000.` });
+          return;
+        }
+      }
+
+      const current = await getPortalConfig();
+      const oldRates = {
+        100: Number(current.rate100) || 50,
+        200: Number(current.rate200) || 100,
+        300: Number(current.rate300) || 150,
+      };
+      const newRates = { 100: rate100, 200: rate200, 300: rate300 };
+      const nowIso = new Date().toISOString();
+
+      const nextConfig = {
+        ...current,
+        rate100,
+        rate200,
+        rate300,
+        ratesUpdatedAt: nowIso,
+      };
+
+      const rateSummaryText = `Rs 100 Stamp = Rs ${rate100}/- (was Rs ${oldRates[100]}/-) · Rs 200 Stamp = Rs ${rate200}/- (was Rs ${oldRates[200]}/-) · Rs 300 Stamp = Rs ${rate300}/- (was Rs ${oldRates[300]}/-)`;
+      const notifTitle = 'Now Stamp Rate is Updated';
+      const notifMessage = note
+        ? `Admin has updated the Private Vendor ID Challan 32-A stamp rates. ${rateSummaryText}. Note: ${note}`
+        : `Admin has updated the Private Vendor ID Challan 32-A stamp rates. ${rateSummaryText}.`;
+      const metaJson = JSON.stringify({
+        oldRates,
+        newRates,
+        note,
+      });
+
+      const notifiedCount = await db.transaction(async (tx) => {
+        await tx.execute(
+          'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value',
+          ['portal_config', JSON.stringify(nextConfig)],
+        );
+
+        await tx.execute(
+          "UPDATE vendor_notifications SET dismissed = 1, dismissed_at = ? WHERE type = 'rate_update' AND dismissed = 0",
+          [nowIso],
+        );
+
+        const vendorRows = await tx.queryAll<{ uid: string }>(
+          "SELECT uid FROM vendors WHERE status != 'rejected'",
+        );
+
+        for (const v of vendorRows) {
+          const notifId = `NTF-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
+          await tx.execute(
+            `INSERT INTO vendor_notifications (id, vendor_uid, type, title, message, meta_json, dismissed, dismissed_at, created_at)
+             VALUES (?, ?, 'rate_update', ?, ?, ?, 0, '', ?)`,
+            [notifId, String(v.uid), notifTitle, notifMessage, metaJson, nowIso],
+          );
+        }
+
+        return vendorRows.length;
+      });
+
+      res.json({
+        config: nextConfig,
+        notifiedCount,
+        broadcast: {
+          createdAt: nowIso,
+          createdDisplay: formatIssueDate(new Date(nowIso)),
+          title: notifTitle,
+          message: notifMessage,
+          totalSent: notifiedCount,
+          dismissedCount: 0,
+          pendingCount: notifiedCount,
+        },
       });
     }),
   );

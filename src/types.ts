@@ -46,11 +46,16 @@ export interface PortalConfig {
   cardPaymentTitle?: string;
   cardCheckoutUrl?: string;
   cardPrivateNote?: string;
+  paymentQrImage?: string;
   howToPaySteps?: string;
   approvalNotice: string;
   instructions: string;
   contactEmail: string;
   requireStampEmailOtp?: boolean;
+  rate100?: number;
+  rate200?: number;
+  rate300?: number;
+  ratesUpdatedAt?: string;
 }
 
 export interface EmailSender {
@@ -91,17 +96,39 @@ export interface ChallanRequest {
   qty100: number;
   qty200: number;
   qty300: number;
+  rate100?: number;
+  rate200?: number;
+  rate300?: number;
   totalAmount: number;
   paymentMethod: string;
   transactionId: string;
   senderAccount: string;
   slipImage: string;
   note: string;
-  status: 'pending' | 'approved' | 'rejected';
+  status: 'unpaid' | 'pending' | 'approved' | 'rejected' | 'cancelled';
   adminNote: string;
   createdDisplay?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface RateUpdateMeta {
+  oldRates: { 100: number; 200: number; 300: number };
+  newRates: { 100: number; 200: number; 300: number };
+  note?: string;
+}
+
+export interface VendorNotification {
+  id: string;
+  vendorUid: string;
+  type: string;
+  title: string;
+  message: string;
+  meta: RateUpdateMeta | null;
+  dismissed: boolean;
+  dismissedAt: string;
+  createdAt: string;
+  createdDisplay: string;
 }
 
 export interface StampRecord {

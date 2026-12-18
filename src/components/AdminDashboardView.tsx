@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
+  BellRing,
   CheckCircle2,
   Clock,
   CreditCard,
@@ -10,6 +11,7 @@ import {
   Mail,
   PlusCircle,
   Printer,
+  QrCode,
   RefreshCw,
   Save,
   Search,
@@ -17,7 +19,9 @@ import {
   Settings,
   ShieldAlert,
   ShieldCheck,
+  Tag,
   Trash2,
+  Upload,
   Users,
   Wallet,
   XCircle,
@@ -25,6 +29,7 @@ import {
 import { apiFetch } from '../api';
 import { COPY } from '../i18n';
 import {
+  CHALLAN_RATES,
   ChallanRequest,
   EmailLogEntry,
   EmailSender,
@@ -38,7 +43,7 @@ import {
 import { ChallanSlipDocument } from './ChallanSlipDocument';
 import { StampDocument } from './StampDocument';
 
-export type AdminSection = 'challans' | 'vendors' | 'stamps' | 'email' | 'settings';
+export type AdminSection = 'challans' | 'vendors' | 'stamps' | 'email' | 'settings' | 'rates';
 
 interface AdminDashboardViewProps {
   section: AdminSection;
@@ -52,6 +57,40 @@ function getPktDateIso(dateInput: Date | string = new Date()): string {
   const d = typeof dateInput === 'string' ? new Date(dateInput) : dateInput;
   if (Number.isNaN(d.getTime())) return '';
   return new Date(d.getTime() + 5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+function compressQrImage(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 520;
+        const scale = Math.max(img.width, img.height) > maxDim ? maxDim / Math.max(img.width, img.height) : 1;
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Could not process QR image.'));
+          return;
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const dataUrl = canvas.toDataURL('image/png');
+        if (dataUrl.length <= 420_000) {
+          resolve(dataUrl);
+        } else {
+          resolve(canvas.toDataURL('image/jpeg', 0.85));
+        }
+      };
+      img.onerror = () => reject(new Error('Invalid QR code image file.'));
+      img.src = String(reader.result);
+    };
+    reader.onerror = () => reject(new Error('Failed to read QR code file.'));
+    reader.readAsDataURL(file);
+  });
 }
 
 export function AdminDashboardView({
@@ -131,6 +170,7 @@ export function AdminDashboardView({
   );
   const [cardCheckoutUrl, setCardCheckoutUrl] = useState(config.cardCheckoutUrl || '');
   const [cardPrivateNote, setCardPrivateNote] = useState(config.cardPrivateNote || '');
+  const [paymentQrImage, setPaymentQrImage] = useState(config.paymentQrImage || '');
   const [howToPaySteps, setHowToPaySteps] = useState(config.howToPaySteps || '');
   const [approvalNotice, setApprovalNotice] = useState(config.approvalNotice);
   const [instructions, setInstructions] = useState(config.instructions);
@@ -158,6 +198,24 @@ export function AdminDashboardView({
   const [testTargetEmail, setTestTargetEmail] = useState('');
   const [testingSenderId, setTestingSenderId] = useState('');
 
+  // Stamp Rates & Broadcast Notification state
+  const [rate100, setRate100] = useState<number>(config.rate100 ?? CHALLAN_RATES[100]);
+  const [rate200, setRate200] = useState<number>(config.rate200 ?? CHALLAN_RATES[200]);
+  const [rate300, setRate300] = useState<number>(config.rate300 ?? CHALLAN_RATES[300]);
+  const [rateNote, setRateNote] = useState('');
+  const [savingRates, setSavingRates] = useState(false);
+  const [rateMsg, setRateMsg] = useState('');
+  const [rateErr, setRateErr] = useState('');
+  const [rateBroadcast, setRateBroadcast] = useState<{
+    createdAt: string;
+    createdDisplay: string;
+    title: string;
+    message: string;
+    totalSent: number;
+    dismissedCount: number;
+    pendingCount: number;
+  } | null>(null);
+
   useEffect(() => {
     setPortalName(config.portalName);
     setSubTitle(config.subTitle);
@@ -171,12 +229,39 @@ export function AdminDashboardView({
     setCardPaymentTitle(config.cardPaymentTitle || 'Online Debit / Credit Card Checkout');
     setCardCheckoutUrl(config.cardCheckoutUrl || '');
     setCardPrivateNote(config.cardPrivateNote || '');
+    setPaymentQrImage(config.paymentQrImage || '');
     setHowToPaySteps(config.howToPaySteps || '');
     setApprovalNotice(config.approvalNotice);
     setInstructions(config.instructions);
     setContactEmail(config.contactEmail);
     setRequireStampOtp(Boolean(config.requireStampEmailOtp ?? true));
+    setRate100(config.rate100 ?? CHALLAN_RATES[100]);
+    setRate200(config.rate200 ?? CHALLAN_RATES[200]);
+    setRate300(config.rate300 ?? CHALLAN_RATES[300]);
   }, [config]);
+
+  const loadRateStatus = async () => {
+    try {
+      const res = await apiFetch<{
+        rates: { rate100: number; rate200: number; rate300: number; ratesUpdatedAt: string };
+        latestBroadcast: {
+          createdAt: string;
+          createdDisplay: string;
+          title: string;
+          message: string;
+          totalSent: number;
+          dismissedCount: number;
+          pendingCount: number;
+        } | null;
+      }>('/api/admin/rates/status');
+      setRate100(res.rates.rate100);
+      setRate200(res.rates.rate200);
+      setRate300(res.rates.rate300);
+      setRateBroadcast(res.latestBroadcast);
+    } catch (err) {
+      console.error(err);
+    }
+  };
 
   const loadEmailPool = async () => {
     try {
@@ -218,6 +303,7 @@ export function AdminDashboardView({
   useEffect(() => {
     void loadOverview();
     void loadEmailPool();
+    void loadRateStatus();
   }, []);
 
   const handleAddEmailSender = async (e: React.FormEvent) => {
@@ -533,6 +619,7 @@ export function AdminDashboardView({
           cardPaymentTitle,
           cardCheckoutUrl,
           cardPrivateNote,
+          paymentQrImage,
           howToPaySteps,
           approvalNotice,
           instructions,
@@ -547,6 +634,58 @@ export function AdminDashboardView({
       setConfigErr(err instanceof Error ? err.message : 'Save failed.');
     } finally {
       setSavingConfig(false);
+    }
+  };
+
+  const handlePaymentQrUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    setConfigErr('');
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const compressed = await compressQrImage(file);
+      setPaymentQrImage(compressed);
+    } catch (err) {
+      setConfigErr(err instanceof Error ? err.message : 'Could not load QR code image.');
+    }
+  };
+
+  const handleSaveRates = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setRateMsg('');
+    setRateErr('');
+    setSavingRates(true);
+    try {
+      const res = await apiFetch<{
+        config: PortalConfig;
+        notifiedCount: number;
+        broadcast: {
+          createdAt: string;
+          createdDisplay: string;
+          title: string;
+          message: string;
+          totalSent: number;
+          dismissedCount: number;
+          pendingCount: number;
+        };
+      }>('/api/admin/rates', {
+        method: 'PUT',
+        body: JSON.stringify({
+          rate100,
+          rate200,
+          rate300,
+          note: rateNote.trim(),
+        }),
+      });
+      onConfigUpdated(res.config);
+      setRateBroadcast(res.broadcast);
+      setRateNote('');
+      setRateMsg(
+        `Stamp rates updated (Rs ${rate100} / Rs ${rate200} / Rs ${rate300}) and "Now Stamp Rate is Updated" notification sent to ${res.notifiedCount} Vendor ID(s).`,
+      );
+    } catch (err) {
+      setRateErr(err instanceof Error ? err.message : 'Failed to update stamp rates.');
+    } finally {
+      setSavingRates(false);
     }
   };
 
@@ -2442,6 +2581,58 @@ export function AdminDashboardView({
               </div>
             )}
 
+            {/* Optional Payment QR Code Upload */}
+            <div className="border border-neutral-200 rounded p-4 bg-neutral-50 space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="flex items-start gap-2">
+                  <QrCode className="w-4 h-4 text-[#1a7a3a] shrink-0 mt-0.5" />
+                  <div>
+                    <p className="text-xs font-bold text-neutral-900">
+                      Payment QR Code (Optional — Shown Only on Generated Challan 32-A)
+                    </p>
+                    <p className="text-[11px] text-neutral-600 mt-0.5">
+                      If uploaded, vendors see this QR code on their generated Challan 32-A slip. If
+                      left empty, no QR box is shown on Challan 32-A.
+                    </p>
+                  </div>
+                </div>
+
+                {paymentQrImage && (
+                  <button
+                    type="button"
+                    onClick={() => setPaymentQrImage('')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-red-700 bg-white border border-red-300 rounded hover:bg-red-50 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Remove QR Code
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+                {paymentQrImage && (
+                  <div className="p-2 bg-white border border-neutral-300 rounded w-fit shrink-0">
+                    <img
+                      src={paymentQrImage}
+                      alt="Uploaded Payment QR"
+                      className="w-28 h-28 object-contain"
+                    />
+                  </div>
+                )}
+
+                <label className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-[#1a7a3a] bg-white border border-dashed border-[#1a7a3a] rounded cursor-pointer hover:bg-[#f4fbf6] w-fit">
+                  <Upload className="w-4 h-4" />
+                  <span>{paymentQrImage ? 'Replace Payment QR Code' : 'Upload Payment QR Code (PNG / JPG)'}</span>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={handlePaymentQrUpload}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+            </div>
+
             <div>
               <label className="block text-xs font-bold mb-1">
                 2-Day Approval Notice (Shown on Challan Page)
@@ -2491,6 +2682,178 @@ export function AdminDashboardView({
               {savingConfig ? 'Saving...' : 'Save Settings'}
             </button>
           </form>
+        </div>
+      )}
+
+      {/* Section 6: Stamp Rates Update Authority & Vendor Broadcast Notifications */}
+      {section === 'rates' && (
+        <div className="max-w-3xl space-y-6">
+          <div className="bg-white border border-neutral-200 rounded p-6 space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-neutral-200 pb-3">
+              <div className="flex items-center gap-2">
+                <Tag className="w-5 h-5 text-[#1a7a3a]" />
+                <div>
+                  <h2 className="text-base font-bold text-[#222]">
+                    Stamp Challan Rates &amp; Vendor Notification
+                  </h2>
+                  <p className="text-xs text-neutral-500">
+                    Update Private Vendor ID Challan 32-A rates for Rs 100, Rs 200, and Rs 300
+                    stamps. Every Vendor ID automatically receives an on-login notification.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <form onSubmit={handleSaveRates} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="border border-neutral-200 rounded p-3.5 bg-neutral-50 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-neutral-900">Rs 100/- Stamp</span>
+                    <span className="text-[11px] font-mono text-neutral-500 tabular-nums">
+                      Current: Rs {config.rate100 ?? 50}
+                    </span>
+                  </div>
+                  <label className="block text-[11px] font-semibold text-neutral-600">
+                    New Vendor Rate (PKR)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={50000}
+                    required
+                    value={rate100}
+                    onChange={(e) => setRate100(Math.max(1, Number(e.target.value) || 0))}
+                    className="w-full px-3 py-2 text-sm font-mono font-bold bg-white border border-neutral-300 rounded tabular-nums"
+                  />
+                </div>
+
+                <div className="border border-neutral-200 rounded p-3.5 bg-neutral-50 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-neutral-900">Rs 200/- Stamp</span>
+                    <span className="text-[11px] font-mono text-neutral-500 tabular-nums">
+                      Current: Rs {config.rate200 ?? 100}
+                    </span>
+                  </div>
+                  <label className="block text-[11px] font-semibold text-neutral-600">
+                    New Vendor Rate (PKR)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={50000}
+                    required
+                    value={rate200}
+                    onChange={(e) => setRate200(Math.max(1, Number(e.target.value) || 0))}
+                    className="w-full px-3 py-2 text-sm font-mono font-bold bg-white border border-neutral-300 rounded tabular-nums"
+                  />
+                </div>
+
+                <div className="border border-neutral-200 rounded p-3.5 bg-neutral-50 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-neutral-900">Rs 300/- Stamp</span>
+                    <span className="text-[11px] font-mono text-neutral-500 tabular-nums">
+                      Current: Rs {config.rate300 ?? 150}
+                    </span>
+                  </div>
+                  <label className="block text-[11px] font-semibold text-neutral-600">
+                    New Vendor Rate (PKR)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={50000}
+                    required
+                    value={rate300}
+                    onChange={(e) => setRate300(Math.max(1, Number(e.target.value) || 0))}
+                    className="w-full px-3 py-2 text-sm font-mono font-bold bg-white border border-neutral-300 rounded tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-neutral-800 mb-1">
+                  Rate Update Note for Vendors (Optional)
+                </label>
+                <input
+                  type="text"
+                  maxLength={300}
+                  value={rateNote}
+                  onChange={(e) => setRateNote(e.target.value)}
+                  placeholder="e.g. Revised stamp challan rates effective immediately"
+                  className="w-full px-3 py-2 text-sm border border-neutral-300 rounded"
+                />
+              </div>
+
+              <div className="bg-[#f4fbf6] border border-[#b7d9bf] rounded p-3 text-xs text-neutral-800 flex items-start gap-2.5">
+                <BellRing className="w-4 h-4 text-[#1a7a3a] shrink-0 mt-0.5" />
+                <span>
+                  Saving rates immediately updates Challan 32-A pricing across the portal and sends
+                  a dismissible <strong>&quot;Now Stamp Rate is Updated&quot;</strong> notification
+                  to every Vendor ID. It appears right on screen when they log in.
+                </span>
+              </div>
+
+              {rateMsg && <p className="text-xs font-bold text-[#1a7a3a]">{rateMsg}</p>}
+              {rateErr && <p className="text-xs font-bold text-red-700">{rateErr}</p>}
+
+              <button
+                type="submit"
+                disabled={savingRates}
+                className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] disabled:opacity-50 cursor-pointer"
+              >
+                <Save className="w-4 h-4" />
+                {savingRates ? 'Updating & Notifying...' : 'Update Stamp Rates & Notify Vendors'}
+              </button>
+            </form>
+          </div>
+
+          {rateBroadcast && (
+            <div className="bg-white border border-neutral-200 rounded p-5 space-y-3">
+              <div className="flex items-center justify-between border-b border-neutral-200 pb-2.5">
+                <div>
+                  <h3 className="text-sm font-bold text-neutral-900">
+                    Latest Rate Update Broadcast Status
+                  </h3>
+                  <p className="text-[11px] text-neutral-500 font-mono tabular-nums mt-0.5">
+                    Sent: {rateBroadcast.createdDisplay}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void loadRateStatus()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold bg-neutral-100 border border-neutral-300 rounded hover:bg-neutral-200 cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  Refresh
+                </button>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3 text-xs">
+                <div className="bg-neutral-50 border border-neutral-200 rounded p-3">
+                  <span className="text-neutral-500 block">Vendor IDs Notified</span>
+                  <strong className="text-lg font-mono tabular-nums text-neutral-900">
+                    {rateBroadcast.totalSent}
+                  </strong>
+                </div>
+                <div className="bg-neutral-50 border border-neutral-200 rounded p-3">
+                  <span className="text-neutral-500 block">Dismissed by Vendors</span>
+                  <strong className="text-lg font-mono tabular-nums text-[#1a7a3a]">
+                    {rateBroadcast.dismissedCount}
+                  </strong>
+                </div>
+                <div className="bg-neutral-50 border border-neutral-200 rounded p-3">
+                  <span className="text-neutral-500 block">Pending Dismissal</span>
+                  <strong className="text-lg font-mono tabular-nums text-amber-700">
+                    {rateBroadcast.pendingCount}
+                  </strong>
+                </div>
+              </div>
+
+              <p className="text-xs text-neutral-700 bg-neutral-50 border border-neutral-200 rounded p-3 leading-relaxed">
+                <strong>{rateBroadcast.title}:</strong> {rateBroadcast.message}
+              </p>
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -21,6 +21,7 @@ import {
   CITY_CODES,
   formatCnicInput,
   formatLoginCnic,
+  VendorNotification,
   VendorProfile,
 } from '../types';
 
@@ -90,7 +91,11 @@ async function storeBrowserPasswordCredential(id: string, password: string, name
 interface AuthViewProps {
   showBootstrap: boolean;
   skipAutoLogin?: boolean;
-  onAuthenticated: (role: 'admin' | 'vendor', vendor: VendorProfile | null) => void;
+  onAuthenticated: (
+    role: 'admin' | 'vendor',
+    vendor: VendorProfile | null,
+    notifications?: VendorNotification[],
+  ) => void;
   onAdminClaimed: () => void;
   onCloseBootstrap: () => void;
 }
@@ -221,12 +226,13 @@ export function AuthView({
           token: string;
           role: 'admin' | 'vendor';
           vendor: VendorProfile | null;
+          notifications?: VendorNotification[];
         }>('/api/auth/remember-login', {
           method: 'POST',
           body: JSON.stringify({ rememberToken: saved.rememberToken }),
         });
         setAuthToken(res.token);
-        onAuthenticated(res.role, res.vendor);
+        onAuthenticated(res.role, res.vendor, res.notifications);
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Saved login failed.';
         setLoginError(msg);
@@ -347,6 +353,7 @@ export function AuthView({
         role: 'admin' | 'vendor';
         vendor: VendorProfile | null;
         rememberToken?: string;
+        notifications?: VendorNotification[];
       }>('/api/auth/login', {
         method: 'POST',
         body: JSON.stringify({
@@ -392,7 +399,7 @@ export function AuthView({
       }
 
       setAuthToken(res.token);
-      onAuthenticated(res.role, res.vendor);
+      onAuthenticated(res.role, res.vendor, res.notifications);
     } catch (err) {
       setLoginError(err instanceof Error ? err.message : 'Login failed.');
     } finally {

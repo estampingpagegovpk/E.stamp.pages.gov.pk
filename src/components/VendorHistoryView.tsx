@@ -72,12 +72,12 @@ export function VendorHistoryView({
 
   if (selectedStamp) {
     return (
-      <div className="space-y-4">
-        <div className="no-print bg-white border border-neutral-200 rounded-md p-4 flex items-center justify-between">
+      <div className="max-w-[680px] mx-auto space-y-3">
+        <div className="no-print bg-white border border-neutral-200 rounded p-3.5 flex items-center justify-between">
           <button
             type="button"
             onClick={() => setSelectedStamp(null)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-neutral-800 bg-neutral-100 border border-neutral-300 rounded hover:bg-neutral-200 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-neutral-800 bg-neutral-100 border border-neutral-300 rounded hover:bg-neutral-200 cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             Back to Register
@@ -85,7 +85,7 @@ export function VendorHistoryView({
           <button
             type="button"
             onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] cursor-pointer"
           >
             <Printer className="w-3.5 h-3.5" />
             {t.printPdfBtn}
@@ -145,10 +145,6 @@ export function VendorHistoryView({
     (vendor.purchased100 || 0) + (vendor.purchased200 || 0) + (vendor.purchased300 || 0);
   const totalIssuedCount =
     (vendor.issued100 || 0) + (vendor.issued200 || 0) + (vendor.issued300 || 0);
-  const totalIssuedValue =
-    (vendor.issued100 || 0) * 100 +
-    (vendor.issued200 || 0) * 200 +
-    (vendor.issued300 || 0) * 300;
   const totalAvailableCount = vendor.stock100 + vendor.stock200 + vendor.stock300;
 
   const filteredStamps = stamps.filter((s) => {
@@ -196,7 +192,6 @@ export function VendorHistoryView({
   const matched100 = filteredStamps.filter((s) => s.amount === 100).length;
   const matched200 = filteredStamps.filter((s) => s.amount === 200).length;
   const matched300 = filteredStamps.filter((s) => s.amount === 300).length;
-  const matchedFaceTotal = filteredStamps.reduce((sum, s) => sum + s.amount, 0);
 
   const handleExportCsv = () => {
     const header = [
@@ -254,8 +249,7 @@ export function VendorHistoryView({
           </h2>
           <p className="text-xs text-neutral-600 mt-0.5 font-mono">
             Private Vendor ID: <strong className="text-neutral-900">{vendor.vendorCode}</strong> ·{' '}
-            {vendor.name} · Total Issued: <strong>{totalIssuedCount}</strong> · Available:{' '}
-            <strong>{totalAvailableCount}</strong>
+            {vendor.name}
           </p>
         </div>
 
@@ -269,7 +263,7 @@ export function VendorHistoryView({
                 : 'text-neutral-700 hover:bg-white'
             }`}
           >
-            Issued Stamps Register ({stamps.length})
+            Issued Stamps Register
           </button>
           <button
             type="button"
@@ -320,29 +314,20 @@ export function VendorHistoryView({
               <thead>
                 <tr className="bg-[#1a7a3a] text-white">
                   <th className="py-2.5 px-3 text-left">Denomination</th>
-                  <th className="py-2.5 px-3 text-right">Private ID Rate</th>
                   <th className="py-2.5 px-3 text-right">Purchased (Challan 32-A)</th>
-                  <th className="py-2.5 px-3 text-right">Issued Count</th>
-                  <th className="py-2.5 px-3 text-right">Issued Face Value</th>
+                  <th className="py-2.5 px-3 text-right">Issued Stamps</th>
                   <th className="py-2.5 px-3 text-right">Remaining Stock</th>
-                  <th className="py-2.5 px-3 text-right">Remaining Face Value</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-neutral-200">
                 {stockRows.map((row) => (
                   <tr key={row.denom} className="hover:bg-neutral-50">
                     <td className="py-2.5 px-3 font-bold text-neutral-900">Rs {row.denom}/-</td>
-                    <td className="py-2.5 px-3 text-right font-mono text-neutral-600 tabular-nums">
-                      Rs {row.denom / 2}
-                    </td>
                     <td className="py-2.5 px-3 text-right font-mono tabular-nums">
                       {row.purchased}
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono font-semibold tabular-nums text-neutral-900">
                       {row.issued}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-neutral-700">
-                      Rs {(row.issued * row.denom).toLocaleString()}/-
                     </td>
                     <td
                       className={`py-2.5 px-3 text-right font-mono font-bold tabular-nums ${
@@ -351,27 +336,18 @@ export function VendorHistoryView({
                     >
                       {row.available}
                     </td>
-                    <td className="py-2.5 px-3 text-right font-mono font-bold tabular-nums">
-                      Rs {(row.available * row.denom).toLocaleString()}/-
-                    </td>
                   </tr>
                 ))}
                 <tr className="bg-neutral-50 font-bold">
-                  <td className="py-2.5 px-3 text-neutral-900" colSpan={2}>Grand Total</td>
+                  <td className="py-2.5 px-3 text-neutral-900">Grand Total (Stamps)</td>
                   <td className="py-2.5 px-3 text-right font-mono tabular-nums">
                     {totalPurchased}
                   </td>
                   <td className="py-2.5 px-3 text-right font-mono tabular-nums">
                     {totalIssuedCount}
                   </td>
-                  <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                    Rs {totalIssuedValue.toLocaleString()}/-
-                  </td>
                   <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#1a7a3a]">
                     {totalAvailableCount}
-                  </td>
-                  <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#1a7a3a]">
-                    Rs {vendor.balance.toLocaleString()}/-
                   </td>
                 </tr>
               </tbody>
@@ -511,16 +487,13 @@ export function VendorHistoryView({
             </div>
           </div>
 
-          {/* Live Filtered Totals Strip */}
+          {/* Live Filtered Totals Strip (Stamp Counts Only — No PKR Sums) */}
           <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 bg-emerald-50/60 border border-emerald-200 rounded text-xs">
             <div className="font-mono tabular-nums text-neutral-900">
               Matched Stamps: <strong>{filteredStamps.length}</strong>{' '}
               <span className="text-neutral-600">
                 (Rs 100×{matched100} · Rs 200×{matched200} · Rs 300×{matched300})
               </span>
-            </div>
-            <div className="font-mono tabular-nums font-bold text-[#1a7a3a]">
-              Matched Total Face Value: Rs {matchedFaceTotal.toLocaleString()}/-
             </div>
           </div>
 

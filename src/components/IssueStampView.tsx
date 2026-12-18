@@ -34,7 +34,7 @@ interface IssueStampViewProps {
 
 type IssueStep = 1 | 2 | 3;
 
-function buildNumberedStampHtml(stamp: StampRecord, totalIssuedToDate: number): string {
+function buildNumberedStampHtml(stamp: StampRecord): string {
   const sr = String(stamp.serialNo || 0).padStart(4, '0');
   const verifyUrl = `${window.location.origin}/zameen.gov/${encodeURIComponent(stamp.id)}`;
   const esc = (s: string) =>
@@ -49,14 +49,14 @@ function buildNumberedStampHtml(stamp: StampRecord, totalIssuedToDate: number): 
 <meta charset="UTF-8">
 <title>E-Stamp_Sr-${sr}_${esc(stamp.id)}</title>
 <style>
-  body { font-family: Arial, Helvetica, sans-serif; color: #111; margin: 32px; line-height: 1.5; }
-  .sheet { max-width: 760px; margin: 0 auto; border: 1px solid #333; padding: 28px; }
-  .title { text-align: center; font-size: 24px; font-weight: 800; letter-spacing: 0.5px; margin-bottom: 18px; }
-  .meta-top { display: flex; justify-content: space-between; border-bottom: 1px solid #ccc; padding-bottom: 10px; margin-bottom: 16px; font-size: 13px; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  td { padding: 6px 4px; vertical-align: top; }
-  td.label { width: 190px; font-weight: 700; color: #333; }
-  .foot { margin-top: 20px; border-top: 1px solid #ccc; padding-top: 10px; font-size: 12px; color: #444; }
+  body { font-family: Arial, Helvetica, sans-serif; color: #111; margin: 20px; line-height: 1.38; }
+  .sheet { max-width: 660px; margin: 0 auto; border: 1px solid #444; padding: 20px 24px; }
+  .title { text-align: center; font-size: 20px; font-weight: 800; letter-spacing: 0.5px; margin-bottom: 12px; }
+  .meta-top { display: flex; justify-content: space-between; border-bottom: 1px solid #ccc; padding-bottom: 8px; margin-bottom: 10px; font-size: 12px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  td { padding: 3px 4px; vertical-align: top; }
+  td.label { width: 145px; font-weight: 700; color: #333; }
+  .foot { margin-top: 14px; border-top: 1px solid #ccc; padding-top: 8px; font-size: 11px; color: #444; }
   @media print { body { margin: 0; } .sheet { border: none; } }
 </style>
 </head>
@@ -64,7 +64,7 @@ function buildNumberedStampHtml(stamp: StampRecord, totalIssuedToDate: number): 
   <div class="sheet">
     <div class="title">E-STAMP</div>
     <div class="meta-top">
-      <div><strong>Register Serial:</strong> #${sr} (Total Issued: ${totalIssuedToDate})</div>
+      <div><strong>Register Serial:</strong> #${sr}</div>
       <div><strong>ID:</strong> ${esc(stamp.id)}</div>
     </div>
     <table>
@@ -355,7 +355,7 @@ export function IssueStampView({
   const handleDownloadNumberedFile = () => {
     if (!issuedStamp) return;
     const padded = String(issuedStamp.serialNo || 0).padStart(4, '0');
-    const html = buildNumberedStampHtml(issuedStamp, vendor.totalIssued);
+    const html = buildNumberedStampHtml(issuedStamp);
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -392,29 +392,28 @@ export function IssueStampView({
     const verifyPath = `/zameen.gov/${encodeURIComponent(issuedStamp.id)}`;
     const paddedSerial = String(issuedStamp.serialNo || 0).padStart(4, '0');
     return (
-      <div className="space-y-5">
-        <div className="no-print bg-white border border-[#ddd] rounded p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+      <div className="max-w-[680px] mx-auto space-y-3">
+        <div className="no-print bg-white border border-[#ddd] rounded p-3.5 flex flex-col gap-2.5">
           <div>
             <p className="text-sm font-bold text-[#1a7a3a]">
               E-Stamp Issued Successfully — Register Serial #{paddedSerial}
             </p>
             <p className="text-xs text-neutral-700 font-mono tabular-nums mt-0.5">
-              Total Stamps Issued to Date: <strong>{vendor.totalIssued}</strong> · PID:{' '}
-              {issuedStamp.id} · Rs {issuedStamp.amount}/- · Issued: {issuedStamp.issueDateDisplay}
+              PID: {issuedStamp.id} · Rs {issuedStamp.amount}/- · Issued: {issuedStamp.issueDateDisplay}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={resetForNext}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-neutral-800 bg-neutral-100 border border-[#ccc] rounded hover:bg-neutral-200 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-neutral-800 bg-neutral-100 border border-[#ccc] rounded hover:bg-neutral-200 transition-colors cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               Issue Another
             </button>
             <a
               href={verifyPath}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-neutral-800 bg-neutral-100 border border-[#ccc] rounded hover:bg-neutral-200 transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-neutral-800 bg-neutral-100 border border-[#ccc] rounded hover:bg-neutral-200 transition-colors"
             >
               <ExternalLink className="w-3.5 h-3.5" />
               zameen.gov Page
@@ -422,7 +421,7 @@ export function IssueStampView({
             <button
               type="button"
               onClick={handleCopyLink}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-neutral-800 bg-neutral-100 border border-[#ccc] rounded hover:bg-neutral-200 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-neutral-800 bg-neutral-100 border border-[#ccc] rounded hover:bg-neutral-200 transition-colors cursor-pointer"
             >
               {copiedLink ? (
                 <Check className="w-3.5 h-3.5 text-[#1a7a3a]" />
@@ -434,7 +433,7 @@ export function IssueStampView({
             <button
               type="button"
               onClick={handleDownloadNumberedFile}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-[#1a7a3a] bg-[#eef7f0] border border-[#b7d9bf] rounded hover:bg-[#dff0e3] transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[#1a7a3a] bg-[#eef7f0] border border-[#b7d9bf] rounded hover:bg-[#dff0e3] transition-colors cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
               Save File (#{paddedSerial})
@@ -442,7 +441,7 @@ export function IssueStampView({
             <button
               type="button"
               onClick={handleAutoNumberedPrint}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] transition-colors cursor-pointer"
             >
               <Printer className="w-3.5 h-3.5" />
               Print / Save PDF (#{paddedSerial})
@@ -481,10 +480,6 @@ export function IssueStampView({
             <strong className={vendor.stock300 > 0 ? 'text-[#1a7a3a]' : 'text-red-700'}>
               {vendor.stock300}
             </strong>
-          </span>
-          <span className="text-neutral-300">|</span>
-          <span className="font-mono tabular-nums text-neutral-700">
-            Issued to Date: <strong>{vendor.totalIssued}</strong>
           </span>
         </div>
         <button
@@ -868,8 +863,7 @@ export function IssueStampView({
                     {allocatedSerial}
                   </p>
                   <p className="text-[11px] text-neutral-600 font-mono mt-0.5 tabular-nums">
-                    Register Serial: #{String(nextVendorSeq).padStart(4, '0')} · Stamps Issued to
-                    Date: {vendor.totalIssued}
+                    Register Serial: #{String(nextVendorSeq).padStart(4, '0')}
                   </p>
                 </div>
                 <button

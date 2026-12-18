@@ -104,14 +104,8 @@ export function VendorProfileView({
               Private Vendor ID — {vendor.vendorCode}
             </h2>
             <p className="text-xs text-neutral-600 font-mono mt-0.5">
-              CNIC: {vendor.cnic} · Total Issued to Date: <strong>{vendor.totalIssued}</strong>
+              CNIC: {vendor.cnic}
             </p>
-          </div>
-          <div className="text-right font-mono text-xs tabular-nums">
-            <span className="text-neutral-500 block">Available Balance</span>
-            <strong className="text-sm text-[#1a7a3a]">
-              Rs {vendor.balance.toLocaleString()}/-
-            </strong>
           </div>
         </div>
 
@@ -119,23 +113,14 @@ export function VendorProfileView({
           <div className="bg-neutral-50 border border-neutral-200 rounded p-2.5">
             <span className="text-neutral-500 block font-sans">Rs 100 Stock</span>
             <strong className="text-sm text-neutral-900">{vendor.stock100}</strong>
-            <span className="block text-[11px] text-neutral-500">
-              Issued: {vendor.issued100 || 0}
-            </span>
           </div>
           <div className="bg-neutral-50 border border-neutral-200 rounded p-2.5">
             <span className="text-neutral-500 block font-sans">Rs 200 Stock</span>
             <strong className="text-sm text-neutral-900">{vendor.stock200}</strong>
-            <span className="block text-[11px] text-neutral-500">
-              Issued: {vendor.issued200 || 0}
-            </span>
           </div>
           <div className="bg-neutral-50 border border-neutral-200 rounded p-2.5">
             <span className="text-neutral-500 block font-sans">Rs 300 Stock</span>
             <strong className="text-sm text-neutral-900">{vendor.stock300}</strong>
-            <span className="block text-[11px] text-neutral-500">
-              Issued: {vendor.issued300 || 0}
-            </span>
           </div>
         </div>
       </div>

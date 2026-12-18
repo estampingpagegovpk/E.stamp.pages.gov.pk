@@ -221,6 +221,9 @@ async function initSchema(db: DbClient): Promise<void> {
         qty_100 INTEGER NOT NULL DEFAULT 0,
         qty_200 INTEGER NOT NULL DEFAULT 0,
         qty_300 INTEGER NOT NULL DEFAULT 0,
+        rate_100 INTEGER NOT NULL DEFAULT 50,
+        rate_200 INTEGER NOT NULL DEFAULT 100,
+        rate_300 INTEGER NOT NULL DEFAULT 150,
         total_amount INTEGER NOT NULL,
         payment_method TEXT NOT NULL,
         transaction_id TEXT NOT NULL,
@@ -316,6 +319,18 @@ async function initSchema(db: DbClient): Promise<void> {
         created_at TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS vendor_notifications (
+        id TEXT PRIMARY KEY,
+        vendor_uid TEXT NOT NULL,
+        type TEXT NOT NULL DEFAULT 'rate_update',
+        title TEXT NOT NULL,
+        message TEXT NOT NULL,
+        meta_json TEXT NOT NULL DEFAULT '',
+        dismissed INTEGER NOT NULL DEFAULT 0,
+        dismissed_at TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+      );
+
       ALTER TABLE vendors ADD COLUMN IF NOT EXISTS email TEXT NOT NULL DEFAULT '';
       ALTER TABLE vendors ADD COLUMN IF NOT EXISTS phone_norm TEXT NOT NULL DEFAULT '';
       ALTER TABLE vendors ADD COLUMN IF NOT EXISTS photo_image TEXT NOT NULL DEFAULT '';
@@ -325,6 +340,9 @@ async function initSchema(db: DbClient): Promise<void> {
       ALTER TABLE vendors ADD COLUMN IF NOT EXISTS warning_message TEXT NOT NULL DEFAULT '';
       ALTER TABLE vendors ADD COLUMN IF NOT EXISTS warning_at TEXT NOT NULL DEFAULT '';
       ALTER TABLE stamps ADD COLUMN IF NOT EXISTS vendor_seq INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE challans ADD COLUMN IF NOT EXISTS rate_100 INTEGER NOT NULL DEFAULT 50;
+      ALTER TABLE challans ADD COLUMN IF NOT EXISTS rate_200 INTEGER NOT NULL DEFAULT 100;
+      ALTER TABLE challans ADD COLUMN IF NOT EXISTS rate_300 INTEGER NOT NULL DEFAULT 150;
     `);
   } else {
     await db.execute(`
@@ -362,6 +380,9 @@ async function initSchema(db: DbClient): Promise<void> {
         qty_100 INTEGER NOT NULL DEFAULT 0,
         qty_200 INTEGER NOT NULL DEFAULT 0,
         qty_300 INTEGER NOT NULL DEFAULT 0,
+        rate_100 INTEGER NOT NULL DEFAULT 50,
+        rate_200 INTEGER NOT NULL DEFAULT 100,
+        rate_300 INTEGER NOT NULL DEFAULT 150,
         total_amount INTEGER NOT NULL,
         payment_method TEXT NOT NULL,
         transaction_id TEXT NOT NULL,
@@ -456,7 +477,30 @@ async function initSchema(db: DbClient): Promise<void> {
         expires_at INTEGER NOT NULL,
         created_at TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS vendor_notifications (
+        id TEXT PRIMARY KEY,
+        vendor_uid TEXT NOT NULL,
+        type TEXT NOT NULL DEFAULT 'rate_update',
+        title TEXT NOT NULL,
+        message TEXT NOT NULL,
+        meta_json TEXT NOT NULL DEFAULT '',
+        dismissed INTEGER NOT NULL DEFAULT 0,
+        dismissed_at TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+      );
     `);
+
+    const challanCols = await db.queryAll<{ name: string }>('PRAGMA table_info(challans)');
+    const challanColNames = new Set(challanCols.map((c) => c.name));
+    if (!challanColNames.has('rate_100')) {
+      await db.execute('ALTER TABLE challans ADD COLUMN rate_100 INTEGER NOT NULL DEFAULT 50;');
+    }
+    if (!challanColNames.has('rate_200')) {
+      await db.execute('ALTER TABLE challans ADD COLUMN rate_200 INTEGER NOT NULL DEFAULT 100;');
+    }
+    if (!challanColNames.has('rate_300')) {
+      await db.execute('ALTER TABLE challans ADD COLUMN rate_300 INTEGER NOT NULL DEFAULT 150;');
+    }
 
     const stampCols = await db.queryAll<{ name: string }>('PRAGMA table_info(stamps)');
     if (!stampCols.some((c) => c.name === 'vendor_seq')) {
