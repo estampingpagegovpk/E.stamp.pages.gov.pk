@@ -81,16 +81,17 @@ export function VendorChallanView({
   // Active generated or opened challan (with Slip + Pay form if unpaid)
   const [activeChallan, setActiveChallan] = useState<ChallanRequest | null>(null);
 
-  // Payment state (used ONLY after Challan 32-A is generated — vendor does NOT choose payment method)
+  // Payment submission state (used ONLY after Challan 32-A is generated)
   const isCardMode = config.paymentMode === 'card';
-  const safepayReady = Boolean(config.safepayConfigured);
+  const [paymentMethod, setPaymentMethod] = useState(
+    isCardMode ? 'Card Payment (Online Checkout)' : 'JazzCash',
+  );
   const [transactionId, setTransactionId] = useState('');
   const [senderAccount, setSenderAccount] = useState(isCardMode ? '' : vendor.phone || '');
   const [slipImage, setSlipImage] = useState('');
   const [slipName, setSlipName] = useState('');
   const [payError, setPayError] = useState('');
   const [paying, setPaying] = useState(false);
-  const [startingSafepay, setStartingSafepay] = useState(false);
   const [paidSuccessMsg, setPaidSuccessMsg] = useState('');
 
   // Confirmed Cancel Modal state
@@ -116,8 +117,12 @@ export function VendorChallanView({
 
   useEffect(() => {
     if (isCardMode) {
+      setPaymentMethod('Card Payment (Online Checkout)');
       setSenderAccount((prev) => (prev === (vendor.phone || '') ? '' : prev));
     } else {
+      setPaymentMethod((prev) =>
+        prev === 'Card Payment (Online Checkout)' ? 'JazzCash' : prev,
+      );
       setSenderAccount((prev) => prev || vendor.phone || '');
     }
   }, [isCardMode, vendor.phone]);
@@ -136,55 +141,6 @@ export function VendorChallanView({
 
   useEffect(() => {
     void loadChallans();
-  }, []);
-
-  // Auto-verify returning Safepay hosted checkout redirect (?challan_paid=...&tracker=...&sig=...)
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const params = new URLSearchParams(window.location.search);
-    const paidChallanId = params.get('challan_paid') || '';
-    const tracker = params.get('tracker') || '';
-    const sig = params.get('sig') || '';
-    const reference = params.get('reference') || '';
-    const cancelChallanId = params.get('challan_cancel') || '';
-
-    if (cancelChallanId) {
-      setPayError(`Payment for Challan ${cancelChallanId} was cancelled. You can pay again anytime.`);
-      window.history.replaceState({}, '', window.location.pathname);
-      return;
-    }
-
-    if (!paidChallanId || !tracker) return;
-
-    setPaying(true);
-    void apiFetch<{ ok: boolean; challan: ChallanRequest }>(
-      `/api/vendor/challans/${encodeURIComponent(paidChallanId)}/safepay/verify`,
-      {
-        method: 'POST',
-        body: JSON.stringify({ tracker, sig, reference }),
-      },
-    )
-      .then((res) => {
-        setActiveChallan(res.challan);
-        setChallans((prev) => {
-          const exists = prev.some((c) => c.id === res.challan.id);
-          return exists
-            ? prev.map((c) => (c.id === res.challan.id ? res.challan : c))
-            : [res.challan, ...prev];
-        });
-        setPaidSuccessMsg(
-          `Challan ${res.challan.id} paid & verified automatically! Stamp credits have been added to your account.`,
-        );
-      })
-      .catch((err) => {
-        setPayError(
-          err instanceof Error ? err.message : 'Could not confirm automatic card payment yet.',
-        );
-      })
-      .finally(() => {
-        setPaying(false);
-        window.history.replaceState({}, '', window.location.pathname);
-      });
   }, []);
 
   const rate100 = config.rate100 && config.rate100 > 0 ? config.rate100 : CHALLAN_RATES[100];
@@ -281,6 +237,7 @@ export function VendorChallanView({
         {
           method: 'POST',
           body: JSON.stringify({
+            paymentMethod: isCardMode ? 'Card Payment (Online Checkout)' : paymentMethod,
             transactionId: transactionId.trim(),
             senderAccount: senderAccount.trim(),
             slipImage,
@@ -293,32 +250,12 @@ export function VendorChallanView({
       setSlipImage('');
       setSlipName('');
       setPaidSuccessMsg(
-        `Challan ${res.challan.id} payment recorded and currently under review.`,
+        `Payment submitted for Challan ${res.challan.id}. Your submission is now under review.`,
       );
     } catch (err) {
-      setPayError(err instanceof Error ? err.message : 'Payment confirmation failed.');
+      setPayError(err instanceof Error ? err.message : 'Payment submission failed.');
     } finally {
       setPaying(false);
-    }
-  };
-
-  const handlePayWithSafepay = async () => {
-    if (!activeChallan || activeChallan.status !== 'unpaid') return;
-    setPayError('');
-    setPaidSuccessMsg('');
-    setStartingSafepay(true);
-    try {
-      const res = await apiFetch<{ ok: boolean; checkoutUrl: string }>(
-        `/api/vendor/challans/${encodeURIComponent(activeChallan.id)}/safepay/create-session`,
-        {
-          method: 'POST',
-          body: JSON.stringify({}),
-        },
-      );
-      window.location.assign(res.checkoutUrl);
-    } catch (err) {
-      setPayError(err instanceof Error ? err.message : 'Could not start online card payment.');
-      setStartingSafepay(false);
     }
   };
 
@@ -511,119 +448,107 @@ export function VendorChallanView({
             </div>
           )}
 
-          {/* Pay Challan 32-A Action Area (NO payment method dropdown — method & instructions are defined on the Challan slip) */}
+          {/* Pay & Submit Payment Proof (shown only for unpaid challans after generation) */}
           {activeChallan.status === 'unpaid' && (
             <div className="no-print bg-white border border-neutral-200 rounded-md p-5 max-w-[780px] mx-auto space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-200 pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-200 pb-3">
                 <div>
                   <h3 className="text-sm font-bold text-neutral-900">
-                    Pay Challan 32-A — {activeChallan.id}
+                    Submit Payment for Challan {activeChallan.id}
                   </h3>
                   <p className="text-xs text-neutral-600 mt-0.5">
-                    Total Payable:{' '}
+                    Send{' '}
                     <strong className="font-mono text-[#1a7a3a]">
                       Rs {activeChallan.totalAmount.toLocaleString()}/-
-                    </strong>
-                    {isCardMode
-                      ? ' — Online card payment verifies automatically and credits your stamp balance immediately.'
-                      : ' — Pay using the official details printed on Challan 32-A below, then enter your TID or deposit receipt.'}
+                    </strong>{' '}
+                    using the Payment Details on the Challan 32-A below, then enter your TID or
+                    upload your receipt to submit for review.
                   </p>
                 </div>
 
-                {isCardMode && safepayReady && (
-                  <button
-                    type="button"
-                    disabled={startingSafepay}
-                    onClick={() => void handlePayWithSafepay()}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] disabled:opacity-50 cursor-pointer shrink-0"
-                  >
-                    {startingSafepay ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <CreditCard className="w-4 h-4" />
-                    )}
-                    {startingSafepay
-                      ? 'Opening Checkout...'
-                      : `Pay Challan 32-A (Rs ${activeChallan.totalAmount.toLocaleString()}/-)`}
-                  </button>
-                )}
-
                 {isCardMode &&
-                  !safepayReady &&
                   config.cardCheckoutUrl &&
                   /^https:\/\//i.test(config.cardCheckoutUrl) && (
                     <a
                       href={config.cardCheckoutUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 px-5 py-2.5 text-xs font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] shrink-0"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] shrink-0"
                     >
-                      <CreditCard className="w-4 h-4" />
-                      Pay Challan 32-A (Rs {activeChallan.totalAmount.toLocaleString()}/-)
+                      <CreditCard className="w-3.5 h-3.5" />
+                      Pay Rs {activeChallan.totalAmount.toLocaleString()}/- by Card
                       <ExternalLink className="w-3.5 h-3.5" />
                     </a>
                   )}
               </div>
 
-              {isCardMode && safepayReady ? (
-                <div className="space-y-2 text-xs text-neutral-700 bg-[#f4fbf6] border border-[#b7d9bf] rounded p-3.5">
-                  <p className="font-semibold text-[#1a7a3a]">
-                    Automatic Card Checkout Enabled
-                  </p>
-                  <p>
-                    Click <strong>Pay Challan 32-A</strong> above to pay{' '}
-                    <strong className="font-mono">
-                      Rs {activeChallan.totalAmount.toLocaleString()}/-
-                    </strong>{' '}
-                    by Debit / Credit Card. Your challan is verified automatically and stamp credits
-                    are added right after payment succeeds — no receipt upload needed.
-                  </p>
-                  {payError && <p className="text-xs font-bold text-red-700 pt-1">{payError}</p>}
-                </div>
-              ) : (
-                <form onSubmit={handleSubmitPayment} className="space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                        {isCardMode
-                          ? 'Cardholder Name / Last 4 Digits'
-                          : 'Sender Mobile / Account No'}
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={senderAccount}
-                        onChange={(e) => setSenderAccount(e.target.value)}
-                        placeholder={isCardMode ? 'Name — **** 1234' : '03**-*******'}
-                        className="w-full px-3 py-2 text-sm font-mono bg-white border border-neutral-300 rounded"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                        {isCardMode
-                          ? 'Payment Reference / Auth ID — Optional if Receipt Uploaded'
-                          : 'Transaction ID (TID) — Optional if Slip Uploaded'}
-                      </label>
-                      <input
-                        type="text"
-                        value={transactionId}
-                        onChange={(e) => setTransactionId(e.target.value)}
-                        placeholder={
-                          isCardMode
-                            ? 'Enter Payment Reference / Auth ID'
-                            : 'Enter Transaction ID (TID)'
-                        }
-                        className="w-full px-3 py-2 text-sm font-mono bg-white border border-neutral-300 rounded"
-                      />
-                    </div>
+              <form onSubmit={handleSubmitPayment} className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                      Payment Method
+                    </label>
+                    {isCardMode ? (
+                      <div className="w-full px-3 py-2 text-sm font-semibold text-[#1a7a3a] bg-[#f4fbf6] border border-[#b7d9bf] rounded flex items-center gap-2">
+                        <CreditCard className="w-4 h-4 shrink-0" />
+                        Card Payment (Online Checkout)
+                      </div>
+                    ) : (
+                      <select
+                        value={paymentMethod}
+                        onChange={(e) => setPaymentMethod(e.target.value)}
+                        className="w-full px-3 py-2 text-sm bg-white border border-neutral-300 rounded"
+                      >
+                        <option value="JazzCash">JazzCash</option>
+                        <option value="Easypaisa">Easypaisa</option>
+                        <option value="Bank Transfer">Bank Transfer</option>
+                        <option value="Raast">Raast</option>
+                      </select>
+                    )}
                   </div>
 
                   <div>
                     <label className="block text-xs font-semibold text-neutral-700 mb-1">
                       {isCardMode
-                        ? 'Upload Card Payment Receipt (Optional if Ref Entered)'
-                        : 'Upload Deposit Slip / Receipt (Optional if TID Entered)'}
+                        ? 'Cardholder Name / Last 4 Digits'
+                        : 'Sender Mobile / Account No'}
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={senderAccount}
+                      onChange={(e) => setSenderAccount(e.target.value)}
+                      placeholder={isCardMode ? 'Name — **** 1234' : '03**-*******'}
+                      className="w-full px-3 py-2 text-sm font-mono bg-white border border-neutral-300 rounded"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                      {isCardMode
+                        ? 'Card Payment Reference / Auth ID — Optional if Receipt Uploaded'
+                        : 'Transaction ID (TID) — Optional if Slip Uploaded'}
+                    </label>
+                    <input
+                      type="text"
+                      value={transactionId}
+                      onChange={(e) => setTransactionId(e.target.value)}
+                      placeholder={
+                        isCardMode
+                          ? 'Enter Payment Reference / Auth ID'
+                          : 'Enter Transaction ID (TID)'
+                      }
+                      className="w-full px-3 py-2 text-sm font-mono bg-white border border-neutral-300 rounded"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                      {isCardMode
+                        ? 'Upload Card Payment Receipt (Image)'
+                        : 'Upload Payment Slip (Image)'}
                     </label>
                     <label className="flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-neutral-700 bg-neutral-50 border border-dashed border-neutral-400 rounded cursor-pointer hover:bg-neutral-100">
                       <Upload className="w-4 h-4 text-[#1a7a3a]" />
@@ -636,44 +561,44 @@ export function VendorChallanView({
                       />
                     </label>
                   </div>
+                </div>
 
-                  {slipImage && (
-                    <div className="flex items-center gap-3 p-2.5 bg-neutral-50 border border-neutral-200 rounded">
-                      <ImageIcon className="w-4 h-4 text-[#1a7a3a] shrink-0" />
-                      <img
-                        src={slipImage}
-                        alt="Uploaded slip preview"
-                        className="h-14 w-auto rounded border border-neutral-300 object-contain"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSlipImage('');
-                          setSlipName('');
-                        }}
-                        className="text-xs text-red-700 underline ml-auto cursor-pointer"
-                      >
-                        Remove Slip
-                      </button>
-                    </div>
-                  )}
-
-                  {payError && <p className="text-xs font-bold text-red-700">{payError}</p>}
-
-                  <div className="flex flex-wrap items-center justify-end gap-2">
+                {slipImage && (
+                  <div className="flex items-center gap-3 p-2.5 bg-neutral-50 border border-neutral-200 rounded">
+                    <ImageIcon className="w-4 h-4 text-[#1a7a3a] shrink-0" />
+                    <img
+                      src={slipImage}
+                      alt="Uploaded slip preview"
+                      className="h-14 w-auto rounded border border-neutral-300 object-contain"
+                    />
                     <button
-                      type="submit"
-                      disabled={paying}
-                      className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] disabled:opacity-50 cursor-pointer"
+                      type="button"
+                      onClick={() => {
+                        setSlipImage('');
+                        setSlipName('');
+                      }}
+                      className="text-xs text-red-700 underline ml-auto cursor-pointer"
                     >
-                      <Send className="w-3.5 h-3.5" />
-                      {paying
-                        ? 'Processing Payment...'
-                        : `Pay Challan 32-A (Rs ${activeChallan.totalAmount.toLocaleString()}/-)`}
+                      Remove Slip
                     </button>
                   </div>
-                </form>
-              )}
+                )}
+
+                {payError && <p className="text-xs font-bold text-red-700">{payError}</p>}
+
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <button
+                    type="submit"
+                    disabled={paying}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 text-xs font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] disabled:opacity-50 cursor-pointer"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    {paying
+                      ? 'Submitting Payment...'
+                      : `Confirm & Submit Payment (Rs ${activeChallan.totalAmount.toLocaleString()}/-)`}
+                  </button>
+                </div>
+              </form>
             </div>
           )}
 

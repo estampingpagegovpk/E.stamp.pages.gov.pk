@@ -51,44 +51,11 @@ export interface PortalConfig {
   approvalNotice: string;
   instructions: string;
   contactEmail: string;
-  businessAddress?: string;
-  businessHours?: string;
   requireStampEmailOtp?: boolean;
   rate100?: number;
   rate200?: number;
   rate300?: number;
   ratesUpdatedAt?: string;
-  safepayConfigured?: boolean;
-}
-
-export interface ServiceCartItem {
-  denom: 100 | 200 | 300;
-  qty: number;
-}
-
-export interface CheckoutOrderReceipt {
-  orderId: string;
-  createdAt: string;
-  createdDisplay: string;
-  paymentMethod: 'card' | 'bank_transfer' | 'mobile_wallet';
-  customerName: string;
-  customerEmail: string;
-  customerPhone: string;
-  city: string;
-  officeAddress: string;
-  items: Array<{
-    denom: 100 | 200 | 300;
-    title: string;
-    unitPrice: number;
-    qty: number;
-    lineTotal: number;
-  }>;
-  subtotal: number;
-  serviceFee: number;
-  totalAmount: number;
-  currency: 'PKR';
-  status: 'PREVIEW_CONFIRMED';
-  note?: string;
 }
 
 export interface EmailSender {
@@ -140,8 +107,6 @@ export interface ChallanRequest {
   note: string;
   status: 'unpaid' | 'pending' | 'approved' | 'rejected' | 'cancelled';
   adminNote: string;
-  safepayTracker?: string;
-  safepayRef?: string;
   createdDisplay?: string;
   createdAt: string;
   updatedAt: string;
