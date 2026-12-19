@@ -1,13 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import {
-  AlertCircle,
   ArrowLeft,
   ArrowRight,
   Check,
   CheckCircle2,
   Copy,
   Download,
-  ExternalLink,
   FileText,
   Mail,
   Printer,
@@ -22,6 +20,7 @@ import {
   StampRecord,
   VendorProfile,
 } from '../types';
+import { downloadStampPdf } from '../utils/stampPdf';
 import { StampDocument } from './StampDocument';
 
 interface IssueStampViewProps {
@@ -32,61 +31,6 @@ interface IssueStampViewProps {
 }
 
 type IssueStep = 1 | 2 | 3;
-
-function buildNumberedStampHtml(stamp: StampRecord): string {
-  const sr = String(stamp.serialNo || 0).padStart(4, '0');
-  const verifyUrl = `${window.location.origin}/zameen.gov/${encodeURIComponent(stamp.id)}`;
-  const esc = (s: string) =>
-    String(s || '')
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;');
-
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<title>E-Stamp_Sr-${sr}_${esc(stamp.id)}</title>
-<style>
-  body { font-family: Arial, Helvetica, sans-serif; color: #111; margin: 20px; line-height: 1.38; }
-  .sheet { max-width: 660px; margin: 0 auto; border: 1px solid #444; padding: 20px 24px; }
-  .title { text-align: center; font-size: 20px; font-weight: 800; letter-spacing: 0.5px; margin-bottom: 12px; }
-  .meta-top { display: flex; justify-content: space-between; border-bottom: 1px solid #ccc; padding-bottom: 8px; margin-bottom: 10px; font-size: 12px; }
-  table { width: 100%; border-collapse: collapse; font-size: 12px; }
-  td { padding: 3px 4px; vertical-align: top; }
-  td.label { width: 145px; font-weight: 700; color: #333; }
-  .foot { margin-top: 14px; border-top: 1px solid #ccc; padding-top: 8px; font-size: 11px; color: #444; }
-  @media print { body { margin: 0; } .sheet { border: none; } }
-</style>
-</head>
-<body>
-  <div class="sheet">
-    <div class="title">E-STAMP</div>
-    <div class="meta-top">
-      <div><strong>Register Serial:</strong> #${sr}</div>
-      <div><strong>ID:</strong> ${esc(stamp.id)}</div>
-    </div>
-    <table>
-      <tr><td class="label">Type :</td><td>${esc(stamp.type)}</td></tr>
-      <tr><td class="label">Amount :</td><td><strong>Rs ${stamp.amount}/-</strong> (${esc(stamp.amountInWords)})</td></tr>
-      <tr><td class="label">Description :</td><td>${esc(stamp.description)}</td></tr>
-      <tr><td class="label">Applicant :</td><td>${esc(stamp.applicantName)} [${esc(stamp.applicantCnic)}]</td></tr>
-      <tr><td class="label">${esc(stamp.relationType)} :</td><td>${esc(stamp.relationName)}</td></tr>
-      <tr><td class="label">Contact Number :</td><td>${esc(stamp.applicantContact)}</td></tr>
-      <tr><td class="label">Agent :</td><td>${esc(stamp.agent)}</td></tr>
-      <tr><td class="label">Address :</td><td>${esc(stamp.address)}</td></tr>
-      <tr><td class="label">Issue Date :</td><td>${esc(stamp.issueDateDisplay)}</td></tr>
-      <tr><td class="label">Delisted On/Validity :</td><td>${esc(stamp.validityDateDisplay)}</td></tr>
-      <tr><td class="label">Reason :</td><td>${esc(stamp.reason)}</td></tr>
-      <tr><td class="label">Vendor Information :</td><td>${esc(stamp.vendorInformation)}</td></tr>
-    </table>
-    <div class="foot">
-      Online Verification Link: <a href="${esc(verifyUrl)}">${esc(verifyUrl)}</a>
-    </div>
-  </div>
-</body>
-</html>`;
-}
 
 export function IssueStampView({
   vendor,
@@ -128,7 +72,7 @@ export function IssueStampView({
   const [issuing, setIssuing] = useState(false);
   const [error, setError] = useState('');
   const [issuedStamp, setIssuedStamp] = useState<StampRecord | null>(null);
-  const [copiedLink, setCopiedLink] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
 
   useEffect(() => {
     if (otpCooldown <= 0) return;
@@ -331,36 +275,26 @@ export function IssueStampView({
     }
   };
 
-  const handleCopyLink = async () => {
-    if (!issuedStamp) return;
-    const url = `${window.location.origin}/zameen.gov/${encodeURIComponent(issuedStamp.id)}`;
-    await navigator.clipboard.writeText(url);
-    setCopiedLink(true);
-    setTimeout(() => setCopiedLink(false), 2000);
-  };
-
-  const handleAutoNumberedPrint = () => {
+  const handlePrintStamp = () => {
     if (!issuedStamp) return;
     const prevTitle = document.title;
-    const padded = String(issuedStamp.serialNo || 0).padStart(4, '0');
-    document.title = `E-Stamp_Sr-${padded}_${issuedStamp.id}`;
+    document.title = `e-Stamping_${issuedStamp.id}`;
     window.print();
     setTimeout(() => {
       document.title = prevTitle;
     }, 500);
   };
 
-  const handleDownloadNumberedFile = () => {
-    if (!issuedStamp) return;
-    const padded = String(issuedStamp.serialNo || 0).padStart(4, '0');
-    const html = buildNumberedStampHtml(issuedStamp);
-    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `E-Stamp_Sr-${padded}_${issuedStamp.id}.html`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const handleDownloadPdf = async () => {
+    if (!issuedStamp || downloadingPdf) return;
+    setDownloadingPdf(true);
+    try {
+      await downloadStampPdf(issuedStamp);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not generate PDF.');
+    } finally {
+      setDownloadingPdf(false);
+    }
   };
 
   const resetForNext = () => {
@@ -387,17 +321,15 @@ export function IssueStampView({
   };
 
   if (issuedStamp) {
-    const verifyPath = `/zameen.gov/${encodeURIComponent(issuedStamp.id)}`;
-    const paddedSerial = String(issuedStamp.serialNo || 0).padStart(4, '0');
     return (
-      <div className="max-w-[680px] mx-auto space-y-3">
+      <div className="max-w-[700px] mx-auto space-y-3">
         <div className="no-print bg-white border border-[#ddd] rounded p-3.5 flex flex-col gap-2.5">
           <div>
             <p className="text-sm font-bold text-[#1a7a3a]">
-              E-Stamp Issued Successfully — Register Serial #{paddedSerial}
+              E-Stamp Generated Successfully
             </p>
             <p className="text-xs text-neutral-700 font-mono tabular-nums mt-0.5">
-              PID: {issuedStamp.id} · Rs {issuedStamp.amount}/- · Issued: {issuedStamp.issueDateDisplay}
+              ID: {issuedStamp.id} · Rs {issuedStamp.amount}/- · Issued: {issuedStamp.issueDateDisplay}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -407,42 +339,24 @@ export function IssueStampView({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-neutral-800 bg-neutral-100 border border-[#ccc] rounded hover:bg-neutral-200 transition-colors cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              Issue Another
-            </button>
-            <a
-              href={verifyPath}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-neutral-800 bg-neutral-100 border border-[#ccc] rounded hover:bg-neutral-200 transition-colors"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              zameen.gov Page
-            </a>
-            <button
-              type="button"
-              onClick={handleCopyLink}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-neutral-800 bg-neutral-100 border border-[#ccc] rounded hover:bg-neutral-200 transition-colors cursor-pointer"
-            >
-              {copiedLink ? (
-                <Check className="w-3.5 h-3.5 text-[#1a7a3a]" />
-              ) : (
-                <Copy className="w-3.5 h-3.5" />
-              )}
-              {copiedLink ? 'Link Copied' : 'Copy QR Link'}
+              Generate Another
             </button>
             <button
               type="button"
-              onClick={handleDownloadNumberedFile}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[#1a7a3a] bg-[#eef7f0] border border-[#b7d9bf] rounded hover:bg-[#dff0e3] transition-colors cursor-pointer"
+              disabled={downloadingPdf}
+              onClick={() => void handleDownloadPdf()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-[#1a7a3a] bg-[#eef7f0] border border-[#b7d9bf] rounded hover:bg-[#dff0e3] disabled:opacity-60 transition-colors cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
-              Save File (#{paddedSerial})
+              {downloadingPdf ? 'Preparing PDF...' : 'Download PDF'}
             </button>
             <button
               type="button"
-              onClick={handleAutoNumberedPrint}
+              onClick={handlePrintStamp}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] transition-colors cursor-pointer"
             >
               <Printer className="w-3.5 h-3.5" />
-              Print / Save PDF (#{paddedSerial})
+              Print A4
             </button>
           </div>
         </div>
@@ -453,7 +367,7 @@ export function IssueStampView({
 
   return (
     <div className="space-y-4">
-      <h1 className="text-center text-[22px] font-bold text-[#222]">Issue Stamps to Citizen</h1>
+      <h1 className="text-center text-[22px] font-bold text-[#222]">Generate E-Stamp</h1>
 
       {/* Main Issuance Card with Progress Bar */}
       <div className="bg-white border border-[#ddd] rounded p-5 sm:p-6 space-y-5">
@@ -830,7 +744,7 @@ export function IssueStampView({
                 <tbody className="divide-y divide-neutral-200">
                   <tr>
                     <td className="py-2 px-4 font-bold text-neutral-600 w-48">Denomination</td>
-                    <td className="py-2 px-4 font-bold text-neutral-900">Rs {denomination}/- (Low Denomination)</td>
+                    <td className="py-2 px-4 font-bold text-neutral-900">Rs {denomination}/-</td>
                   </tr>
                   <tr>
                     <td className="py-2 px-4 font-bold text-neutral-600">Applicant Name</td>

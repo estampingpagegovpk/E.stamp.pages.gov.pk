@@ -684,10 +684,27 @@ export function VendorChallanView({
                     Current Private ID Rates Applied
                   </span>
                 </div>
-                <p className="text-xs text-neutral-600 mb-4">
+                <p className="text-xs text-neutral-600 mb-3">
                   Select the stamps you need and generate Challan Form 32-A. Payment details and
                   printable slip will be provided on your generated Challan 32-A.
                 </p>
+
+                <div className="mb-4 px-3.5 py-2.5 bg-neutral-50 border border-neutral-200 rounded flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs">
+                  <span className="font-bold text-neutral-800">Current Balance in Private ID:</span>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums">
+                    <span>
+                      Rs 100: <strong className={vendor.stock100 > 0 ? 'text-[#1a7a3a]' : 'text-red-700'}>{vendor.stock100}</strong>
+                    </span>
+                    <span className="text-neutral-300">|</span>
+                    <span>
+                      Rs 200: <strong className={vendor.stock200 > 0 ? 'text-[#1a7a3a]' : 'text-red-700'}>{vendor.stock200}</strong>
+                    </span>
+                    <span className="text-neutral-300">|</span>
+                    <span>
+                      Rs 300: <strong className={vendor.stock300 > 0 ? 'text-[#1a7a3a]' : 'text-red-700'}>{vendor.stock300}</strong>
+                    </span>
+                  </div>
+                </div>
 
                 <form onSubmit={handleGenerateChallan} className="space-y-4">
                   <div className="overflow-x-auto border border-neutral-200 rounded">

@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Check, CheckCircle2, Copy, Printer, Search, ShieldAlert, XCircle } from 'lucide-react';
+import { CheckCircle2, Download, Printer, Search, ShieldAlert, XCircle } from 'lucide-react';
 import { apiFetch } from '../api';
 import { COPY } from '../i18n';
 import { Language, StampRecord } from '../types';
+import { downloadStampPdf } from '../utils/stampPdf';
 import { StampDocument } from './StampDocument';
 
 interface VerifyStampViewProps {
@@ -17,7 +18,7 @@ export function VerifyStampView({ initialStampId = '', lang }: VerifyStampViewPr
   const [searchedId, setSearchedId] = useState('');
   const [stamp, setStamp] = useState<StampRecord | null>(null);
   const [notFound, setNotFound] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
   const [validationError, setValidationError] = useState('');
 
   const lookupStamp = async (rawId: string) => {
@@ -63,12 +64,24 @@ export function VerifyStampView({ initialStampId = '', lang }: VerifyStampViewPr
     void lookupStamp(queryId);
   };
 
-  const handleCopyLink = async () => {
+  const handleDownloadPdf = async () => {
+    if (!stamp || downloadingPdf) return;
+    setDownloadingPdf(true);
+    try {
+      await downloadStampPdf(stamp);
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
+
+  const handlePrint = () => {
     if (!stamp) return;
-    const url = `${window.location.origin}/zameen.gov/${encodeURIComponent(stamp.id)}`;
-    await navigator.clipboard.writeText(url);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    const prevTitle = document.title;
+    document.title = `e-Stamping_${stamp.id}`;
+    window.print();
+    setTimeout(() => {
+      document.title = prevTitle;
+    }, 500);
   };
 
   return (
@@ -124,7 +137,7 @@ export function VerifyStampView({ initialStampId = '', lang }: VerifyStampViewPr
       )}
 
       {!loading && stamp && (
-        <div className="max-w-[680px] mx-auto space-y-3">
+        <div className="max-w-[700px] mx-auto space-y-3">
           <div className="no-print bg-white border border-neutral-200 rounded p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-start gap-3">
               {stamp.status === 'valid' ? (
@@ -149,19 +162,20 @@ export function VerifyStampView({ initialStampId = '', lang }: VerifyStampViewPr
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={handleCopyLink}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-neutral-700 bg-neutral-100 border border-neutral-300 rounded hover:bg-neutral-200 cursor-pointer"
+                disabled={downloadingPdf}
+                onClick={() => void handleDownloadPdf()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#1a7a3a] bg-[#eef7f0] border border-[#b7d9bf] rounded hover:bg-[#dff0e3] disabled:opacity-60 cursor-pointer"
               >
-                {copied ? <Check className="w-3.5 h-3.5 text-[#1a7a3a]" /> : <Copy className="w-3.5 h-3.5" />}
-                {copied ? t.copied : t.copyLinkBtn}
+                <Download className="w-3.5 h-3.5" />
+                {downloadingPdf ? 'Preparing PDF...' : 'Download PDF'}
               </button>
               <button
                 type="button"
-                onClick={() => window.print()}
+                onClick={handlePrint}
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] cursor-pointer"
               >
                 <Printer className="w-3.5 h-3.5" />
-                {t.printPdfBtn}
+                Print A4
               </button>
             </div>
           </div>

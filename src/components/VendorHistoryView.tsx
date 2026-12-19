@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Calendar, Download, ExternalLink, Printer, Search } from 'lucide-react';
+import { ArrowLeft, Calendar, Download, Printer, Search } from 'lucide-react';
 import { apiFetch } from '../api';
 import { COPY } from '../i18n';
 import { formatCnicInput, Language, StampRecord, VendorProfile } from '../types';
+import { downloadStampPdf } from '../utils/stampPdf';
 import { StampDocument } from './StampDocument';
 
 interface VendorHistoryViewProps {
@@ -22,12 +23,10 @@ function getPktDateIso(dateInput: Date | string = new Date()): string {
 export function VendorHistoryView({
   vendor,
   lang,
-  initialTab = 'issuance',
   initialQuery = '',
   onVendorUpdated,
 }: VendorHistoryViewProps) {
   const t = COPY[lang];
-  const [reportType, setReportType] = useState<'stock' | 'issuance'>(initialTab);
   const [denomFilter, setDenomFilter] = useState<'all' | '100' | '200' | '300'>('all');
 
   const [serialQuery, setSerialQuery] = useState(initialQuery);
@@ -38,10 +37,7 @@ export function VendorHistoryView({
   const [stamps, setStamps] = useState<StampRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedStamp, setSelectedStamp] = useState<StampRecord | null>(null);
-
-  useEffect(() => {
-    setReportType(initialTab);
-  }, [initialTab]);
+  const [downloadingId, setDownloadingId] = useState('');
 
   useEffect(() => {
     if (initialQuery) {
@@ -52,7 +48,6 @@ export function VendorHistoryView({
       } else {
         setSerialQuery(initialQuery);
       }
-      setReportType('issuance');
     }
   }, [initialQuery]);
 
@@ -70,10 +65,29 @@ export function VendorHistoryView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const handleDownloadPdf = async (stamp: StampRecord) => {
+    if (downloadingId) return;
+    setDownloadingId(stamp.id);
+    try {
+      await downloadStampPdf(stamp);
+    } finally {
+      setDownloadingId('');
+    }
+  };
+
+  const handlePrintStamp = (stamp: StampRecord) => {
+    const prevTitle = document.title;
+    document.title = `e-Stamping_${stamp.id}`;
+    window.print();
+    setTimeout(() => {
+      document.title = prevTitle;
+    }, 500);
+  };
+
   if (selectedStamp) {
     return (
-      <div className="max-w-[680px] mx-auto space-y-3">
-        <div className="no-print bg-white border border-neutral-200 rounded p-3.5 flex items-center justify-between">
+      <div className="max-w-[700px] mx-auto space-y-3">
+        <div className="no-print bg-white border border-neutral-200 rounded p-3.5 flex flex-wrap items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => setSelectedStamp(null)}
@@ -82,14 +96,25 @@ export function VendorHistoryView({
             <ArrowLeft className="w-3.5 h-3.5" />
             Back to Register
           </button>
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] cursor-pointer"
-          >
-            <Printer className="w-3.5 h-3.5" />
-            {t.printPdfBtn}
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={downloadingId === selectedStamp.id}
+              onClick={() => void handleDownloadPdf(selectedStamp)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[#1a7a3a] bg-[#eef7f0] border border-[#b7d9bf] rounded hover:bg-[#dff0e3] disabled:opacity-60 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              {downloadingId === selectedStamp.id ? 'Preparing PDF...' : 'Download PDF'}
+            </button>
+            <button
+              type="button"
+              onClick={() => handlePrintStamp(selectedStamp)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] cursor-pointer"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              Print A4
+            </button>
+          </div>
         </div>
         <StampDocument stamp={selectedStamp} />
       </div>
@@ -119,33 +144,6 @@ export function VendorHistoryView({
       setToDate(todayPkt);
     }
   };
-
-  const stockRows = [
-    {
-      denom: 100 as const,
-      purchased: vendor.purchased100 || 0,
-      issued: vendor.issued100 || 0,
-      available: vendor.stock100,
-    },
-    {
-      denom: 200 as const,
-      purchased: vendor.purchased200 || 0,
-      issued: vendor.issued200 || 0,
-      available: vendor.stock200,
-    },
-    {
-      denom: 300 as const,
-      purchased: vendor.purchased300 || 0,
-      issued: vendor.issued300 || 0,
-      available: vendor.stock300,
-    },
-  ].filter((r) => denomFilter === 'all' || String(r.denom) === denomFilter);
-
-  const totalPurchased =
-    (vendor.purchased100 || 0) + (vendor.purchased200 || 0) + (vendor.purchased300 || 0);
-  const totalIssuedCount =
-    (vendor.issued100 || 0) + (vendor.issued200 || 0) + (vendor.issued300 || 0);
-  const totalAvailableCount = vendor.stock100 + vendor.stock200 + vendor.stock300;
 
   const filteredStamps = stamps.filter((s) => {
     if (denomFilter !== 'all' && String(s.amount) !== denomFilter) return false;
@@ -245,118 +243,17 @@ export function VendorHistoryView({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-neutral-200 pb-4">
         <div>
           <h2 className="text-base font-bold text-neutral-900">
-            Vendor Stock Accounting &amp; Issuance Register
+            Issued E-Stamps Register &amp; Reports
           </h2>
           <p className="text-xs text-neutral-600 mt-0.5 font-mono">
             Private Vendor ID: <strong className="text-neutral-900">{vendor.vendorCode}</strong> ·{' '}
             {vendor.name}
           </p>
         </div>
-
-        <div className="flex items-center gap-1 p-1 bg-neutral-100 border border-neutral-200 rounded w-fit">
-          <button
-            type="button"
-            onClick={() => setReportType('issuance')}
-            className={`px-3.5 py-1.5 text-xs font-semibold rounded transition-colors cursor-pointer whitespace-nowrap ${
-              reportType === 'issuance'
-                ? 'bg-[#1a7a3a] text-white'
-                : 'text-neutral-700 hover:bg-white'
-            }`}
-          >
-            Issued Stamps Register
-          </button>
-          <button
-            type="button"
-            onClick={() => setReportType('stock')}
-            className={`px-3.5 py-1.5 text-xs font-semibold rounded transition-colors cursor-pointer whitespace-nowrap ${
-              reportType === 'stock'
-                ? 'bg-[#1a7a3a] text-white'
-                : 'text-neutral-700 hover:bg-white'
-            }`}
-          >
-            Stock Summary
-          </button>
-        </div>
       </div>
 
-      {reportType === 'stock' ? (
-        <div className="space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-            <div>
-              <h3 className="text-sm font-bold text-neutral-900">
-                Denomination-Wise Stock &amp; Issuance Ledger
-              </h3>
-              <p className="text-xs text-neutral-600 mt-0.5">
-                Complete breakdown of Challan purchases, issued stamps, and remaining stock.
-              </p>
-            </div>
-            <div className="w-full sm:w-52">
-              <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                Filter Denomination
-              </label>
-              <select
-                value={denomFilter}
-                onChange={(e) =>
-                  setDenomFilter(e.target.value as 'all' | '100' | '200' | '300')
-                }
-                className="w-full px-3 py-1.5 text-xs border border-neutral-300 rounded bg-white"
-              >
-                <option value="all">All (Rs 100, 200, 300)</option>
-                <option value="100">Rs 100/-</option>
-                <option value="200">Rs 200/-</option>
-                <option value="300">Rs 300/-</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="overflow-x-auto border border-neutral-200 rounded">
-            <table className="w-full text-xs border-collapse">
-              <thead>
-                <tr className="bg-[#1a7a3a] text-white">
-                  <th className="py-2.5 px-3 text-left">Denomination</th>
-                  <th className="py-2.5 px-3 text-right">Purchased (Challan 32-A)</th>
-                  <th className="py-2.5 px-3 text-right">Issued Stamps</th>
-                  <th className="py-2.5 px-3 text-right">Remaining Stock</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-neutral-200">
-                {stockRows.map((row) => (
-                  <tr key={row.denom} className="hover:bg-neutral-50">
-                    <td className="py-2.5 px-3 font-bold text-neutral-900">Rs {row.denom}/-</td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                      {row.purchased}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono font-semibold tabular-nums text-neutral-900">
-                      {row.issued}
-                    </td>
-                    <td
-                      className={`py-2.5 px-3 text-right font-mono font-bold tabular-nums ${
-                        row.available > 0 ? 'text-[#1a7a3a]' : 'text-red-700'
-                      }`}
-                    >
-                      {row.available}
-                    </td>
-                  </tr>
-                ))}
-                <tr className="bg-neutral-50 font-bold">
-                  <td className="py-2.5 px-3 text-neutral-900">Grand Total (Stamps)</td>
-                  <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                    {totalPurchased}
-                  </td>
-                  <td className="py-2.5 px-3 text-right font-mono tabular-nums">
-                    {totalIssuedCount}
-                  </td>
-                  <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#1a7a3a]">
-                    {totalAvailableCount}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-      ) : (
-        <div className="space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1 text-xs font-semibold text-neutral-700 mr-1">
                 <Calendar className="w-3.5 h-3.5 text-[#1a7a3a]" />
@@ -583,13 +480,16 @@ export function VendorHistoryView({
                         >
                           View / Print
                         </button>
-                        <a
-                          href={`/zameen.gov/${encodeURIComponent(s.id)}`}
-                          className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold text-neutral-700 bg-neutral-100 border border-neutral-300 rounded hover:bg-neutral-200"
-                          title="Open zameen.gov verification page"
+                        <button
+                          type="button"
+                          disabled={downloadingId === s.id}
+                          onClick={() => void handleDownloadPdf(s)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-[#1a7a3a] bg-[#eef7f0] border border-[#b7d9bf] rounded hover:bg-[#dff0e3] disabled:opacity-60 cursor-pointer"
+                          title="Download A4 PDF"
                         >
-                          <ExternalLink className="w-3 h-3" />
-                        </a>
+                          <Download className="w-3 h-3" />
+                          PDF
+                        </button>
                       </td>
                     </tr>
                   ))}
@@ -597,8 +497,7 @@ export function VendorHistoryView({
               </table>
             </div>
           )}
-        </div>
-      )}
+      </div>
     </div>
   );
 }

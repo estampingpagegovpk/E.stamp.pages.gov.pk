@@ -145,7 +145,7 @@ function PortalApp() {
 
   const [page, setPage] = useState<PageId>('home');
   const [showPublicVerify, setShowPublicVerify] = useState(false);
-  const [reportTab, setReportTab] = useState<'stock' | 'issuance'>('stock');
+  const [reportTab, setReportTab] = useState<'stock' | 'issuance'>('issuance');
   const [notifications, setNotifications] = useState<VendorNotification[]>([]);
   const [dismissingNotifId, setDismissingNotifId] = useState('');
 
@@ -324,9 +324,9 @@ function PortalApp() {
     home: '',
     'challan-create': 'Generate Challan 32-A (Private ID)',
     'challan-track': 'Track & Re-print Challan 32-A',
-    issue: 'Low Denomination Stamp Issuance',
-    reports: 'Private ID Stock & Reports',
-    verify: 'Verify / Re-print Issued Stamp',
+    issue: 'Generate E-Stamp',
+    reports: 'Reports & Issued Register',
+    verify: 'Verify / Re-print Issued E-Stamp',
     profile: 'Private ID Profile & Password',
     'admin-challans': 'Challan Approvals & Slips',
     'admin-vendors': 'Vendor Management & Stock',
@@ -395,12 +395,12 @@ function PortalApp() {
                   <button
                     type="button"
                     onClick={() => {
-                      setReportTab('stock');
+                      setReportTab('issuance');
                       navigate('reports');
                     }}
                     className="hover:underline cursor-pointer opacity-95"
                   >
-                    Private ID Stock &amp; Reports
+                    Issued Reports
                   </button>
                   <button
                     type="button"
@@ -511,7 +511,7 @@ function PortalApp() {
           showPublicVerify || page === 'verify' ? (
             <div className="space-y-4">
               <h1 className="no-print text-center text-[22px] sm:text-[24px] font-bold text-[#222]">
-                Verify / Re-print Issued Low Denomination Stamp
+                Verify / Re-print Issued E-Stamp
               </h1>
               <VerifyStampView lang="en" />
             </div>
@@ -672,8 +672,8 @@ function PortalApp() {
                   <PortalTile
                     colorClass="bg-[#1da851]"
                     icon={<FileSpreadsheet className="w-9 h-9" />}
-                    title="Generate Challan 32-A (Private ID)"
-                    description={`Generate Challan Form 32-A at current rates (Rs ${config.rate100 ?? 50} / ${config.rate200 ?? 100} / ${config.rate300 ?? 150}) to add Rs 100, 200 & 300 stock`}
+                    title="Generate Challan 32-A"
+                    description={`Generate Challan Form 32-A at current rates (Rs ${config.rate100 ?? 50} / ${config.rate200 ?? 100} / ${config.rate300 ?? 150})`}
                     onClick={() => navigate('challan-create')}
                   />
                 <PortalTile
@@ -686,25 +686,25 @@ function PortalApp() {
                 <PortalTile
                   colorClass="bg-[#d9b77c]"
                   icon={<FilePlus2 className="w-9 h-9" />}
-                  title="Low Denomination Stamp Issuance"
-                  description="Issue Rs 100, 200 & 300 Stamps with serial verification & sequential register"
+                  title="Generate E-Stamp"
+                  description="Generate Rs 100, 200 & 300 E-Stamps with QR verification and A4 PDF download"
                   onClick={() => navigate('issue')}
                 />
                 <PortalTile
                   colorClass="bg-[#e6c85a]"
                   icon={<BarChart3 className="w-9 h-9" />}
-                  title="Private ID Stock & Reports"
-                  description="View stamp stock summary and search issued stamp register by CNIC, Serial #, or Date"
+                  title="Reports & Issued Register"
+                  description="Search and download issued e-Stamps by CNIC, Stamp ID, or Date"
                   onClick={() => {
-                    setReportTab('stock');
+                    setReportTab('issuance');
                     navigate('reports');
                   }}
                 />
                 <PortalTile
                   colorClass="bg-[#2f9de0]"
                   icon={<Search className="w-9 h-9" />}
-                  title="Verify/Re-print Issued Stamp"
-                  description="Verify or Re-print existing Issued Low Denomination Stamp"
+                  title="Verify/Re-print Issued E-Stamp"
+                  description="Verify or Re-print existing Issued E-Stamp"
                   onClick={() => navigate('verify')}
                 />
                 <PortalTile
@@ -822,8 +822,8 @@ function PortalApp() {
                 <PortalTile
                   colorClass="bg-[#1aa3b8]"
                   icon={<FileCheck2 className="w-9 h-9" />}
-                  title="Verify/Re-print Issued Stamp"
-                  description="Verify or Re-print existing Issued Low Denomination Stamp"
+                  title="Verify/Re-print Issued E-Stamp"
+                  description="Verify or Re-print existing Issued E-Stamp"
                   onClick={() => navigate('verify')}
                 />
               </div>
