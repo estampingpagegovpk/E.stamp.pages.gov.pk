@@ -100,6 +100,14 @@ export function ChallanSlipDocument({
   const totalQty = challan.qty100 + challan.qty200 + challan.qty300;
   const isCardMode = config.paymentMode === 'card';
   const hasQr = Boolean(config.paymentQrImage && config.paymentQrImage.trim());
+  const hasOptionalBankFields = Boolean(
+    config.showAccountDetails &&
+      !isCardMode &&
+      (config.bankName?.trim() ||
+        config.accountTitle?.trim() ||
+        config.accountNumber?.trim() ||
+        config.iban?.trim()),
+  );
 
   const statusLabel =
     challan.status === 'unpaid'
@@ -120,7 +128,7 @@ export function ChallanSlipDocument({
       : 'border-neutral-800 text-neutral-900 bg-neutral-100';
 
   return (
-    <div className="print-only-sheet bg-white border border-neutral-400 p-6 sm:p-8 max-w-[780px] mx-auto text-black shadow-xs text-[11px] leading-snug">
+    <div className="print-only-sheet bg-white border-2 border-neutral-800 p-5 sm:p-7 max-w-[780px] mx-auto text-black shadow-xs text-[11px] leading-snug outline outline-1 outline-neutral-400 outline-offset-[-6px]">
       {/* Official e-Stamping Government Challan Form 32-A Header */}
       <div className="border-b-2 border-black pb-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
@@ -273,15 +281,55 @@ export function ChallanSlipDocument({
         </div>
       </div>
 
-      {/* Section 3: Payment Destination Details + Optional QR Code */}
-      <div className="mt-4 border border-neutral-400 break-inside-avoid">
-        <div className="bg-[#1a7a3a] text-white px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider">
-          3. Payment Details (Where to Send / Deposit Payment)
+      {/* Section 3: Scan to Pay (QR Code) + Optional Account Details */}
+      <div className="mt-4 border border-neutral-700 break-inside-avoid">
+        <div className="bg-[#1a7a3a] text-white px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider flex items-center justify-between gap-2">
+          <span>3. {isCardMode ? 'Payment Details' : 'Scan to Pay — Official Challan Deposit'}</span>
+          <span className="font-mono text-[11px]">
+            Payable: Rs {challan.totalAmount.toLocaleString()}/-
+          </span>
         </div>
-        <div className="p-3.5 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-          <div className="flex-1 space-y-2">
+
+        <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-5">
+          {!isCardMode ? (
+            <div className="shrink-0 flex flex-col items-center justify-center border-2 border-[#1a7a3a] bg-white px-4 py-3 text-center w-full sm:w-auto sm:min-w-[180px]">
+              <p className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-[#1a7a3a] mb-2">
+                Scan to Pay
+              </p>
+              {hasQr ? (
+                <img
+                  src={config.paymentQrImage}
+                  alt="Scan to Pay QR Code"
+                  className="w-32 h-32 object-contain mx-auto border border-neutral-200 p-1 bg-white"
+                />
+              ) : (
+                <div className="w-32 h-32 border border-dashed border-neutral-400 bg-neutral-50 flex items-center justify-center text-[10px] font-semibold text-neutral-500 px-3 text-center leading-tight">
+                  Scan to Pay QR Code
+                </div>
+              )}
+              <p className="font-mono text-xs font-extrabold text-black mt-2 tabular-nums">
+                Rs {challan.totalAmount.toLocaleString()}/-
+              </p>
+              <p className="font-mono text-[9px] text-neutral-600">Challan: {challan.id}</p>
+            </div>
+          ) : (
+            hasQr && (
+              <div className="shrink-0 flex flex-col items-center justify-center border-2 border-[#1a7a3a] bg-white px-3 py-2.5 text-center w-fit self-center">
+                <p className="text-[10px] font-extrabold uppercase tracking-[0.12em] text-[#1a7a3a] mb-1.5">
+                  Scan to Pay
+                </p>
+                <img
+                  src={config.paymentQrImage}
+                  alt="Scan to Pay QR Code"
+                  className="w-28 h-28 object-contain mx-auto"
+                />
+              </div>
+            )
+          )}
+
+          <div className="flex-1 space-y-2.5">
             {isCardMode ? (
-              <div className="grid grid-cols-[135px_1fr] gap-y-1.5">
+              <div className="grid grid-cols-[125px_1fr] gap-y-1.5">
                 <span className="text-neutral-600 font-semibold">Payment Channel :</span>
                 <span className="font-bold text-black">
                   {config.cardPaymentTitle || 'Online Debit / Credit Card Checkout'}
@@ -302,36 +350,61 @@ export function ChallanSlipDocument({
                 </span>
               </div>
             ) : (
-              <div className="grid grid-cols-[135px_1fr] gap-y-1.5">
-                <span className="text-neutral-600 font-semibold">Bank / Wallet :</span>
-                <span className="font-bold text-black">{config.bankName}</span>
+              <div className="space-y-2">
+                <div className="bg-neutral-50 border border-neutral-300 px-3 py-2 space-y-1">
+                  <p className="text-[11px] font-bold text-neutral-900 uppercase tracking-wide">
+                    Official Payment Procedure
+                  </p>
+                  <p className="text-[10.5px] text-neutral-700 leading-relaxed">
+                    1. Scan the <strong>Scan to Pay</strong> QR code using any banking or mobile wallet app.
+                    <br />
+                    2. Pay the exact amount of{' '}
+                    <strong className="font-mono text-[#1a7a3a]">
+                      Rs {challan.totalAmount.toLocaleString()}/-
+                    </strong>
+                    .
+                    <br />
+                    3. Save the payment screenshot/receipt and use <strong>Upload the Slip</strong> on the portal.
+                  </p>
+                </div>
 
-                <span className="text-neutral-600 font-semibold">Account Title :</span>
-                <span className="font-bold text-black">{config.accountTitle}</span>
-
-                <span className="text-neutral-600 font-semibold">Account / Mobile :</span>
-                <span className="font-mono font-bold text-black tabular-nums">
-                  {config.accountNumber}
-                </span>
-
-                {config.iban && (
-                  <>
-                    <span className="text-neutral-600 font-semibold">IBAN / Raast :</span>
-                    <span className="font-mono font-semibold text-black break-all">
-                      {config.iban}
-                    </span>
-                  </>
+                {hasOptionalBankFields && (
+                  <div className="border border-neutral-300 px-3 py-2 grid grid-cols-[122px_1fr] gap-y-1 text-[10.5px]">
+                    {config.bankName?.trim() && (
+                      <>
+                        <span className="text-neutral-600 font-semibold">Bank / Service :</span>
+                        <span className="font-bold text-black">{config.bankName}</span>
+                      </>
+                    )}
+                    {config.accountTitle?.trim() && (
+                      <>
+                        <span className="text-neutral-600 font-semibold">Account Title :</span>
+                        <span className="font-bold text-black">{config.accountTitle}</span>
+                      </>
+                    )}
+                    {config.accountNumber?.trim() && (
+                      <>
+                        <span className="text-neutral-600 font-semibold">Account / Number :</span>
+                        <span className="font-mono font-bold text-black tabular-nums">
+                          {config.accountNumber}
+                        </span>
+                      </>
+                    )}
+                    {config.iban?.trim() && (
+                      <>
+                        <span className="text-neutral-600 font-semibold">IBAN / Raast :</span>
+                        <span className="font-mono font-semibold text-black break-all">
+                          {config.iban}
+                        </span>
+                      </>
+                    )}
+                  </div>
                 )}
-
-                <span className="text-neutral-600 font-semibold">Exact Payable :</span>
-                <span className="font-mono font-bold text-[#1a7a3a] tabular-nums">
-                  Rs {challan.totalAmount.toLocaleString()}/-
-                </span>
               </div>
             )}
 
             {config.instructions && (
-              <p className="text-[10px] text-neutral-700 pt-1 border-t border-neutral-200 leading-relaxed">
+              <p className="text-[10px] text-neutral-700 pt-1.5 border-t border-neutral-200 leading-relaxed">
                 {config.instructions}
               </p>
             )}
@@ -339,35 +412,20 @@ export function ChallanSlipDocument({
             {challan.status !== 'unpaid' &&
               challan.status !== 'cancelled' &&
               (challan.paymentMethod || challan.transactionId) && (
-                <div className="mt-2 pt-2 border-t border-neutral-300 grid grid-cols-1 sm:grid-cols-3 gap-2 text-[10px] bg-neutral-50 p-2 border">
+                <div className="mt-2 pt-2 border-t border-neutral-300 grid grid-cols-1 sm:grid-cols-2 gap-2 text-[10px] bg-neutral-50 p-2 border">
                   <div>
-                    <span className="text-neutral-500 block">Paid Via</span>
-                    <strong className="text-black">{challan.paymentMethod || '—'}</strong>
+                    <span className="text-neutral-500 block">Payment Channel</span>
+                    <strong className="text-black">
+                      {challan.paymentMethod || 'Scan to Pay (QR Code)'}
+                    </strong>
                   </div>
                   <div>
-                    <span className="text-neutral-500 block">Sender Account</span>
-                    <strong className="font-mono text-black">{challan.senderAccount || '—'}</strong>
-                  </div>
-                  <div>
-                    <span className="text-neutral-500 block">Transaction ID (TID)</span>
+                    <span className="text-neutral-500 block">Reference / TID</span>
                     <strong className="font-mono text-black">{challan.transactionId || '—'}</strong>
                   </div>
                 </div>
               )}
           </div>
-
-          {hasQr && (
-            <div className="shrink-0 border border-neutral-400 bg-white p-2 text-center w-fit self-center sm:self-start">
-              <img
-                src={config.paymentQrImage}
-                alt="Official Payment QR Code"
-                className="w-28 h-28 object-contain mx-auto"
-              />
-              <p className="text-[9px] font-bold uppercase tracking-wide text-neutral-800 mt-1">
-                Scan QR Code to Pay
-              </p>
-            </div>
-          )}
         </div>
       </div>
 
@@ -387,19 +445,19 @@ export function ChallanSlipDocument({
       )}
 
       {/* Official Treasury Footer */}
-      <div className="mt-4 pt-3 border-t border-neutral-400 flex flex-col sm:flex-row sm:items-end justify-between gap-4 text-[10px] text-neutral-700">
+      <div className="mt-4 pt-3 border-t-2 border-neutral-800 flex flex-col sm:flex-row sm:items-end justify-between gap-4 text-[10px] text-neutral-700">
         <div className="max-w-md space-y-1 leading-relaxed">
           <p>
-            <strong>Treasury &amp; Verification Notice:</strong> Send the exact Total Payable amount
-            using the Payment Details printed above, then submit your Transaction ID / Slip on the
-            portal. {config.approvalNotice}
+            <strong>Official Verification Notice:</strong> Scan the QR code printed above to pay
+            the exact Total Payable amount, then upload the payment slip in the portal.{' '}
+            {config.approvalNotice}
           </p>
           <p className="font-mono text-[9px] text-neutral-500">
             Generated under {config.portalName} · Helpline: {config.helpline}
           </p>
         </div>
         <div className="text-right shrink-0">
-          <div className="w-44 border-b border-neutral-600 h-7 ml-auto mb-1" />
+          <div className="w-44 border-b border-neutral-700 h-7 ml-auto mb-1" />
           <span className="font-bold text-black uppercase text-[10px]">
             Depositor / Vendor Signature
           </span>

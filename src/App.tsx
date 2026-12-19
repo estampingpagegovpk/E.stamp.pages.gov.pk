@@ -600,13 +600,6 @@ function PortalApp() {
                       <div className="flex items-center gap-2 shrink-0 self-end sm:self-start">
                         <button
                           type="button"
-                          onClick={() => navigate('challan-create')}
-                          className="px-3 py-1.5 text-xs font-semibold text-[#1a7a3a] bg-[#eef7f0] border border-[#b7d9bf] rounded hover:bg-[#dff0e3] cursor-pointer whitespace-nowrap"
-                        >
-                          View Challan Rates
-                        </button>
-                        <button
-                          type="button"
                           disabled={dismissingNotifId === notif.id}
                           onClick={() => void handleDismissNotification(notif.id)}
                           className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] disabled:opacity-50 cursor-pointer whitespace-nowrap"

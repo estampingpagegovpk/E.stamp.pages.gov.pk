@@ -161,6 +161,7 @@ export function AdminDashboardView({
   const [helpline, setHelpline] = useState(config.helpline);
   const [provincePrefix, setProvincePrefix] = useState(config.provincePrefix);
   const [paymentMode, setPaymentMode] = useState<PaymentMode>(config.paymentMode || 'normal');
+  const [showAccountDetails, setShowAccountDetails] = useState(Boolean(config.showAccountDetails));
   const [bankName, setBankName] = useState(config.bankName);
   const [accountTitle, setAccountTitle] = useState(config.accountTitle);
   const [accountNumber, setAccountNumber] = useState(config.accountNumber);
@@ -222,6 +223,7 @@ export function AdminDashboardView({
     setHelpline(config.helpline);
     setProvincePrefix(config.provincePrefix);
     setPaymentMode(config.paymentMode || 'normal');
+    setShowAccountDetails(Boolean(config.showAccountDetails));
     setBankName(config.bankName);
     setAccountTitle(config.accountTitle);
     setAccountNumber(config.accountNumber);
@@ -612,6 +614,7 @@ export function AdminDashboardView({
           helpline,
           provincePrefix,
           paymentMode,
+          showAccountDetails,
           bankName,
           accountTitle,
           accountNumber,
@@ -2393,8 +2396,8 @@ export function AdminDashboardView({
                     Vendor Payment Method Mode
                   </p>
                   <p className="text-[11px] text-neutral-600">
-                    Switch between Normal (Bank / JazzCash / Easypaisa) and Card Payment (personal
-                    details completely hidden from vendors).
+                    Normal mode shows only the <strong>Scan to Pay</strong> QR code by default. Bank
+                    / Account Number is strictly optional.
                   </p>
                 </div>
               </div>
@@ -2409,17 +2412,18 @@ export function AdminDashboardView({
                       : 'bg-white/60 border-neutral-300 hover:bg-white'
                   }`}
                 >
-                  <Landmark
+                  <QrCode
                     className={`w-4 h-4 mt-0.5 shrink-0 ${
                       paymentMode === 'normal' ? 'text-[#1a7a3a]' : 'text-neutral-500'
                     }`}
                   />
                   <div>
                     <p className="text-xs font-bold text-neutral-900">
-                      Normal Mode (Bank / Wallets)
+                      Normal Mode (Scan to Pay — QR Code)
                     </p>
                     <p className="text-[11px] text-neutral-600 mt-0.5">
-                      Shows Bank, Account Title, Number, IBAN &amp; JazzCash / Easypaisa options.
+                      Shows QR code (&ldquo;Scan to Pay&rdquo;) + &ldquo;Upload the Slip&rdquo;.
+                      Account number is optional.
                     </p>
                   </div>
                 </button>
@@ -2452,54 +2456,147 @@ export function AdminDashboardView({
             </div>
 
             {paymentMode === 'normal' ? (
-              <>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-bold mb-1">Bank / Wallet Service</label>
-                    <input
-                      type="text"
-                      required
-                      value={bankName}
-                      onChange={(e) => setBankName(e.target.value)}
-                      className="w-full px-3 py-2 text-sm border border-neutral-300 rounded"
-                    />
+              <div className="space-y-4">
+                {/* Primary Scan to Pay QR Code Upload */}
+                <div className="border border-[#b7d9bf] rounded p-4 bg-[#f7faf7] space-y-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="flex items-start gap-2">
+                      <QrCode className="w-4 h-4 text-[#1a7a3a] shrink-0 mt-0.5" />
+                      <div>
+                        <p className="text-xs font-bold text-neutral-900">
+                          Scan to Pay — Payment QR Code (Primary)
+                        </p>
+                        <p className="text-[11px] text-neutral-600 mt-0.5">
+                          Upload your payment QR code. It appears under &ldquo;Scan to Pay&rdquo; on
+                          generated Challan 32-A with &ldquo;Upload the Slip&rdquo; directly below.
+                        </p>
+                      </div>
+                    </div>
+
+                    {paymentQrImage && (
+                      <button
+                        type="button"
+                        onClick={() => setPaymentQrImage('')}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-red-700 bg-white border border-red-300 rounded hover:bg-red-50 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Remove QR Code
+                      </button>
+                    )}
                   </div>
-                  <div>
-                    <label className="block text-xs font-bold mb-1">Account Title</label>
-                    <input
-                      type="text"
-                      required
-                      value={accountTitle}
-                      onChange={(e) => setAccountTitle(e.target.value)}
-                      className="w-full px-3 py-2 text-sm border border-neutral-300 rounded"
-                    />
+
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+                    {paymentQrImage && (
+                      <div className="p-2 bg-white border border-neutral-300 rounded w-fit shrink-0">
+                        <img
+                          src={paymentQrImage}
+                          alt="Uploaded Payment QR"
+                          className="w-32 h-32 object-contain"
+                        />
+                      </div>
+                    )}
+
+                    <label className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-[#1a7a3a] bg-white border border-dashed border-[#1a7a3a] rounded cursor-pointer hover:bg-[#f4fbf6] w-fit">
+                      <Upload className="w-4 h-4" />
+                      <span>
+                        {paymentQrImage
+                          ? 'Replace Scan to Pay QR Code'
+                          : 'Upload Scan to Pay QR Code (PNG / JPG)'}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        onChange={handlePaymentQrUpload}
+                        className="hidden"
+                      />
+                    </label>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-bold mb-1">Account / Mobile Number</label>
+                {/* Optional Toggle for Bank / Account Details */}
+                <div className="border border-neutral-200 rounded p-4 bg-white space-y-3">
+                  <label className="flex items-start gap-2.5 cursor-pointer select-none">
                     <input
-                      type="text"
-                      required
-                      value={accountNumber}
-                      onChange={(e) => setAccountNumber(e.target.value)}
-                      className="w-full px-3 py-2 text-sm font-mono border border-neutral-300 rounded"
+                      type="checkbox"
+                      checked={showAccountDetails}
+                      onChange={(e) => setShowAccountDetails(e.target.checked)}
+                      className="mt-0.5 w-4 h-4 accent-[#1a7a3a] cursor-pointer"
                     />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-bold mb-1">IBAN / Raast</label>
-                    <input
-                      type="text"
-                      value={iban}
-                      onChange={(e) => setIban(e.target.value)}
-                      className="w-full px-3 py-2 text-sm font-mono border border-neutral-300 rounded"
-                    />
-                  </div>
+                    <div>
+                      <span className="text-xs font-bold text-neutral-900 block">
+                        Show Bank / Account Number alongside QR Code (Optional)
+                      </span>
+                      <span className="text-[11px] text-neutral-600">
+                        {showAccountDetails
+                          ? 'Only the fields you fill in below will be shown alongside the QR code.'
+                          : 'Currently hidden — vendors see only the QR Code ("Scan to Pay") and all account numbers remain hidden.'}
+                      </span>
+                    </div>
+                  </label>
+
+                  {showAccountDetails && (
+                    <div className="space-y-3 pt-2 border-t border-neutral-200">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                          <label className="block text-xs font-bold mb-1">
+                            Bank / Wallet Service (Optional)
+                          </label>
+                          <input
+                            type="text"
+                            value={bankName}
+                            onChange={(e) => setBankName(e.target.value)}
+                            placeholder="e.g. Meezan Bank / Raast"
+                            className="w-full px-3 py-2 text-sm border border-neutral-300 rounded"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold mb-1">
+                            Account Title (Optional)
+                          </label>
+                          <input
+                            type="text"
+                            value={accountTitle}
+                            onChange={(e) => setAccountTitle(e.target.value)}
+                            placeholder="e.g. Treasury Account Title"
+                            className="w-full px-3 py-2 text-sm border border-neutral-300 rounded"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                          <label className="block text-xs font-bold mb-1">
+                            Account / Mobile Number (Optional)
+                          </label>
+                          <input
+                            type="text"
+                            value={accountNumber}
+                            onChange={(e) => setAccountNumber(e.target.value)}
+                            placeholder="Optional account or wallet number"
+                            className="w-full px-3 py-2 text-sm font-mono border border-neutral-300 rounded"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-bold mb-1">
+                            IBAN / Raast ID (Optional)
+                          </label>
+                          <input
+                            type="text"
+                            value={iban}
+                            onChange={(e) => setIban(e.target.value)}
+                            placeholder="Optional IBAN / Raast ID"
+                            className="w-full px-3 py-2 text-sm font-mono border border-neutral-300 rounded"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold mb-1">Payment Instructions</label>
+                  <label className="block text-xs font-bold mb-1">
+                    Payment Instructions (Shown on Challan 32-A)
+                  </label>
                   <textarea
                     rows={2}
                     value={instructions}
@@ -2507,7 +2604,7 @@ export function AdminDashboardView({
                     className="w-full px-3 py-2 text-sm border border-neutral-300 rounded"
                   />
                 </div>
-              </>
+              </div>
             ) : (
               <div className="border border-[#b7d9bf] bg-[#f7faf7] rounded p-4 space-y-4">
                 <div className="flex items-start gap-2 text-xs text-[#1a7a3a]">
@@ -2581,57 +2678,63 @@ export function AdminDashboardView({
               </div>
             )}
 
-            {/* Optional Payment QR Code Upload */}
-            <div className="border border-neutral-200 rounded p-4 bg-neutral-50 space-y-3">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div className="flex items-start gap-2">
-                  <QrCode className="w-4 h-4 text-[#1a7a3a] shrink-0 mt-0.5" />
-                  <div>
-                    <p className="text-xs font-bold text-neutral-900">
-                      Payment QR Code (Optional — Shown Only on Generated Challan 32-A)
-                    </p>
-                    <p className="text-[11px] text-neutral-600 mt-0.5">
-                      If uploaded, vendors see this QR code on their generated Challan 32-A slip. If
-                      left empty, no QR box is shown on Challan 32-A.
-                    </p>
+            {/* Optional Payment QR Code Upload (Card Mode only; Normal Mode has it at the top) */}
+            {paymentMode === 'card' && (
+              <div className="border border-neutral-200 rounded p-4 bg-neutral-50 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="flex items-start gap-2">
+                    <QrCode className="w-4 h-4 text-[#1a7a3a] shrink-0 mt-0.5" />
+                    <div>
+                      <p className="text-xs font-bold text-neutral-900">
+                        Payment QR Code (Optional — Shown on Generated Challan 32-A)
+                      </p>
+                      <p className="text-[11px] text-neutral-600 mt-0.5">
+                        If uploaded, vendors see this QR code under &ldquo;Scan to Pay&rdquo; on
+                        their generated Challan 32-A slip.
+                      </p>
+                    </div>
                   </div>
+
+                  {paymentQrImage && (
+                    <button
+                      type="button"
+                      onClick={() => setPaymentQrImage('')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-red-700 bg-white border border-red-300 rounded hover:bg-red-50 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Remove QR Code
+                    </button>
+                  )}
                 </div>
 
-                {paymentQrImage && (
-                  <button
-                    type="button"
-                    onClick={() => setPaymentQrImage('')}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-red-700 bg-white border border-red-300 rounded hover:bg-red-50 cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    Remove QR Code
-                  </button>
-                )}
-              </div>
+                <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+                  {paymentQrImage && (
+                    <div className="p-2 bg-white border border-neutral-300 rounded w-fit shrink-0">
+                      <img
+                        src={paymentQrImage}
+                        alt="Uploaded Payment QR"
+                        className="w-28 h-28 object-contain"
+                      />
+                    </div>
+                  )}
 
-              <div className="flex flex-col sm:flex-row sm:items-center gap-4">
-                {paymentQrImage && (
-                  <div className="p-2 bg-white border border-neutral-300 rounded w-fit shrink-0">
-                    <img
-                      src={paymentQrImage}
-                      alt="Uploaded Payment QR"
-                      className="w-28 h-28 object-contain"
+                  <label className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-[#1a7a3a] bg-white border border-dashed border-[#1a7a3a] rounded cursor-pointer hover:bg-[#f4fbf6] w-fit">
+                    <Upload className="w-4 h-4" />
+                    <span>
+                      {paymentQrImage
+                        ? 'Replace Payment QR Code'
+                        : 'Upload Payment QR Code (PNG / JPG)'}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      onChange={handlePaymentQrUpload}
+                      className="hidden"
                     />
-                  </div>
-                )}
-
-                <label className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-[#1a7a3a] bg-white border border-dashed border-[#1a7a3a] rounded cursor-pointer hover:bg-[#f4fbf6] w-fit">
-                  <Upload className="w-4 h-4" />
-                  <span>{paymentQrImage ? 'Replace Payment QR Code' : 'Upload Payment QR Code (PNG / JPG)'}</span>
-                  <input
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp"
-                    onChange={handlePaymentQrUpload}
-                    className="hidden"
-                  />
-                </label>
+                  </label>
+                </div>
               </div>
-            </div>
+            )}
 
             <div>
               <label className="block text-xs font-bold mb-1">

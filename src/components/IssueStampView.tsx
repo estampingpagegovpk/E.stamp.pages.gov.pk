@@ -13,7 +13,6 @@ import {
   Printer,
   Send,
   ShieldCheck,
-  Wallet,
 } from 'lucide-react';
 import { apiFetch } from '../api';
 import {
@@ -93,7 +92,6 @@ export function IssueStampView({
   vendor,
   emailOtpRequired = false,
   onVendorUpdated,
-  onGoToChallan,
 }: IssueStampViewProps) {
   const [step, setStep] = useState<IssueStep>(1);
 
@@ -171,7 +169,7 @@ export function IssueStampView({
 
     if (stockForDenom < 1) {
       setError(
-        `No Rs ${denomination}/- stamps available in your stock. Please create a Challan 32-A first.`,
+        `Insufficient stock for Rs ${denomination}/- stamp paper.`,
       );
       return;
     }
@@ -457,41 +455,6 @@ export function IssueStampView({
     <div className="space-y-4">
       <h1 className="text-center text-[22px] font-bold text-[#222]">Issue Stamps to Citizen</h1>
 
-      {/* Compact Stock Bar */}
-      <div className="bg-white border border-[#ddd] rounded p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
-          <span className="font-bold text-neutral-900">Available Stock:</span>
-          <span className="font-mono tabular-nums">
-            Rs 100:{' '}
-            <strong className={vendor.stock100 > 0 ? 'text-[#1a7a3a]' : 'text-red-700'}>
-              {vendor.stock100}
-            </strong>
-          </span>
-          <span className="text-neutral-300">|</span>
-          <span className="font-mono tabular-nums">
-            Rs 200:{' '}
-            <strong className={vendor.stock200 > 0 ? 'text-[#1a7a3a]' : 'text-red-700'}>
-              {vendor.stock200}
-            </strong>
-          </span>
-          <span className="text-neutral-300">|</span>
-          <span className="font-mono tabular-nums">
-            Rs 300:{' '}
-            <strong className={vendor.stock300 > 0 ? 'text-[#1a7a3a]' : 'text-red-700'}>
-              {vendor.stock300}
-            </strong>
-          </span>
-        </div>
-        <button
-          type="button"
-          onClick={onGoToChallan}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] transition-colors cursor-pointer shrink-0"
-        >
-          <Wallet className="w-3.5 h-3.5" />
-          Buy Stamps (Challan 32-A)
-        </button>
-      </div>
-
       {/* Main Issuance Card with Progress Bar */}
       <div className="bg-white border border-[#ddd] rounded p-5 sm:p-6 space-y-5">
         {/* Progress Indicator */}
@@ -767,9 +730,6 @@ export function IssueStampView({
                       </option>
                     ))}
                   </select>
-                  <p className="text-xs mt-1.5 text-neutral-600 tabular-nums">
-                    In stock for Rs {denomination}/-: <strong>{stockForDenom} stamps</strong>
-                  </p>
                 </div>
               </div>
 
@@ -806,28 +766,12 @@ export function IssueStampView({
               </div>
             </div>
 
-            {stockForDenom < 1 && (
-              <div className="p-3 bg-amber-50 border border-amber-300 rounded flex items-center justify-between gap-3 text-xs text-amber-950">
-                <span className="flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
-                  You have 0 stamps of Rs {denomination}/- left in stock.
-                </span>
-                <button
-                  type="button"
-                  onClick={onGoToChallan}
-                  className="px-3 py-1.5 font-bold text-white bg-amber-800 rounded hover:bg-amber-900 cursor-pointer shrink-0"
-                >
-                  Buy via Challan 32-A
-                </button>
-              </div>
-            )}
-
             {error && <p className="text-xs text-red-700 font-bold">{error}</p>}
 
             <div className="flex justify-end pt-2">
               <button
                 type="submit"
-                disabled={allocating || stockForDenom < 1}
+                disabled={allocating}
                 className="inline-flex items-center gap-2 px-6 py-2.5 text-sm font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] disabled:opacity-50 transition-colors cursor-pointer"
               >
                 {allocating ? 'Generating Serial...' : 'NEXT: Verify & Generate Serial'}

@@ -22,8 +22,8 @@ export function StampDocument({ stamp }: StampDocumentProps) {
         JsBarcode(barcodeRef.current, stamp.id, {
           format: 'CODE128',
           lineColor: '#000000',
-          width: 1.35,
-          height: 30,
+          width: 1.25,
+          height: 24,
           displayValue: false,
           margin: 0,
         });
@@ -36,7 +36,7 @@ export function StampDocument({ stamp }: StampDocumentProps) {
   useEffect(() => {
     let active = true;
     QRCode.toDataURL(verificationUrl, {
-      width: 220,
+      width: 180,
       margin: 1,
       errorCorrectionLevel: 'M',
       color: {
@@ -57,27 +57,27 @@ export function StampDocument({ stamp }: StampDocumentProps) {
   }, [verificationUrl]);
 
   return (
-    <div className="print-only-sheet relative bg-white text-black w-full max-w-[680px] mx-auto border border-neutral-300 shadow-xs px-5 sm:px-8 py-5 sm:py-6 flex flex-col justify-between">
+    <div className="print-only-sheet stamp-print-sheet relative bg-white text-black w-full max-w-[660px] mx-auto border border-neutral-300 shadow-xs px-4 sm:px-6 py-3.5 sm:py-4">
       {stamp.status === 'cancelled' && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center z-20">
-          <div className="border-4 border-red-600/80 text-red-600/80 font-bold text-3xl sm:text-4xl tracking-widest px-6 py-2.5 -rotate-12 uppercase bg-white/85">
+          <div className="border-4 border-red-600/80 text-red-600/80 font-bold text-2xl sm:text-3xl tracking-widest px-5 py-1.5 -rotate-12 uppercase bg-white/85">
             CANCELLED / VOID
           </div>
         </div>
       )}
 
-      <div>
-        <h1 className="text-center text-[19px] font-bold tracking-[0.06em] text-black mb-4">
+      <div className="print:max-w-[194mm]">
+        <h1 className="text-center text-[15px] print:text-[13px] font-bold tracking-[0.08em] text-black leading-none mb-2 print:mb-1.5">
           E-STAMP
         </h1>
 
-        <div className="flex flex-row items-start justify-between gap-4 pb-3.5 border-b border-neutral-200">
+        <div className="flex flex-row items-start justify-between gap-3 pb-2 print:pb-1.5 border-b border-neutral-300">
           <div className="flex-1 min-w-0">
-            <div className="mb-2 overflow-hidden">
-              <svg ref={barcodeRef} className="max-w-[230px] h-[30px]" />
+            <div className="mb-1 overflow-hidden">
+              <svg ref={barcodeRef} className="max-w-[205px] h-[24px] print:h-[22px]" />
             </div>
 
-            <div className="grid grid-cols-[64px_1fr] gap-x-1.5 gap-y-0.5 text-[12px] leading-[1.35] text-black">
+            <div className="grid grid-cols-[54px_1fr] gap-x-1.5 gap-y-[1px] text-[10.5px] print:text-[9.5px] leading-[1.28] text-black">
               <span className="text-neutral-700 font-medium">ID :</span>
               <span className="font-bold font-mono tracking-tight break-all">{stamp.id}</span>
 
@@ -94,20 +94,20 @@ export function StampDocument({ stamp }: StampDocumentProps) {
               <img
                 src={qrDataUrl}
                 alt={`QR Code for ${stamp.id}`}
-                className="w-[94px] h-[94px] object-contain border border-neutral-200"
+                className="w-[74px] h-[74px] print:w-[68px] print:h-[68px] object-contain border border-neutral-300"
               />
             ) : (
-              <div className="w-[94px] h-[94px] bg-neutral-100 flex items-center justify-center text-xs text-neutral-500">
+              <div className="w-[74px] h-[74px] bg-neutral-100 flex items-center justify-center text-[10px] text-neutral-500">
                 QR
               </div>
             )}
-            <span className="text-[10px] text-neutral-700 mt-1 text-center leading-tight">
+            <span className="text-[8.5px] print:text-[7.5px] text-neutral-700 mt-0.5 text-center leading-tight">
               Scan for online verification
             </span>
           </div>
         </div>
 
-        <div className="grid grid-cols-[122px_1fr] sm:grid-cols-[136px_1fr] gap-x-2 gap-y-[3.5px] text-[12px] leading-[1.38] text-black mt-3.5 mb-4">
+        <div className="grid grid-cols-[110px_1fr] gap-x-1.5 gap-y-[1.5px] text-[10px] print:text-[9px] leading-[1.26] text-black mt-2 print:mt-1.5 mb-2 print:mb-1.5">
           <span className="text-neutral-700 font-medium">Description :</span>
           <span className="text-neutral-900 font-medium">{stamp.description}</span>
 
@@ -141,19 +141,19 @@ export function StampDocument({ stamp }: StampDocumentProps) {
           <span className="text-neutral-900">{stamp.vendorInformation}</span>
         </div>
 
-        <div className="border-[1.25px] border-black px-3.5 py-2.5 text-center">
+        <div className="border border-black px-2.5 py-1 print:py-0.5 text-center">
           <p
             dir="rtl"
             lang="ur"
-            className="font-urdu text-[12px] sm:text-[13px] leading-[1.95] text-black"
+            className="font-urdu text-[10.5px] print:text-[9.5px] leading-[1.7] print:leading-[1.55] text-black"
           >
             نوٹ : یہ ٹرانزیکشن تاریخ اجرا سے سات دنوں تک کے لیے قابل استعمال ہے۔ ای اسٹامپ کی تصدیق بذریعہ ویب سائٹ، کیو آر کوڈ سے کی جا سکتی ہے۔
           </p>
         </div>
       </div>
 
-      <div className="no-print pt-4 mt-5 text-center text-[11px] text-neutral-400 border-t border-dashed border-neutral-200">
-        A4 Printable Stamp Paper Area — Lower section prints blank for document text
+      <div className="no-print pt-3 mt-3 text-center text-[11px] text-neutral-400 border-t border-dashed border-neutral-200">
+        A4 Print Placement: Prints tightly at the top corner — lower ~75% of the page stays blank for writing
       </div>
     </div>
   );

@@ -39,6 +39,7 @@ export interface PortalConfig {
   helpline: string;
   provincePrefix: string;
   paymentMode?: PaymentMode;
+  showAccountDetails?: boolean;
   bankName: string;
   accountTitle: string;
   accountNumber: string;

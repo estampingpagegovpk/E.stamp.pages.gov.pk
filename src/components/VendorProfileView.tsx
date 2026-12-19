@@ -97,8 +97,8 @@ export function VendorProfileView({
 
   return (
     <div className="max-w-2xl space-y-5">
-      <div className="bg-white border border-[#ddd] rounded p-5 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-200 pb-2.5">
+      <div className="bg-white border border-[#ddd] rounded p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-bold text-[#222]">
               Private Vendor ID — {vendor.vendorCode}
@@ -106,21 +106,6 @@ export function VendorProfileView({
             <p className="text-xs text-neutral-600 font-mono mt-0.5">
               CNIC: {vendor.cnic}
             </p>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-3 gap-3 text-xs font-mono tabular-nums">
-          <div className="bg-neutral-50 border border-neutral-200 rounded p-2.5">
-            <span className="text-neutral-500 block font-sans">Rs 100 Stock</span>
-            <strong className="text-sm text-neutral-900">{vendor.stock100}</strong>
-          </div>
-          <div className="bg-neutral-50 border border-neutral-200 rounded p-2.5">
-            <span className="text-neutral-500 block font-sans">Rs 200 Stock</span>
-            <strong className="text-sm text-neutral-900">{vendor.stock200}</strong>
-          </div>
-          <div className="bg-neutral-50 border border-neutral-200 rounded p-2.5">
-            <span className="text-neutral-500 block font-sans">Rs 300 Stock</span>
-            <strong className="text-sm text-neutral-900">{vendor.stock300}</strong>
           </div>
         </div>
       </div>

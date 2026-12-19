@@ -43,20 +43,21 @@ const DEFAULT_CONFIG = {
   helpline: '(042) 111-22-22-77 (Monday to Saturday 9:00 AM - 5:00 PM)',
   provincePrefix: 'PB',
   paymentMode: 'normal' as 'normal' | 'card',
-  bankName: 'JazzCash / Easypaisa / Meezan Bank',
-  accountTitle: 'e-Stamping Treasury Account',
-  accountNumber: '0300-0000000',
-  iban: 'PK00MEZN0000000000000000',
+  showAccountDetails: false,
+  bankName: '',
+  accountTitle: '',
+  accountNumber: '',
+  iban: '',
   cardPaymentTitle: 'Online Debit / Credit Card Checkout',
   cardCheckoutUrl: '',
   cardPrivateNote: '',
   paymentQrImage: '',
   howToPaySteps:
-    '1. Select the number of Rs 100, Rs 200, and Rs 300 stamps you need to calculate your Total Payable amount.\n2. Click "Pay with Debit / Credit Card" (or use the merchant card checkout link provided) and complete payment for the exact Total Payable amount.\n3. Note down the Payment Reference / Auth ID from your card payment receipt.\n4. Enter your Cardholder Name / Last 4 Digits and Reference ID (or upload your receipt screenshot), then submit Challan 32-A for verification.',
+    '1. Select the number of Rs 100, Rs 200, and Rs 300 stamps you need to calculate your Total Payable amount.\n2. Click "Pay with Debit / Credit Card" (or use the merchant card checkout link provided) and complete payment for the exact Total Payable amount.\n3. Note down the Payment Reference / Auth ID from your card payment receipt.\n4. Enter your Reference ID or upload your receipt screenshot, then submit Challan 32-A for verification.',
   approvalNotice:
     'Your payment submission goes under review (up to 2 working days / 48 hours). Your requested stamp stock (Rs 100 / 200 / 300) will be credited once review is complete.',
   instructions:
-    'Private ID Rate Schedule: Check current rates shown on the Challan 32-A table. Send the exact Total Payable amount, then enter your TID and/or upload your payment slip.',
+    'Scan the QR code printed above to pay the exact Total Payable amount, then upload the payment slip to submit Challan 32-A for verification.',
   contactEmail: 'estamp-support@vendor-portal.pk',
   requireStampEmailOtp: true,
   rate100: 50,
@@ -105,6 +106,7 @@ function redactConfigForPublic(cfg: typeof DEFAULT_CONFIG, includePaymentForVend
   if (!includePaymentForVendor) {
     return {
       ...rest,
+      showAccountDetails: false,
       bankName: '',
       accountTitle: '',
       accountNumber: '',
@@ -113,16 +115,20 @@ function redactConfigForPublic(cfg: typeof DEFAULT_CONFIG, includePaymentForVend
       paymentQrImage: '',
     };
   }
-  if (cfg.paymentMode === 'card') {
+  if (cfg.paymentMode === 'card' || !cfg.showAccountDetails) {
     return {
       ...rest,
+      showAccountDetails: false,
       bankName: '',
       accountTitle: '',
       accountNumber: '',
       iban: '',
     };
   }
-  return rest;
+  return {
+    ...rest,
+    showAccountDetails: true,
+  };
 }
 
 function normalizeId(raw: string): string {
@@ -2031,7 +2037,8 @@ async function buildApiApp(): Promise<express.Express> {
       const isCardMode = cfg.paymentMode === 'card';
       const paymentMethod = isCardMode
         ? 'Card Payment (Online Checkout)'
-        : String(req.body?.paymentMethod || 'JazzCash').trim().slice(0, 50);
+        : String(req.body?.paymentMethod || 'Scan to Pay (QR Code)').trim().slice(0, 50) ||
+          'Scan to Pay (QR Code)';
       const transactionId = String(req.body?.transactionId || '').trim().slice(0, 80);
       const senderAccount = String(req.body?.senderAccount || '').trim().slice(0, 50);
       const noteInput = req.body?.note !== undefined ? String(req.body.note).trim().slice(0, 300) : undefined;
@@ -2047,19 +2054,12 @@ async function buildApiApp(): Promise<express.Express> {
       if (!transactionId && !slipImage) {
         res.status(400).json({
           error: isCardMode
-            ? 'Please enter your Card Payment Reference / Auth ID or upload your payment receipt.'
-            : 'Please enter your Transaction ID (TID) or upload a payment slip image.',
+            ? 'Please upload your payment receipt or enter your Payment Reference / Auth ID.'
+            : 'Please upload the payment slip or enter a Transaction ID / Reference No.',
         });
         return;
       }
-      if (senderAccount.length < 3) {
-        res.status(400).json({
-          error: isCardMode
-            ? 'Please enter Cardholder Name or Last 4 Digits.'
-            : 'Please enter your sender mobile or account number.',
-        });
-        return;
-      }
+      const normalizedSenderAccount = senderAccount || (isCardMode ? 'CARD-ONLINE' : 'QR-PAY');
 
       const vendorUid = req.session.uid;
       const outcome = await db.transaction(async (tx) => {
@@ -2086,7 +2086,7 @@ async function buildApiApp(): Promise<express.Express> {
           [
             paymentMethod,
             transactionId || 'SLIP-UPLOADED',
-            senderAccount,
+            normalizedSenderAccount,
             slipImage,
             nextNote,
             now,
@@ -3100,6 +3100,7 @@ async function buildApiApp(): Promise<express.Express> {
             .toUpperCase()
             .slice(0, 10) || 'PB',
         paymentMode,
+        showAccountDetails: Boolean(req.body?.showAccountDetails),
         bankName: String(req.body?.bankName ?? current.bankName).trim().slice(0, 80),
         accountTitle: String(req.body?.accountTitle ?? current.accountTitle).trim().slice(0, 100),
         accountNumber: String(req.body?.accountNumber ?? current.accountNumber).trim().slice(0, 50),
