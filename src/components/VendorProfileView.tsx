@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Mail, Save, ShieldCheck } from 'lucide-react';
+import { Lock, Mail, Save, ShieldCheck } from 'lucide-react';
 import { apiFetch } from '../api';
 import { CITY_CODES, Language, VendorProfile } from '../types';
 
@@ -14,11 +14,7 @@ export function VendorProfileView({
   lang,
   onUpdated,
 }: VendorProfileViewProps) {
-  const [name, setName] = useState(vendor.name);
-  const [phone, setPhone] = useState(vendor.phone);
   const [email, setEmail] = useState(vendor.email || '');
-  const [cityCode, setCityCode] = useState(vendor.cityCode);
-  const [officeLocation, setOfficeLocation] = useState(vendor.officeLocation);
   const [newPassword, setNewPassword] = useState('');
   const [profileOtp, setProfileOtp] = useState('');
   const [otpSending, setOtpSending] = useState(false);
@@ -28,6 +24,9 @@ export function VendorProfileView({
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
 
+  const cityLabel =
+    CITY_CODES.find((c) => c.code === vendor.cityCode)?.label || vendor.cityCode;
+
   const handleSendProfileOtp = async () => {
     setOtpErr('');
     setOtpSentInfo('');
@@ -35,7 +34,7 @@ export function VendorProfileView({
     setMsg('');
     setOtpSending(true);
     try {
-      const res = await apiFetch<{ ok: boolean; sentTo: string; fromEmail?: string }>(
+      const res = await apiFetch<{ ok: boolean; sentTo: string }>(
         '/api/vendor/profile/send-otp',
         {
           method: 'POST',
@@ -43,10 +42,10 @@ export function VendorProfileView({
         },
       );
       setOtpSentInfo(
-        `6-digit OTP sent to ${res.sentTo}${res.fromEmail ? ` (via ${res.fromEmail})` : ''}. Valid for 10 minutes.`,
+        `6-digit OTP has been sent to ${res.sentTo}. Valid for 10 minutes.`,
       );
     } catch (error) {
-      setOtpErr(error instanceof Error ? error.message : 'Failed to send Gmail OTP.');
+      setOtpErr(error instanceof Error ? error.message : 'Failed to send verification OTP.');
     } finally {
       setOtpSending(false);
     }
@@ -56,37 +55,47 @@ export function VendorProfileView({
     e.preventDefault();
     setMsg('');
     setErr('');
+
+    const trimmedEmail = email.trim().toLowerCase();
+    const hasEmailChange = Boolean(
+      trimmedEmail && trimmedEmail !== (vendor.email || '').trim().toLowerCase(),
+    );
+    const hasPasswordChange = Boolean(newPassword);
+
+    if (!hasEmailChange && !hasPasswordChange) {
+      setErr('Enter a new email address or a new password to update.');
+      return;
+    }
+
     const otpDigits = profileOtp.replace(/\D/g, '');
     if (otpDigits.length !== 6) {
-      setErr('Please send and enter the 6-digit Gmail OTP before saving changes.');
+      setErr('Please send and enter the 6-digit OTP code sent to your current email.');
       return;
     }
 
     setSaving(true);
     try {
-      const passwordWasChanged = Boolean(newPassword);
       const res = await apiFetch<{ vendor: VendorProfile }>('/api/vendor/profile', {
         method: 'PUT',
         body: JSON.stringify({
-          name: name.trim(),
-          phone: phone.trim(),
-          email: email.trim(),
-          cityCode,
-          officeLocation: officeLocation.trim(),
+          email: trimmedEmail,
           newPassword: newPassword || undefined,
           profileOtp: otpDigits,
         }),
       });
       onUpdated(res.vendor);
+      setEmail(res.vendor.email || '');
       setNewPassword('');
       setProfileOtp('');
       setOtpSentInfo('');
       setMsg(
         lang === 'ur'
-          ? 'پروفائل محفوظ ہوگیا۔'
-          : passwordWasChanged
-          ? 'Profile & password updated via Gmail OTP. Next time you sign in, enter your new password to update saved login.'
-          : 'Profile settings updated & verified via Gmail OTP.',
+          ? 'ای میل / پاس ورڈ محفوظ ہوگیا۔'
+          : hasPasswordChange && hasEmailChange
+          ? 'Registered email and password updated successfully.'
+          : hasPasswordChange
+          ? 'Password updated successfully. Use your new password next time you sign in.'
+          : 'Registered email updated successfully.',
       );
     } catch (error) {
       setErr(error instanceof Error ? error.message : 'Save failed.');
@@ -113,65 +122,86 @@ export function VendorProfileView({
       <div className="bg-white border border-[#ddd] rounded p-6 space-y-4">
         <div className="border-b border-neutral-200 pb-3">
           <h2 className="text-base font-bold text-[#222]">
-            Update Profile &amp; Password
+            Email &amp; Password Security
           </h2>
           <p className="text-xs text-neutral-600 mt-0.5">
-            Gmail OTP verification is mandatory for any profile update or password change.
+            Personal identity details are permanently locked. You may update only your registered
+            email or password using a single OTP sent to your current email.
           </p>
         </div>
 
         <form onSubmit={handleSave} className="space-y-4">
-          <div>
-            <label className="block text-xs font-bold text-neutral-700 mb-1">
-              Vendor Full Name (Printed on Stamp)
-            </label>
-            <input
-              type="text"
-              required
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="Enter vendor full name"
-              className="w-full px-3 py-2 text-sm border border-[#ccc] rounded focus:outline-none focus:border-[#1a7a3a]"
-            />
+          <div className="bg-neutral-50 border border-neutral-200 rounded p-4 space-y-3">
+            <div className="flex items-center gap-1.5 text-xs font-bold text-neutral-700">
+              <Lock className="w-3.5 h-3.5 text-neutral-500" />
+              Locked Vendor Identity Details (Read-Only)
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] font-semibold text-neutral-600 mb-1">
+                  Vendor Full Name
+                </label>
+                <input
+                  type="text"
+                  readOnly
+                  disabled
+                  value={vendor.name}
+                  className="w-full px-3 py-2 text-sm font-semibold text-neutral-800 bg-neutral-100 border border-neutral-300 rounded cursor-not-allowed"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-neutral-600 mb-1">
+                  Mobile Phone Number
+                </label>
+                <input
+                  type="text"
+                  readOnly
+                  disabled
+                  value={vendor.phone}
+                  className="w-full px-3 py-2 text-sm font-mono text-neutral-800 bg-neutral-100 border border-neutral-300 rounded cursor-not-allowed"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-neutral-600 mb-1">
+                  City Code
+                </label>
+                <input
+                  type="text"
+                  readOnly
+                  disabled
+                  value={cityLabel}
+                  className="w-full px-3 py-2 text-sm text-neutral-800 bg-neutral-100 border border-neutral-300 rounded cursor-not-allowed"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-neutral-600 mb-1">
+                  Office / Tehsil Location
+                </label>
+                <input
+                  type="text"
+                  readOnly
+                  disabled
+                  value={vendor.officeLocation}
+                  className="w-full px-3 py-2 text-sm text-neutral-800 bg-neutral-100 border border-neutral-300 rounded cursor-not-allowed"
+                />
+              </div>
+            </div>
+
+            <p className="text-[11px] font-semibold text-amber-800">
+              {lang === 'ur'
+                ? 'وینڈر کا نام، موبائل نمبر، سٹی کوڈ اور آفس لوکیشن رجسٹریشن کے بعد تبدیل نہیں کیے جا سکتے۔'
+                : 'Name, phone number, city code, and office location are permanent and cannot be changed after registration.'}
+            </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-bold text-neutral-700 mb-1">
-                Mobile Phone Number
-              </label>
-              <input
-                type="tel"
-                required
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="03**-*******"
-                className="w-full px-3 py-2 text-sm font-mono border border-[#ccc] rounded focus:outline-none focus:border-[#1a7a3a]"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-neutral-700 mb-1">
-                City Code
-              </label>
-              <select
-                value={cityCode}
-                onChange={(e) => setCityCode(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-[#ccc] rounded bg-white focus:outline-none focus:border-[#1a7a3a]"
-              >
-                {CITY_CODES.map((c) => (
-                  <option key={c.code} value={c.code}>
-                    {c.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-bold text-neutral-700 mb-1">
-                Gmail / Email Address (For OTP &amp; Alerts)
+                Registered Email Address
               </label>
               <input
                 type="email"
@@ -185,44 +215,30 @@ export function VendorProfileView({
 
             <div>
               <label className="block text-xs font-bold text-neutral-700 mb-1">
-                Office / Tehsil Location
+                New Password (Optional)
               </label>
               <input
-                type="text"
-                required
-                value={officeLocation}
-                onChange={(e) => setOfficeLocation(e.target.value)}
-                placeholder="Enter office / tehsil location"
+                type="password"
+                minLength={6}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="Leave blank to keep current"
                 className="w-full px-3 py-2 text-sm border border-[#ccc] rounded focus:outline-none focus:border-[#1a7a3a]"
               />
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-bold text-neutral-700 mb-1">
-              Change Password (Leave blank to keep current password)
-            </label>
-            <input
-              type="password"
-              minLength={6}
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              placeholder="Enter new password (min 6 characters)"
-              className="w-full px-3 py-2 text-sm border border-[#ccc] rounded focus:outline-none focus:border-[#1a7a3a]"
-            />
-          </div>
-
-          {/* Mandatory Gmail OTP Verification */}
+          {/* Mandatory Single OTP Verification (sent to old registered email) */}
           <div className="bg-emerald-50 border border-emerald-300 rounded p-4 space-y-3">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="flex items-start gap-2">
                 <ShieldCheck className="w-4 h-4 text-[#1a7a3a] shrink-0 mt-0.5" />
                 <div>
                   <h3 className="text-xs font-bold text-[#14532d]">
-                    Mandatory Gmail OTP Verification *
+                    Email OTP Verification *
                   </h3>
                   <p className="text-[11px] text-neutral-700 mt-0.5">
-                    OTP will be sent to your registered Gmail:{' '}
+                    One-time code will be sent to your current registered email:{' '}
                     <strong className="font-mono">{vendor.email || 'Not set'}</strong>
                   </p>
                 </div>

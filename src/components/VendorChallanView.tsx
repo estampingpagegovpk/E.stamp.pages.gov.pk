@@ -18,6 +18,7 @@ import {
 import { apiFetch } from '../api';
 import { COPY } from '../i18n';
 import {
+  CHALLAN_PACK_OPTIONS,
   CHALLAN_RATES,
   ChallanRequest,
   Language,
@@ -84,7 +85,8 @@ export function VendorChallanView({
 
   // Payment submission state (used ONLY after Challan 32-A is generated)
   const isCardMode = config.paymentMode === 'card';
-  const hasQr = Boolean(config.paymentQrImage && config.paymentQrImage.trim());
+  const effectiveQr = (activeChallan?.paymentQrForAmount || config.paymentQrImage || '').trim();
+  const hasQr = Boolean(effectiveQr);
   const hasOptionalBankFields = Boolean(
     config.showAccountDetails &&
       !isCardMode &&
@@ -467,7 +469,7 @@ export function VendorChallanView({
                     {hasQr ? (
                       <div className="p-2.5 bg-white border-2 border-[#1a7a3a] rounded shadow-xs">
                         <img
-                          src={config.paymentQrImage}
+                          src={effectiveQr}
                           alt="Scan to Pay QR Code"
                           className="w-44 h-44 object-contain"
                         />
@@ -674,182 +676,181 @@ export function VendorChallanView({
 
           {mode === 'create' && (
             <div className="max-w-3xl mx-auto space-y-5">
-              {/* Pre-Generation Builder — ZERO Payment Destination Details Shown Before Generation */}
-              <div className="bg-white border border-neutral-200 rounded-md p-5 sm:p-6">
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-                  <h2 className="text-base font-bold text-neutral-900">
-                    Select Stamp Quantities (Rs 100, 200 &amp; 300)
-                  </h2>
-                  <span className="text-[11px] font-semibold text-neutral-500">
-                    Current Private ID Rates Applied
-                  </span>
-                </div>
-                <p className="text-xs text-neutral-600 mb-3">
-                  Select the stamps you need and generate Challan Form 32-A. Payment details and
-                  printable slip will be provided on your generated Challan 32-A.
-                </p>
-
-                <div className="mb-4 px-3.5 py-2.5 bg-neutral-50 border border-neutral-200 rounded flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs">
-                  <span className="font-bold text-neutral-800">Current Balance in Private ID:</span>
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums">
-                    <span>
-                      Rs 100: <strong className={vendor.stock100 > 0 ? 'text-[#1a7a3a]' : 'text-red-700'}>{vendor.stock100}</strong>
-                    </span>
-                    <span className="text-neutral-300">|</span>
-                    <span>
-                      Rs 200: <strong className={vendor.stock200 > 0 ? 'text-[#1a7a3a]' : 'text-red-700'}>{vendor.stock200}</strong>
-                    </span>
-                    <span className="text-neutral-300">|</span>
-                    <span>
-                      Rs 300: <strong className={vendor.stock300 > 0 ? 'text-[#1a7a3a]' : 'text-red-700'}>{vendor.stock300}</strong>
+              {/* Pre-Generation Official Pack Builder — ZERO Payment Destination Details Shown Before Generation */}
+              <div className="bg-white border-2 border-[#1a7a3a]/25 rounded-md overflow-hidden shadow-xs">
+                <div className="bg-gradient-to-r from-[#145c2c] via-[#1a7a3a] to-[#1f8a42] text-white px-5 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-emerald-100">
+                      Official E-Stamp Requisition · Form 32-A
+                    </p>
+                    <h2 className="text-base sm:text-lg font-extrabold tracking-tight mt-0.5">
+                      Select Stamp Packs (Rs 100, 200 &amp; 300)
+                    </h2>
+                  </div>
+                  <div className="text-right">
+                    <span className="inline-block px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider bg-white/15 border border-white/25 rounded">
+                      Standard Authorized Packs
                     </span>
                   </div>
                 </div>
 
-                <form onSubmit={handleGenerateChallan} className="space-y-4">
-                  <div className="overflow-x-auto border border-neutral-200 rounded">
-                    <table className="w-full text-sm border-collapse">
-                      <thead>
-                        <tr className="bg-[#1a7a3a] text-white text-xs">
-                          <th className="py-2.5 px-3 text-left">Stamp Denomination</th>
-                          <th className="py-2.5 px-3 text-right">Rate</th>
-                          <th className="py-2.5 px-3 text-center">Quantity Needed</th>
-                          <th className="py-2.5 px-3 text-right">Payable (PKR)</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-neutral-200">
-                        <tr>
-                          <td className="py-2.5 px-3 font-semibold text-neutral-900">
-                            Rs 100/- Stamp
-                          </td>
-                          <td className="py-2.5 px-3 text-right font-mono text-xs text-neutral-600 tabular-nums">
-                            Rs {rate100}
-                          </td>
-                          <td className="py-2.5 px-3">
-                            <div className="flex items-center justify-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => setQty100((q) => Math.max(0, q - 1))}
-                                className="w-7 h-7 bg-neutral-100 border border-neutral-300 rounded font-bold cursor-pointer"
-                              >
-                                -
-                              </button>
-                              <input
-                                type="number"
-                                min={0}
-                                max={500}
-                                value={qty100}
-                                onChange={(e) =>
-                                  setQty100(Math.max(0, Math.min(500, Number(e.target.value) || 0)))
-                                }
-                                className="w-16 text-center py-1 text-sm font-mono font-bold border border-neutral-300 rounded tabular-nums"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => setQty100((q) => Math.min(500, q + 1))}
-                                className="w-7 h-7 bg-neutral-100 border border-neutral-300 rounded font-bold cursor-pointer"
-                              >
-                                +
-                              </button>
-                            </div>
-                          </td>
-                          <td className="py-2.5 px-3 text-right font-mono font-bold tabular-nums">
-                            Rs {sub100.toLocaleString()}/-
-                          </td>
-                        </tr>
+                <div className="p-5 sm:p-6">
+                  <p className="text-xs text-neutral-600 mb-3">
+                    Choose an authorized pack quantity (<strong>1, 5, 7, 15, 20, or 50</strong>) for
+                    one or more denominations to generate your official Challan Form 32-A. Payment
+                    QR code is displayed only on the generated Challan slip.
+                  </p>
 
-                        <tr>
-                          <td className="py-2.5 px-3 font-semibold text-neutral-900">
-                            Rs 200/- Stamp
-                          </td>
-                          <td className="py-2.5 px-3 text-right font-mono text-xs text-neutral-600 tabular-nums">
-                            Rs {rate200}
-                          </td>
-                          <td className="py-2.5 px-3">
-                            <div className="flex items-center justify-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => setQty200((q) => Math.max(0, q - 1))}
-                                className="w-7 h-7 bg-neutral-100 border border-neutral-300 rounded font-bold cursor-pointer"
-                              >
-                                -
-                              </button>
-                              <input
-                                type="number"
-                                min={0}
-                                max={500}
-                                value={qty200}
-                                onChange={(e) =>
-                                  setQty200(Math.max(0, Math.min(500, Number(e.target.value) || 0)))
-                                }
-                                className="w-16 text-center py-1 text-sm font-mono font-bold border border-neutral-300 rounded tabular-nums"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => setQty200((q) => Math.min(500, q + 1))}
-                                className="w-7 h-7 bg-neutral-100 border border-neutral-300 rounded font-bold cursor-pointer"
-                              >
-                                +
-                              </button>
-                            </div>
-                          </td>
-                          <td className="py-2.5 px-3 text-right font-mono font-bold tabular-nums">
-                            Rs {sub200.toLocaleString()}/-
-                          </td>
-                        </tr>
-
-                        <tr>
-                          <td className="py-2.5 px-3 font-semibold text-neutral-900">
-                            Rs 300/- Stamp
-                          </td>
-                          <td className="py-2.5 px-3 text-right font-mono text-xs text-neutral-600 tabular-nums">
-                            Rs {rate300}
-                          </td>
-                          <td className="py-2.5 px-3">
-                            <div className="flex items-center justify-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => setQty300((q) => Math.max(0, q - 1))}
-                                className="w-7 h-7 bg-neutral-100 border border-neutral-300 rounded font-bold cursor-pointer"
-                              >
-                                -
-                              </button>
-                              <input
-                                type="number"
-                                min={0}
-                                max={500}
-                                value={qty300}
-                                onChange={(e) =>
-                                  setQty300(Math.max(0, Math.min(500, Number(e.target.value) || 0)))
-                                }
-                                className="w-16 text-center py-1 text-sm font-mono font-bold border border-neutral-300 rounded tabular-nums"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => setQty300((q) => Math.min(500, q + 1))}
-                                className="w-7 h-7 bg-neutral-100 border border-neutral-300 rounded font-bold cursor-pointer"
-                              >
-                                +
-                              </button>
-                            </div>
-                          </td>
-                          <td className="py-2.5 px-3 text-right font-mono font-bold tabular-nums">
-                            Rs {sub300.toLocaleString()}/-
-                          </td>
-                        </tr>
-
-                        <tr className="bg-neutral-50">
-                          <td className="py-3 px-3 font-bold text-neutral-900" colSpan={2}>
-                            Total Payable ({totalStamps} Stamps)
-                          </td>
-                          <td />
-                          <td className="py-3 px-3 text-right font-mono text-base font-bold text-[#1a7a3a] tabular-nums">
-                            Rs {totalPayable.toLocaleString()}/-
-                          </td>
-                        </tr>
-                      </tbody>
-                    </table>
+                  <div className="mb-5 px-3.5 py-2.5 bg-[#f7faf7] border border-[#cde3cd] rounded flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs">
+                    <span className="font-bold text-neutral-800">Current Balance in Private ID:</span>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums">
+                      <span>
+                        Rs 100:{' '}
+                        <strong className={vendor.stock100 > 0 ? 'text-[#1a7a3a]' : 'text-red-700'}>
+                          {vendor.stock100}
+                        </strong>
+                      </span>
+                      <span className="text-neutral-300">|</span>
+                      <span>
+                        Rs 200:{' '}
+                        <strong className={vendor.stock200 > 0 ? 'text-[#1a7a3a]' : 'text-red-700'}>
+                          {vendor.stock200}
+                        </strong>
+                      </span>
+                      <span className="text-neutral-300">|</span>
+                      <span>
+                        Rs 300:{' '}
+                        <strong className={vendor.stock300 > 0 ? 'text-[#1a7a3a]' : 'text-red-700'}>
+                          {vendor.stock300}
+                        </strong>
+                      </span>
+                    </div>
                   </div>
+
+                  <form onSubmit={handleGenerateChallan} className="space-y-4">
+                    {(
+                      [
+                        {
+                          denom: 100,
+                          label: 'Rs 100/- E-Stamp Paper',
+                          rate: rate100,
+                          qty: qty100,
+                          setQty: setQty100,
+                          sub: sub100,
+                        },
+                        {
+                          denom: 200,
+                          label: 'Rs 200/- E-Stamp Paper',
+                          rate: rate200,
+                          qty: qty200,
+                          setQty: setQty200,
+                          sub: sub200,
+                        },
+                        {
+                          denom: 300,
+                          label: 'Rs 300/- E-Stamp Paper',
+                          rate: rate300,
+                          qty: qty300,
+                          setQty: setQty300,
+                          sub: sub300,
+                        },
+                      ] as const
+                    ).map((item) => {
+                      const active = item.qty > 0;
+                      return (
+                        <div
+                          key={item.denom}
+                          className={`rounded-md border p-4 transition-colors ${
+                            active
+                              ? 'border-[#1a7a3a] bg-[#f4fbf6]'
+                              : 'border-neutral-200 bg-white hover:border-neutral-300'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                            <div>
+                              <h3 className="text-sm font-extrabold text-neutral-900">
+                                {item.label}
+                              </h3>
+                              <p className="text-[11px] font-mono text-neutral-600 tabular-nums">
+                                Unit Rate: <strong>Rs {item.rate}/-</strong> per stamp
+                                {active && (
+                                  <span className="ml-2 text-[#1a7a3a] font-semibold">
+                                    · Face Value: Rs {(item.qty * item.denom).toLocaleString()}/-
+                                  </span>
+                                )}
+                              </p>
+                            </div>
+                            <div className="text-right font-mono tabular-nums">
+                              <span className="block text-[10px] uppercase tracking-wider text-neutral-500">
+                                Pack Payable
+                              </span>
+                              <strong
+                                className={`text-sm sm:text-base font-extrabold ${
+                                  active ? 'text-[#1a7a3a]' : 'text-neutral-400'
+                                }`}
+                              >
+                                Rs {item.sub.toLocaleString()}/-
+                              </strong>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-4 sm:grid-cols-7 gap-2">
+                            {CHALLAN_PACK_OPTIONS.map((packQty) => {
+                              const selected = item.qty === packQty;
+                              return (
+                                <button
+                                  key={packQty}
+                                  type="button"
+                                  onClick={() => item.setQty(packQty)}
+                                  className={`py-2 px-1 rounded border text-center transition-all cursor-pointer ${
+                                    selected
+                                      ? 'bg-[#1a7a3a] text-white border-[#145c2c] shadow-xs'
+                                      : packQty === 0
+                                      ? 'bg-neutral-50 text-neutral-500 border-neutral-200 hover:bg-neutral-100'
+                                      : 'bg-white text-neutral-800 border-neutral-300 hover:border-[#1a7a3a] hover:text-[#1a7a3a]'
+                                  }`}
+                                >
+                                  <span className="block font-mono text-sm font-extrabold leading-none">
+                                    {packQty === 0 ? 'None' : packQty}
+                                  </span>
+                                  {packQty > 0 && (
+                                    <span
+                                      className={`block font-mono text-[10px] mt-1 leading-none tabular-nums ${
+                                        selected ? 'text-emerald-100' : 'text-neutral-500'
+                                      }`}
+                                    >
+                                      Rs {(packQty * item.rate).toLocaleString()}
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })}
+
+                    <div className="bg-[#f7faf7] border-2 border-[#1a7a3a]/30 rounded-md px-4 py-3.5 flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="block text-[10px] font-bold uppercase tracking-wider text-neutral-500">
+                          Requisition Summary
+                        </span>
+                        <span className="text-xs sm:text-sm font-bold text-neutral-900">
+                          {totalStamps} Total Stamp{totalStamps === 1 ? '' : 's'}{' '}
+                          <span className="font-mono font-normal text-neutral-600">
+                            (100×{qty100} · 200×{qty200} · 300×{qty300})
+                          </span>
+                        </span>
+                      </div>
+                      <div className="text-right font-mono tabular-nums">
+                        <span className="block text-[10px] uppercase tracking-wider text-neutral-500">
+                          Total Challan Payable
+                        </span>
+                        <strong className="text-lg font-extrabold text-[#1a7a3a]">
+                          Rs {totalPayable.toLocaleString()}/-
+                        </strong>
+                      </div>
+                    </div>
 
                   <div>
                     <label className="block text-xs font-semibold text-neutral-700 mb-1">
@@ -876,7 +877,8 @@ export function VendorChallanView({
                       ? 'Generating Challan 32-A...'
                       : `Generate Challan 32-A (Rs ${totalPayable.toLocaleString()}/-)`}
                   </button>
-                </form>
+                  </form>
+                </div>
               </div>
 
               {/* Unpaid / Saved Pending Challans List (without disclosing any policy limits) */}

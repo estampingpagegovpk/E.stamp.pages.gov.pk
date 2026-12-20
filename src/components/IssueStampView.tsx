@@ -45,7 +45,9 @@ export function IssueStampView({
   const [agentPhone, setAgentPhone] = useState('');
   const [applicantName, setApplicantName] = useState('');
   const [applicantCnic, setApplicantCnic] = useState('');
-  const [relationType, setRelationType] = useState<'S/O' | 'D/O' | 'W/O' | 'F/O' | 'Guardian'>('S/O');
+  const [relationType, setRelationType] = useState<
+    'S/O' | 'D/O' | 'W/O' | 'F/O' | 'Guardian' | 'Representative From'
+  >('S/O');
   const [relationName, setRelationName] = useState('');
   const [applicantContact, setApplicantContact] = useState('');
   const [applicantEmail, setApplicantEmail] = useState('');
@@ -138,6 +140,12 @@ export function IssueStampView({
       return;
     }
 
+    const cleanEmail = applicantEmail.trim();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setError('Please enter a valid Email for OTP Verification.');
+      return;
+    }
+
     if (description.length < 3) {
       setError('Please enter a valid stamp purpose.');
       return;
@@ -193,25 +201,26 @@ export function IssueStampView({
   const handleSendEmailOtp = async () => {
     setError('');
     setOtpSentMsg('');
+    const cleanEmail = applicantEmail.trim();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setError('Please enter a valid Email for OTP Verification in Step 1 first.');
+      return;
+    }
     setOtpSending(true);
     try {
-      const res = await apiFetch<{ ok: boolean; sentTo: string; fromEmail: string }>(
-        '/api/vendor/stamps/send-otp',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            amount: denomination,
-            applicantName,
-            applicantCnic,
-          }),
-        },
-      );
-      setOtpSentMsg(
-        `6-digit OTP code sent to ${res.sentTo}${res.fromEmail ? ` (via ${res.fromEmail})` : ''}.`,
-      );
+      await apiFetch<{ ok: boolean }>('/api/vendor/stamps/send-otp', {
+        method: 'POST',
+        body: JSON.stringify({
+          amount: denomination,
+          applicantEmail: cleanEmail,
+          applicantName,
+          applicantCnic,
+        }),
+      });
+      setOtpSentMsg('6-digit OTP has been sent to the entered email address.');
       setOtpCooldown(25);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not send OTP to your Gmail.');
+      setError(err instanceof Error ? err.message : 'Could not send OTP to the entered email.');
     } finally {
       setOtpSending(false);
     }
@@ -235,7 +244,7 @@ export function IssueStampView({
     }
 
     if (emailOtpRequired && emailOtp.replace(/\D/g, '').length !== 6) {
-      setError('Please click "Send OTP Code to Gmail" and enter the 6-digit verification code.');
+      setError('Please click "Send OTP to Email" and enter the 6-digit verification code.');
       return;
     }
 
@@ -511,7 +520,13 @@ export function IssueStampView({
                     value={relationType}
                     onChange={(e) =>
                       setRelationType(
-                        e.target.value as 'S/O' | 'D/O' | 'W/O' | 'F/O' | 'Guardian',
+                        e.target.value as
+                          | 'S/O'
+                          | 'D/O'
+                          | 'W/O'
+                          | 'F/O'
+                          | 'Guardian'
+                          | 'Representative From',
                       )
                     }
                     className="w-full px-3 py-2 text-sm border border-[#ccc] rounded bg-white focus:outline-none focus:border-[#1a7a3a]"
@@ -521,19 +536,26 @@ export function IssueStampView({
                     <option value="W/O">W/O</option>
                     <option value="F/O">F/O</option>
                     <option value="Guardian">Guardian</option>
+                    <option value="Representative From">Representative From (Company / Org)</option>
                   </select>
                 </div>
 
                 <div>
                   <label className="block text-xs font-semibold text-neutral-800 mb-1">
-                    Relation Name *
+                    {relationType === 'Representative From'
+                      ? 'Company / Organization Name *'
+                      : 'Relation Name *'}
                   </label>
                   <input
                     type="text"
                     required
                     value={relationName}
                     onChange={(e) => setRelationName(e.target.value)}
-                    placeholder="Enter father / guardian name"
+                    placeholder={
+                      relationType === 'Representative From'
+                        ? 'Enter company / organization name'
+                        : 'Enter father / guardian name'
+                    }
                     className="w-full px-3 py-2 text-sm uppercase border border-[#ccc] rounded focus:outline-none focus:border-[#1a7a3a]"
                   />
                 </div>
@@ -554,15 +576,19 @@ export function IssueStampView({
 
                 <div>
                   <label className="block text-xs font-semibold text-neutral-800 mb-1">
-                    Email (Optional)
+                    Email for OTP Verification *
                   </label>
                   <input
                     type="email"
+                    required
                     value={applicantEmail}
                     onChange={(e) => setApplicantEmail(e.target.value)}
-                    placeholder="Enter email address (optional)"
+                    placeholder="applicant@email.com"
                     className="w-full px-3 py-2 text-sm border border-[#ccc] rounded focus:outline-none focus:border-[#1a7a3a]"
                   />
+                  <p className="text-[11px] text-neutral-500 mt-1">
+                    The 6-digit OTP verification code will be sent to this email address.
+                  </p>
                 </div>
               </div>
 
@@ -864,11 +890,11 @@ export function IssueStampView({
                       <Mail className="w-4 h-4 text-[#1a7a3a] shrink-0 mt-0.5" />
                       <div>
                         <p className="text-xs font-bold text-neutral-900">
-                          Gmail OTP Security Code *
+                          Email OTP Verification *
                         </p>
                         <p className="text-[11px] text-neutral-600">
-                          Code will be emailed to your registered Gmail:{' '}
-                          <strong className="font-mono">{vendor.email || 'Not set'}</strong>
+                          6-digit verification code will be sent to the email entered in this form:{' '}
+                          <strong className="font-mono">{applicantEmail.trim() || 'Not entered'}</strong>
                         </p>
                       </div>
                     </div>
@@ -883,7 +909,7 @@ export function IssueStampView({
                         ? 'Sending OTP...'
                         : otpCooldown > 0
                         ? `Resend in ${otpCooldown}s`
-                        : 'Send 6-Digit Code to Gmail'}
+                        : 'Send 6-Digit OTP to Email'}
                     </button>
                   </div>
 
@@ -904,7 +930,7 @@ export function IssueStampView({
                       inputMode="numeric"
                       value={emailOtp}
                       onChange={(e) => setEmailOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                      placeholder="Enter 6-digit code from Gmail"
+                      placeholder="Enter 6-digit OTP code"
                       className="w-full sm:w-72 px-3.5 py-2.5 text-base font-mono tracking-[0.35em] bg-white border border-[#1a7a3a] rounded focus:outline-none"
                     />
                   </div>

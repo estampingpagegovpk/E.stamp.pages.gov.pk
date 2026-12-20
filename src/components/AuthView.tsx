@@ -1289,7 +1289,10 @@ export function AuthView({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
                     <span className="text-neutral-500 block">Applicant Full Name</span>
-                    <strong className="text-neutral-900">{regName.trim()}</strong>
+                    <strong className="text-neutral-900 block">{regName.trim()}</strong>
+                    <span className="text-[10px] font-semibold text-amber-800">
+                      Cannot be changed later
+                    </span>
                   </div>
                   <div>
                     <span className="text-neutral-500 block">CNIC Number</span>
@@ -1354,8 +1357,9 @@ export function AuthView({
                 />
                 <span>
                   <strong>Final Confirmation:</strong> I confirm that all application details and
-                  uploaded photos are genuine and accurate. Submit my Private Vendor ID application
-                  for verification review.
+                  uploaded photos are genuine and accurate, and I understand that my{' '}
+                  <strong>Vendor Name cannot be changed later</strong>. Submit my Private Vendor ID
+                  application for verification review.
                 </span>
               </label>
 
@@ -1397,6 +1401,9 @@ export function AuthView({
                     placeholder="Write full name"
                     className="w-full px-3 py-2 text-sm bg-white border border-neutral-300 rounded focus:outline-none focus:border-[#1a7a3a]"
                   />
+                  <p className="text-[11px] font-semibold text-amber-800 mt-1">
+                    Important: Enter your exact name — it cannot be changed later.
+                  </p>
                 </div>
 
                 <div>

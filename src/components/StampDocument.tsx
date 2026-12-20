@@ -105,7 +105,7 @@ export function StampDocument({ stamp }: StampDocumentProps) {
           </div>
         </div>
 
-        <div className="grid grid-cols-[120px_1fr] gap-x-2 gap-y-[2.5px] text-[10.5px] print:text-[9.2pt] leading-[1.38] text-black mt-2 mb-5">
+        <div className="grid grid-cols-[132px_1fr] gap-x-2 gap-y-[2.5px] text-[10.5px] print:text-[9.2pt] leading-[1.38] text-black mt-2 mb-5">
           <span className="text-neutral-700 font-normal">Description :</span>
           <span className="text-neutral-900">{stamp.description}</span>
 

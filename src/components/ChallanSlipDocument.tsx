@@ -99,7 +99,8 @@ export function ChallanSlipDocument({
   const sub300 = challan.qty300 * rate300;
   const totalQty = challan.qty100 + challan.qty200 + challan.qty300;
   const isCardMode = config.paymentMode === 'card';
-  const hasQr = Boolean(config.paymentQrImage && config.paymentQrImage.trim());
+  const effectiveQr = (challan.paymentQrForAmount || config.paymentQrImage || '').trim();
+  const hasQr = Boolean(effectiveQr);
   const hasOptionalBankFields = Boolean(
     config.showAccountDetails &&
       !isCardMode &&
@@ -298,7 +299,7 @@ export function ChallanSlipDocument({
               </p>
               {hasQr ? (
                 <img
-                  src={config.paymentQrImage}
+                  src={effectiveQr}
                   alt="Scan to Pay QR Code"
                   className="w-32 h-32 object-contain mx-auto border border-neutral-200 p-1 bg-white"
                 />
@@ -319,7 +320,7 @@ export function ChallanSlipDocument({
                   Scan to Pay
                 </p>
                 <img
-                  src={config.paymentQrImage}
+                  src={effectiveQr}
                   alt="Scan to Pay QR Code"
                   className="w-28 h-28 object-contain mx-auto"
                 />

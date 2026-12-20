@@ -40,6 +40,7 @@ import {
   StampRecord,
   VendorProfile,
 } from '../types';
+import { AdminAmountQrManager } from './AdminAmountQrManager';
 import { ChallanSlipDocument } from './ChallanSlipDocument';
 import { StampDocument } from './StampDocument';
 
@@ -2512,6 +2513,9 @@ export function AdminDashboardView({
                     </label>
                   </div>
                 </div>
+
+                {/* Amount-Wise Scan to Pay QR Codes */}
+                <AdminAmountQrManager />
 
                 {/* Optional Toggle for Bank / Account Details */}
                 <div className="border border-neutral-200 rounded p-4 bg-white space-y-3">

@@ -331,6 +331,12 @@ async function initSchema(db: DbClient): Promise<void> {
         created_at TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS amount_qr_codes (
+        amount INTEGER PRIMARY KEY,
+        qr_image TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
       ALTER TABLE vendors ADD COLUMN IF NOT EXISTS email TEXT NOT NULL DEFAULT '';
       ALTER TABLE vendors ADD COLUMN IF NOT EXISTS phone_norm TEXT NOT NULL DEFAULT '';
       ALTER TABLE vendors ADD COLUMN IF NOT EXISTS photo_image TEXT NOT NULL DEFAULT '';
@@ -487,6 +493,12 @@ async function initSchema(db: DbClient): Promise<void> {
         dismissed INTEGER NOT NULL DEFAULT 0,
         dismissed_at TEXT NOT NULL DEFAULT '',
         created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS amount_qr_codes (
+        amount INTEGER PRIMARY KEY,
+        qr_image TEXT NOT NULL,
+        updated_at TEXT NOT NULL
       );
     `);
 

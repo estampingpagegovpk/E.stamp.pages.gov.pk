@@ -320,6 +320,51 @@ function mapChallanRow(row: Record<string, unknown>) {
   };
 }
 
+const CHALLAN_PACK_LIST = [0, 1, 5, 7, 15, 20, 50] as const;
+const ALLOWED_PACK_QTYS = new Set<number>(CHALLAN_PACK_LIST);
+
+function computePackAmountCatalog(rate100: number, rate200: number, rate300: number) {
+  const r100 = Math.max(1, Math.floor(Number(rate100) || 50));
+  const r200 = Math.max(1, Math.floor(Number(rate200) || 100));
+  const r300 = Math.max(1, Math.floor(Number(rate300) || 150));
+
+  const map = new Map<number, { amount: number; isSinglePack: boolean; samplePacks: string[] }>();
+  for (const q1 of CHALLAN_PACK_LIST) {
+    for (const q2 of CHALLAN_PACK_LIST) {
+      for (const q3 of CHALLAN_PACK_LIST) {
+        if (q1 === 0 && q2 === 0 && q3 === 0) continue;
+        const amount = q1 * r100 + q2 * r200 + q3 * r300;
+        const nonZero = (q1 > 0 ? 1 : 0) + (q2 > 0 ? 1 : 0) + (q3 > 0 ? 1 : 0);
+        const parts: string[] = [];
+        if (q1 > 0) parts.push(`${q1}×Rs100`);
+        if (q2 > 0) parts.push(`${q2}×Rs200`);
+        if (q3 > 0) parts.push(`${q3}×Rs300`);
+        const label = parts.join(' + ');
+
+        const existing = map.get(amount);
+        if (!existing) {
+          map.set(amount, {
+            amount,
+            isSinglePack: nonZero === 1,
+            samplePacks: [label],
+          });
+        } else {
+          if (nonZero === 1) {
+            existing.isSinglePack = true;
+            existing.samplePacks.unshift(label);
+          } else if (existing.samplePacks.length < 3) {
+            existing.samplePacks.push(label);
+          }
+          if (existing.samplePacks.length > 3) {
+            existing.samplePacks = existing.samplePacks.slice(0, 3);
+          }
+        }
+      }
+    }
+  }
+  return Array.from(map.values()).sort((a, b) => a.amount - b.amount);
+}
+
 function mapVendorNotificationRow(row: Record<string, unknown>) {
   const createdAt = String(row.created_at || '');
   const parsedDate = new Date(createdAt);
@@ -364,7 +409,13 @@ function mapStampRow(row: Record<string, unknown>) {
     description: String(row.description),
     applicantName: String(row.applicant_name),
     applicantCnic: String(row.applicant_cnic),
-    relationType: String(row.relation_type) as 'S/O' | 'D/O' | 'W/O' | 'F/O' | 'Guardian',
+    relationType: String(row.relation_type) as
+      | 'S/O'
+      | 'D/O'
+      | 'W/O'
+      | 'F/O'
+      | 'Guardian'
+      | 'Representative From',
     relationName: String(row.relation_name),
     applicantContact: String(row.applicant_contact || ''),
     applicantEmail: String(row.applicant_email || ''),
@@ -1806,7 +1857,6 @@ async function buildApiApp(): Promise<express.Express> {
       res.json({
         ok: true,
         sentTo: String(vendorRow.email || '').trim(),
-        fromEmail: result.fromEmail,
       });
     }),
   );
@@ -1828,29 +1878,27 @@ async function buildApiApp(): Promise<express.Express> {
         return;
       }
 
-      const name = String(req.body?.name || '').trim();
-      const phone = String(req.body?.phone || '').trim();
+      const existingName = String(currentVendor.name || '').trim();
+      const submittedName = req.body?.name !== undefined ? String(req.body.name).trim() : '';
+      if (submittedName && submittedName !== existingName) {
+        res.status(403).json({
+          error: 'Vendor name cannot be changed after registration.',
+        });
+        return;
+      }
+
       const email = String(req.body?.email || '').trim().toLowerCase();
-      const cityCode = String(req.body?.cityCode || 'MLT').trim().toUpperCase();
-      const officeLocation = String(req.body?.officeLocation || '').trim();
       const newPassword = String(req.body?.newPassword || '');
       const profileOtp = String(req.body?.profileOtp || '');
 
-      if (name.length < 2 || phone.length < 7 || officeLocation.length < 2) {
-        res.status(400).json({ error: 'Name, phone, and office location are required.' });
-        return;
-      }
-      const phoneNorm = normalizePhoneDigits(phone);
-      if (phoneNorm.length < 10) {
-        res.status(400).json({ error: 'Enter a valid mobile phone number.' });
-        return;
-      }
-      const dupPhone = await db.queryOne(
-        "SELECT uid FROM vendors WHERE phone_norm = ? AND uid != ? AND status != 'rejected'",
-        [phoneNorm, req.session.uid],
-      );
-      if (dupPhone) {
-        res.status(409).json({ error: 'This phone number is already used on another Vendor ID.' });
+      const currentEmail = String(currentVendor.email || '').trim().toLowerCase();
+      const hasEmailChange = Boolean(email && email !== currentEmail);
+      const hasPasswordChange = Boolean(newPassword);
+
+      if (!hasEmailChange && !hasPasswordChange) {
+        res.status(400).json({
+          error: 'Enter a new registered email address or a new password to update.',
+        });
         return;
       }
 
@@ -1859,15 +1907,17 @@ async function buildApiApp(): Promise<express.Express> {
           res.status(400).json({ error: 'Enter a valid Gmail / Email address.' });
           return;
         }
-        const dupEmail = await db.queryOne(
-          "SELECT uid FROM vendors WHERE LOWER(email) = ? AND uid != ? AND status != 'rejected'",
-          [email, req.session.uid],
-        );
-        if (dupEmail) {
-          res
-            .status(409)
-            .json({ error: 'This Gmail / Email address is already used on another Vendor ID.' });
-          return;
+        if (hasEmailChange) {
+          const dupEmail = await db.queryOne(
+            "SELECT uid FROM vendors WHERE LOWER(email) = ? AND uid != ? AND status != 'rejected'",
+            [email, req.session.uid],
+          );
+          if (dupEmail) {
+            res
+              .status(409)
+              .json({ error: 'This Gmail / Email address is already used on another Vendor ID.' });
+            return;
+          }
         }
       }
 
@@ -1878,14 +1928,14 @@ async function buildApiApp(): Promise<express.Express> {
 
       if (!(await hasAnyConfiguredEmailSender(db))) {
         res.status(400).json({
-          error: 'Gmail OTP verification is currently unavailable. Please try again later.',
+          error: 'Email OTP verification is currently unavailable. Please try again later.',
         });
         return;
       }
 
       const otpCheck = await verifyAndConsumeProfileOtp(db, req.session.uid, profileOtp);
       if (!otpCheck.ok) {
-        res.status(400).json({ error: otpCheck.error || 'Invalid Gmail OTP verification code.' });
+        res.status(400).json({ error: otpCheck.error || 'Invalid OTP verification code.' });
         return;
       }
 
@@ -1893,14 +1943,14 @@ async function buildApiApp(): Promise<express.Express> {
       if (newPassword) {
         const pwHash = hashSecret(newPassword);
         await db.execute(
-          `UPDATE vendors SET name = ?, phone = ?, phone_norm = ?, email = COALESCE(NULLIF(?, ''), email), city_code = ?, office_location = ?, password_hash = ?, updated_at = ? WHERE uid = ?`,
-          [name, phone, phoneNorm, email, cityCode, officeLocation, pwHash, now, req.session.uid],
+          `UPDATE vendors SET email = COALESCE(NULLIF(?, ''), email), password_hash = ?, updated_at = ? WHERE uid = ?`,
+          [email, pwHash, now, req.session.uid],
         );
         await revokeRememberTokensForUser(req.session.uid);
       } else {
         await db.execute(
-          `UPDATE vendors SET name = ?, phone = ?, phone_norm = ?, email = COALESCE(NULLIF(?, ''), email), city_code = ?, office_location = ?, updated_at = ? WHERE uid = ?`,
-          [name, phone, phoneNorm, email, cityCode, officeLocation, now, req.session.uid],
+          `UPDATE vendors SET email = COALESCE(NULLIF(?, ''), email), updated_at = ? WHERE uid = ?`,
+          [email, now, req.session.uid],
         );
       }
 
@@ -1911,6 +1961,33 @@ async function buildApiApp(): Promise<express.Express> {
     }),
   );
 
+  async function attachAmountQrs(
+    challans: ReturnType<typeof mapChallanRow>[],
+    fallbackQr: string,
+  ) {
+    if (challans.length === 0) return challans;
+    const amounts = Array.from(
+      new Set(challans.map((c) => Math.floor(Number(c.totalAmount) || 0)).filter((a) => a > 0)),
+    );
+    const qrByAmount = new Map<number, string>();
+    if (amounts.length > 0) {
+      const placeholders = amounts.map(() => '?').join(', ');
+      const rows = await db.queryAll<{ amount: number; qr_image: string }>(
+        `SELECT amount, qr_image FROM amount_qr_codes WHERE amount IN (${placeholders})`,
+        amounts,
+      );
+      for (const r of rows) {
+        if (r.qr_image) {
+          qrByAmount.set(Number(r.amount), String(r.qr_image));
+        }
+      }
+    }
+    return challans.map((c) => ({
+      ...c,
+      paymentQrForAmount: qrByAmount.get(Math.floor(Number(c.totalAmount) || 0)) || fallbackQr || '',
+    }));
+  }
+
   // Vendor Challan 32-A Routes
   app.get(
     '/api/vendor/challans',
@@ -1920,11 +1997,15 @@ async function buildApiApp(): Promise<express.Express> {
         res.status(403).json({ error: 'Vendor access required.' });
         return;
       }
-      const rows = await db.queryAll<Record<string, unknown>>(
-        'SELECT * FROM challans WHERE vendor_uid = ? ORDER BY created_at DESC LIMIT 100',
-        [req.session.uid],
-      );
-      res.json({ challans: rows.map(mapChallanRow) });
+      const [rows, cfg] = await Promise.all([
+        db.queryAll<Record<string, unknown>>(
+          'SELECT * FROM challans WHERE vendor_uid = ? ORDER BY created_at DESC LIMIT 100',
+          [req.session.uid],
+        ),
+        getPortalConfig(),
+      ]);
+      const mapped = await attachAmountQrs(rows.map(mapChallanRow), cfg.paymentQrImage || '');
+      res.json({ challans: mapped });
     }),
   );
 
@@ -1937,12 +2018,30 @@ async function buildApiApp(): Promise<express.Express> {
         return;
       }
 
-      const qty100 = Math.max(0, Math.min(500, Math.floor(Number(req.body?.qty100) || 0)));
-      const qty200 = Math.max(0, Math.min(500, Math.floor(Number(req.body?.qty200) || 0)));
-      const qty300 = Math.max(0, Math.min(500, Math.floor(Number(req.body?.qty300) || 0)));
+      const raw100 = Number(req.body?.qty100 ?? 0);
+      const raw200 = Number(req.body?.qty200 ?? 0);
+      const raw300 = Number(req.body?.qty300 ?? 0);
+
+      if (
+        !Number.isInteger(raw100) ||
+        !ALLOWED_PACK_QTYS.has(raw100) ||
+        !Number.isInteger(raw200) ||
+        !ALLOWED_PACK_QTYS.has(raw200) ||
+        !Number.isInteger(raw300) ||
+        !ALLOWED_PACK_QTYS.has(raw300)
+      ) {
+        res.status(400).json({
+          error: 'Invalid pack selection. Choose only 0, 1, 5, 7, 15, 20, or 50 stamps per denomination.',
+        });
+        return;
+      }
+
+      const qty100 = raw100;
+      const qty200 = raw200;
+      const qty300 = raw300;
 
       if (qty100 + qty200 + qty300 <= 0) {
-        res.status(400).json({ error: 'Select at least 1 stamp (Rs 100, 200, or 300).' });
+        res.status(400).json({ error: 'Select at least one stamp pack (Rs 100, 200, or 300).' });
         return;
       }
 
@@ -2020,7 +2119,8 @@ async function buildApiApp(): Promise<express.Express> {
         return;
       }
 
-      res.status(201).json({ challan: mapChallanRow(outcome.row) });
+      const [withQr] = await attachAmountQrs([mapChallanRow(outcome.row)], cfg.paymentQrImage || '');
+      res.status(201).json({ challan: withQr });
     }),
   );
 
@@ -2107,7 +2207,8 @@ async function buildApiApp(): Promise<express.Express> {
         return;
       }
 
-      res.json({ challan: mapChallanRow(outcome.row) });
+      const [withQr] = await attachAmountQrs([mapChallanRow(outcome.row)], cfg.paymentQrImage || '');
+      res.json({ challan: withQr });
     }),
   );
 
@@ -2294,6 +2395,13 @@ async function buildApiApp(): Promise<express.Express> {
         res.status(403).json({ error: 'Active vendor account required.' });
         return;
       }
+      const targetEmail = String(req.body?.applicantEmail || '').trim().toLowerCase();
+      if (!targetEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetEmail) || targetEmail.length > 120) {
+        res.status(400).json({
+          error: 'Please enter a valid email address for OTP verification in the form.',
+        });
+        return;
+      }
       const cfg = await getPortalConfig();
       if (!(await hasAnyConfiguredEmailSender(db))) {
         res.status(400).json({
@@ -2305,7 +2413,7 @@ async function buildApiApp(): Promise<express.Express> {
         vendorUid: String(vendorRow.uid),
         vendorName: String(vendorRow.name),
         vendorCode: String(vendorRow.vendor_code),
-        vendorEmail: String(vendorRow.email || ''),
+        targetEmail,
         amount,
         applicantName: String(req.body?.applicantName || '').trim().toUpperCase(),
         applicantCnic: formatCnicDisplay(String(req.body?.applicantCnic || '')),
@@ -2314,11 +2422,7 @@ async function buildApiApp(): Promise<express.Express> {
         res.status(400).json({ error: result.error || 'Failed to send OTP email.' });
         return;
       }
-      res.json({
-        ok: true,
-        sentTo: String(vendorRow.email || ''),
-        fromEmail: result.fromEmail || '',
-      });
+      res.json({ ok: true });
     }),
   );
 
@@ -2396,11 +2500,20 @@ async function buildApiApp(): Promise<express.Express> {
         return;
       }
 
-      const allowedRelations = ['S/O', 'D/O', 'W/O', 'F/O', 'Guardian'];
+      const allowedRelations = ['S/O', 'D/O', 'W/O', 'F/O', 'Guardian', 'Representative From'];
       const safeRelation = allowedRelations.includes(relationType) ? relationType : 'S/O';
       const stockCol = amount === 100 ? 'stock_100' : amount === 200 ? 'stock_200' : 'stock_300';
 
       const cfg = await getPortalConfig();
+      const otpEmailClean = applicantEmail.trim().toLowerCase();
+      if (Boolean(cfg.requireStampEmailOtp)) {
+        if (!otpEmailClean || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(otpEmailClean)) {
+          res.status(400).json({
+            error: 'Please enter a valid Email for OTP Verification.',
+          });
+          return;
+        }
+      }
       const requestedSerial = String(req.body?.reservedSerial || '').trim().toUpperCase();
       const vendorUid = req.session.uid;
 
@@ -2421,7 +2534,7 @@ async function buildApiApp(): Promise<express.Express> {
         if (currentStock < 1) {
           return {
             status: 400,
-            error: `No Rs ${amount}/- stamps left in your stock. Create a Challan 32-A to purchase Rs ${amount}/- stamps.`,
+            error: `Insufficient balance for Rs ${amount}/- stamps. Generate a Challan 32-A to add Rs ${amount}/- stamps.`,
           } as const;
         }
 
@@ -2429,12 +2542,13 @@ async function buildApiApp(): Promise<express.Express> {
           const otpCheck = await verifyAndConsumeStampOtp(
             tx,
             vendorUid,
+            otpEmailClean,
             String(req.body?.emailOtp || ''),
           );
           if (!otpCheck.ok) {
             return {
               status: 400,
-              error: otpCheck.error || 'Invalid Gmail OTP verification code.',
+              error: otpCheck.error || 'Invalid Email OTP verification code.',
             } as const;
           }
         }
@@ -3149,6 +3263,131 @@ async function buildApiApp(): Promise<express.Express> {
       }
 
       res.json({ config: nextConfig });
+    }),
+  );
+
+  // Admin Amount-Wise Scan to Pay QR Codes
+  app.get(
+    '/api/admin/amount-qrs',
+    requireAdmin,
+    wrap(async (_req, res) => {
+      const cfg = await getPortalConfig();
+      const rate100 = Math.max(1, Math.floor(Number(cfg.rate100) || 50));
+      const rate200 = Math.max(1, Math.floor(Number(cfg.rate200) || 100));
+      const rate300 = Math.max(1, Math.floor(Number(cfg.rate300) || 150));
+
+      const catalog = computePackAmountCatalog(rate100, rate200, rate300);
+      const uploadedRows = await db.queryAll<{ amount: number; updated_at: string }>(
+        'SELECT amount, updated_at FROM amount_qr_codes ORDER BY amount ASC',
+      );
+      const uploadedMap = new Map<number, string>();
+      for (const r of uploadedRows) {
+        uploadedMap.set(Number(r.amount), String(r.updated_at || ''));
+      }
+
+      const catalogAmounts = new Set(catalog.map((c) => c.amount));
+      const items = catalog.map((c) => ({
+        amount: c.amount,
+        isSinglePack: c.isSinglePack,
+        samplePacks: c.samplePacks,
+        hasQr: uploadedMap.has(c.amount),
+        updatedAt: uploadedMap.get(c.amount) || '',
+      }));
+
+      // Include any previously uploaded amounts from older rates so admin can manage/delete them
+      for (const [amt, updatedAt] of uploadedMap.entries()) {
+        if (!catalogAmounts.has(amt)) {
+          items.push({
+            amount: amt,
+            isSinglePack: false,
+            samplePacks: ['Legacy / custom rate amount'],
+            hasQr: true,
+            updatedAt,
+          });
+        }
+      }
+      items.sort((a, b) => a.amount - b.amount);
+
+      res.json({
+        rates: { rate100, rate200, rate300 },
+        packOptions: CHALLAN_PACK_LIST,
+        totalAmounts: items.length,
+        singlePackCount: items.filter((i) => i.isSinglePack).length,
+        uploadedCount: items.filter((i) => i.hasQr).length,
+        items,
+      });
+    }),
+  );
+
+  app.get(
+    '/api/admin/amount-qrs/:amount',
+    requireAdmin,
+    wrap(async (req, res) => {
+      const amount = Number(req.params.amount);
+      if (!Number.isInteger(amount) || amount <= 0 || amount > 1_000_000) {
+        res.status(400).json({ error: 'Invalid amount.' });
+        return;
+      }
+      const row = await db.queryOne<{ amount: number; qr_image: string; updated_at: string }>(
+        'SELECT amount, qr_image, updated_at FROM amount_qr_codes WHERE amount = ?',
+        [amount],
+      );
+      if (!row) {
+        res.status(404).json({ error: 'No custom QR code uploaded for this amount yet.' });
+        return;
+      }
+      res.json({
+        amount: Number(row.amount),
+        qrImage: String(row.qr_image),
+        updatedAt: String(row.updated_at || ''),
+      });
+    }),
+  );
+
+  app.put(
+    '/api/admin/amount-qrs/:amount',
+    requireAdmin,
+    wrap(async (req, res) => {
+      const amount = Number(req.params.amount);
+      if (!Number.isInteger(amount) || amount <= 0 || amount > 1_000_000) {
+        res.status(400).json({ error: 'Invalid amount.' });
+        return;
+      }
+      let qrImage = '';
+      try {
+        qrImage = validateImageDataUrl(req.body?.qrImage, 'Amount QR Code', 450_000);
+      } catch (err) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : 'Invalid QR code image.',
+        });
+        return;
+      }
+      if (!qrImage) {
+        res.status(400).json({ error: 'Please select a QR code image to upload.' });
+        return;
+      }
+      const now = new Date().toISOString();
+      await db.execute(
+        `INSERT INTO amount_qr_codes (amount, qr_image, updated_at)
+         VALUES (?, ?, ?)
+         ON CONFLICT (amount) DO UPDATE SET qr_image = EXCLUDED.qr_image, updated_at = EXCLUDED.updated_at`,
+        [amount, qrImage, now],
+      );
+      res.json({ ok: true, amount, updatedAt: now });
+    }),
+  );
+
+  app.delete(
+    '/api/admin/amount-qrs/:amount',
+    requireAdmin,
+    wrap(async (req, res) => {
+      const amount = Number(req.params.amount);
+      if (!Number.isInteger(amount) || amount <= 0 || amount > 1_000_000) {
+        res.status(400).json({ error: 'Invalid amount.' });
+        return;
+      }
+      await db.execute('DELETE FROM amount_qr_codes WHERE amount = ?', [amount]);
+      res.json({ ok: true, amount });
     }),
   );
 

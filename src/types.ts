@@ -108,6 +108,7 @@ export interface ChallanRequest {
   note: string;
   status: 'unpaid' | 'pending' | 'approved' | 'rejected' | 'cancelled';
   adminNote: string;
+  paymentQrForAmount?: string;
   createdDisplay?: string;
   createdAt: string;
   updatedAt: string;
@@ -143,7 +144,7 @@ export interface StampRecord {
   description: string;
   applicantName: string;
   applicantCnic: string;
-  relationType: 'S/O' | 'D/O' | 'W/O' | 'F/O' | 'Guardian';
+  relationType: 'S/O' | 'D/O' | 'W/O' | 'F/O' | 'Guardian' | 'Representative From';
   relationName: string;
   applicantContact: string;
   applicantEmail: string;
@@ -157,6 +158,8 @@ export interface StampRecord {
 }
 
 export const ALLOWED_DENOMINATIONS = [100, 200, 300] as const;
+
+export const CHALLAN_PACK_OPTIONS = [0, 1, 5, 7, 15, 20, 50] as const;
 
 // Private ID Half-Rate Challan Pricing
 export const CHALLAN_RATES: Record<100 | 200 | 300, number> = {

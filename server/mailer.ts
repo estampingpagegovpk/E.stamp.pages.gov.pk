@@ -660,6 +660,12 @@ async function hashOtpCode(
     .digest('hex');
 }
 
+function stampOtpPurpose(targetEmail: string): string {
+  const cleanEmail = String(targetEmail || '').trim().toLowerCase();
+  const digest = crypto.createHash('sha256').update(cleanEmail).digest('hex').slice(0, 16);
+  return `stamp_issue:${digest}`;
+}
+
 export async function createAndSendStampOtp(
   db: DbExecutor,
   cfg: PortalMailConfig,
@@ -667,24 +673,26 @@ export async function createAndSendStampOtp(
     vendorUid: string;
     vendorName: string;
     vendorCode: string;
-    vendorEmail: string;
+    targetEmail: string;
     amount: number;
     applicantName: string;
     applicantCnic: string;
   },
-): Promise<{ ok: boolean; fromEmail?: string; error?: string }> {
-  if (!data.vendorEmail) {
+): Promise<{ ok: boolean; error?: string }> {
+  const cleanTargetEmail = String(data.targetEmail || '').trim().toLowerCase();
+  if (!cleanTargetEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanTargetEmail)) {
     return {
       ok: false,
-      error:
-        'No Gmail address is saved on your Vendor profile. Please add your Gmail in Profile & Password first.',
+      error: 'Please enter a valid email address for OTP verification.',
     };
   }
 
+  const purpose = stampOtpPurpose(cleanTargetEmail);
+
   // Cooldown: prevent accidental rapid re-sends within 25 seconds
   const recent = await db.queryOne<{ created_at: string }>(
-    `SELECT created_at FROM email_otps WHERE vendor_uid = ? AND purpose = 'stamp_issue' ORDER BY created_at DESC LIMIT 1`,
-    [data.vendorUid],
+    `SELECT created_at FROM email_otps WHERE vendor_uid = ? AND purpose = ? ORDER BY created_at DESC LIMIT 1`,
+    [data.vendorUid, purpose],
   );
   if (recent?.created_at) {
     const elapsedMs = Date.now() - new Date(recent.created_at).getTime();
@@ -698,22 +706,21 @@ export async function createAndSendStampOtp(
   const id = `otp_${crypto.randomBytes(8).toString('hex')}`;
   const expiresAt = Date.now() + 10 * 60 * 1000;
   const nowIso = new Date().toISOString();
-  const codeHash = await hashOtpCode(db, data.vendorUid, 'stamp_issue', code);
+  const codeHash = await hashOtpCode(db, data.vendorUid, purpose, code);
 
-  // Mark older unused OTPs as used
+  // Mark older unused OTPs for this email as used
   await db.execute(
-    `UPDATE email_otps SET used = 1 WHERE vendor_uid = ? AND purpose = 'stamp_issue' AND used = 0`,
-    [data.vendorUid],
+    `UPDATE email_otps SET used = 1 WHERE vendor_uid = ? AND purpose = ? AND used = 0`,
+    [data.vendorUid, purpose],
   );
 
   await db.execute(
     `INSERT INTO email_otps (id, vendor_uid, purpose, code_hash, expires_at, attempts, used, created_at)
-     VALUES (?, ?, 'stamp_issue', ?, ?, 0, 0, ?)`,
-    [id, data.vendorUid, codeHash, expiresAt, nowIso],
+     VALUES (?, ?, ?, ?, ?, 0, 0, ?)`,
+    [id, data.vendorUid, purpose, codeHash, expiresAt, nowIso],
   );
 
   const table = buildRowsTable([
-    ['Vendor ID', `${data.vendorName} (${data.vendorCode})`],
     ['Stamp Denomination', `Rs ${data.amount}/-`],
     ['Applicant Name', data.applicantName || 'Pending'],
     ['Applicant CNIC', data.applicantCnic || 'Pending'],
@@ -722,23 +729,23 @@ export async function createAndSendStampOtp(
 
   const html = wrapEmailHtml(
     cfg,
-    'Stamp Issuance Verification Code (OTP)',
+    'E-Stamp Verification Code (OTP)',
     'One-Time Code',
     '#1a7a3a',
-    `<p style="font-size:13px;line-height:1.6;">Use this 6-digit verification code on the portal to unlock and issue your e-Stamp:</p>
+    `<p style="font-size:13px;line-height:1.6;">Use this 6-digit one-time verification code to confirm issuance of the e-Stamp listed below:</p>
      <div style="margin:16px 0;padding:14px;background:#eef7f0;border:2px dashed #1a7a3a;border-radius:6px;text-align:center;">
        <span style="font-family:monospace;font-size:32px;font-weight:900;letter-spacing:8px;color:#14612e;">${escHtml(code)}</span>
      </div>
      ${table}
-     <p style="font-size:11px;color:#777;">Do not share this code with anyone. If you did not request this stamp, change your portal password immediately.</p>`,
+     <p style="font-size:11px;color:#777;">Do not share this code with anyone unless you are confirming this e-Stamp issuance. If you did not request this stamp, simply ignore this email.</p>`,
   );
 
-  const text = `${cfg.portalName} Verification Code (OTP): ${code}\nValid for 10 minutes.\nVendor: ${data.vendorCode}\nDenomination: Rs ${data.amount}/-\nApplicant: ${data.applicantName} [${data.applicantCnic}]`;
+  const text = `${cfg.portalName} E-Stamp Verification Code (OTP): ${code}\nValid for 10 minutes.\nDenomination: Rs ${data.amount}/-\nApplicant: ${data.applicantName} [${data.applicantCnic}]`;
 
   const result = await sendRotatedEmail(db, cfg, {
     templateType: 'stamp_otp',
-    toEmail: data.vendorEmail,
-    subject: `[${cfg.portalName}] Your Stamp OTP Code: ${code}`,
+    toEmail: cleanTargetEmail,
+    subject: `[${cfg.portalName}] E-Stamp Verification OTP: ${code}`,
     html,
     text,
   });
@@ -751,7 +758,7 @@ export async function createAndSendStampOtp(
     };
   }
 
-  return { ok: true, fromEmail: result.fromEmail };
+  return { ok: true };
 }
 
 export async function createAndSendProfileOtp(
@@ -1069,9 +1076,14 @@ async function verifyAndConsumeOtpByPurpose(
 export async function verifyAndConsumeStampOtp(
   db: DbExecutor,
   vendorUid: string,
+  targetEmail: string,
   rawCode: string,
 ): Promise<{ ok: boolean; error?: string }> {
-  return verifyAndConsumeOtpByPurpose(db, vendorUid, 'stamp_issue', rawCode);
+  const cleanEmail = String(targetEmail || '').trim().toLowerCase();
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    return { ok: false, error: 'Please enter a valid email address for OTP verification.' };
+  }
+  return verifyAndConsumeOtpByPurpose(db, vendorUid, stampOtpPurpose(cleanEmail), rawCode);
 }
 
 export async function verifyAndConsumeProfileOtp(
