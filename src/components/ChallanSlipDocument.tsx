@@ -346,7 +346,9 @@ export function ChallanSlipDocument({
                     </strong>
                     .
                     <br />
-                    3. Save the payment screenshot/receipt and use <strong>Upload the Slip</strong> on the portal.
+                    3. Save the payment screenshot/receipt and use{' '}
+                    <strong>Upload Your Payment Slip for Proof</strong> on the portal (for proof
+                    only — verification takes up to 2 days).
                   </p>
                 </div>
 
@@ -431,8 +433,9 @@ export function ChallanSlipDocument({
         <div className="max-w-md space-y-1 leading-relaxed">
           <p>
             <strong>Official Verification Notice:</strong> Scan the QR code printed above to pay
-            the exact Total Payable amount, then upload the payment slip in the portal.{' '}
-            {config.approvalNotice}
+            the exact Total Payable amount, then upload your payment slip for proof in the portal
+            (the slip is for proof only and does not automatically confirm the transaction;
+            verification takes up to 2 days / 48 hours). {config.approvalNotice}
           </p>
           <p className="font-mono text-[9px] text-neutral-500">
             Generated under {config.portalName} · Helpline: {config.helpline}

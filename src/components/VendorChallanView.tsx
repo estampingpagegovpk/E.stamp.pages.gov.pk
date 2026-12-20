@@ -218,8 +218,8 @@ export function VendorChallanView({
     if (!transactionId.trim() && !slipImage) {
       setPayError(
         isCardMode
-          ? 'Please upload your payment receipt or enter your Reference / Auth ID.'
-          : 'Please upload the slip or enter your Transaction ID / Reference No.',
+          ? 'Please upload your payment receipt for proof or enter your Reference / Auth ID.'
+          : 'Please upload your payment slip for proof or enter your Transaction ID / Reference No.',
       );
       return;
     }
@@ -551,7 +551,7 @@ export function VendorChallanView({
                         <strong className="font-mono text-[#1a7a3a]">
                           Rs {activeChallan.totalAmount.toLocaleString()}/-
                         </strong>{' '}
-                        and upload the payment slip below.
+                        and upload your payment slip for proof below.
                       </p>
                     </div>
                     {config.cardCheckoutUrl && /^https:\/\//i.test(config.cardCheckoutUrl) && (
@@ -569,25 +569,29 @@ export function VendorChallanView({
                   </div>
                 )}
 
-                {/* Upload the Slip directly underneath Scan to Pay */}
+                {/* Upload Your Payment Slip for Proof directly underneath Scan to Pay */}
                 <form
                   onSubmit={handleSubmitPayment}
                   className="border-t border-neutral-200 pt-5 space-y-4"
                 >
                   <div className="space-y-1">
-                    <h4 className="text-sm font-bold text-neutral-900">Upload the Slip</h4>
+                    <h4 className="text-sm font-bold text-neutral-900">
+                      Upload Your Payment Slip for Proof
+                    </h4>
                     <p className="text-xs text-neutral-600">
-                      After completing payment, attach the payment screenshot or receipt slip below.
+                      This slip is collected for proof only — uploading a slip does not
+                      automatically confirm the transaction. Manual verification takes up to{' '}
+                      <strong>2 days (48 hours)</strong>.
                     </p>
                   </div>
 
                   <label className="flex flex-col items-center justify-center gap-2 px-4 py-6 text-center bg-neutral-50 border-2 border-dashed border-[#1a7a3a]/60 rounded-md cursor-pointer hover:bg-[#f4fbf6] transition-colors">
                     <Upload className="w-6 h-6 text-[#1a7a3a]" />
                     <span className="text-xs font-bold text-neutral-900">
-                      {slipName || 'Upload the Slip (JPG / PNG Screenshot)'}
+                      {slipName || 'Upload Your Payment Slip for Proof (JPG / PNG)'}
                     </span>
                     <span className="text-[11px] text-neutral-500">
-                      Click to choose your payment confirmation image
+                      Attach your payment screenshot as proof only (review takes up to 2 days)
                     </span>
                     <input
                       type="file"
@@ -644,8 +648,8 @@ export function VendorChallanView({
                     >
                       <Send className="w-3.5 h-3.5" />
                       {paying
-                        ? 'Submitting Slip...'
-                        : `Confirm & Submit Slip (Rs ${activeChallan.totalAmount.toLocaleString()}/-)`}
+                        ? 'Submitting Proof...'
+                        : `Submit Proof for Verification (Rs ${activeChallan.totalAmount.toLocaleString()}/-)`}
                     </button>
                   </div>
                 </form>
@@ -981,7 +985,7 @@ export function VendorChallanView({
                       Download PDF Statement
                     </button>
                   )}
-                  <span className="text-xs text-neutral-500">Review Time: Up to 2 Working Days</span>
+                  <span className="text-xs text-neutral-500">Review Time: Up to 2 Days (48 Hours)</span>
                 </div>
               </div>
 

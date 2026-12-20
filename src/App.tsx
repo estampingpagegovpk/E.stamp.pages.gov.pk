@@ -61,9 +61,9 @@ const INITIAL_CONFIG: PortalConfig = {
   howToPaySteps:
     '1. Select the number of Rs 100, Rs 200, and Rs 300 stamps you need to calculate your Total Payable amount.\n2. Click "Pay with Debit / Credit Card" (or use the merchant card checkout link provided) and complete payment for the exact Total Payable amount.\n3. Note down the Payment Reference / Auth ID from your card payment receipt.\n4. Enter your Cardholder Name / Last 4 Digits and Reference ID (or upload your receipt screenshot), then submit Challan 32-A for verification.',
   approvalNotice:
-    'Your payment submission goes under review (up to 2 working days / 48 hours). Your requested stamp stock (Rs 100 / 200 / 300) will be credited once review is complete.',
+    'Uploading a slip is for proof only — transactions are manually verified (up to 2 days / 48 hours). Your requested stamp stock (Rs 100 / 200 / 300) will be credited once verification is complete.',
   instructions:
-    'Private ID Rate Schedule: Check current rates shown on the Challan 32-A table. Send the exact Total Payable amount to the account above, then enter your Transaction ID (TID) and/or upload your payment slip.',
+    'Scan the QR code printed above to pay the exact Total Payable amount, then upload your payment slip for proof only (verification takes up to 2 days / 48 hours).',
   contactEmail: 'estamp-support@vendor-portal.pk',
   rate100: 50,
   rate200: 100,

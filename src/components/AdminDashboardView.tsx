@@ -2423,8 +2423,8 @@ export function AdminDashboardView({
                       Normal Mode (Scan to Pay — QR Code)
                     </p>
                     <p className="text-[11px] text-neutral-600 mt-0.5">
-                      Shows QR code (&ldquo;Scan to Pay&rdquo;) + &ldquo;Upload the Slip&rdquo;.
-                      Account number is optional.
+                      Shows QR code (&ldquo;Scan to Pay&rdquo;) + &ldquo;Upload Your Payment Slip
+                      for Proof&rdquo;. Account number is optional.
                     </p>
                   </div>
                 </button>
@@ -2469,7 +2469,8 @@ export function AdminDashboardView({
                         </p>
                         <p className="text-[11px] text-neutral-600 mt-0.5">
                           Upload your payment QR code. It appears under &ldquo;Scan to Pay&rdquo; on
-                          generated Challan 32-A with &ldquo;Upload the Slip&rdquo; directly below.
+                          generated Challan 32-A with &ldquo;Upload Your Payment Slip for Proof&rdquo;
+                          directly below.
                         </p>
                       </div>
                     </div>

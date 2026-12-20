@@ -808,7 +808,7 @@ export function downloadChallanSlipPdf(
   const procLines = [
     '1. Scan the QR code using any banking or mobile wallet app.',
     `2. Pay the exact amount of Rs ${challan.totalAmount.toLocaleString()}/-.`,
-    '3. Save the payment receipt/screenshot and use "Upload the Slip" on the portal.',
+    '3. Save the receipt/screenshot and use "Upload Your Payment Slip for Proof" (proof only; up to 2 days).',
   ];
   doc.text(procLines, instX, y + 18);
 
