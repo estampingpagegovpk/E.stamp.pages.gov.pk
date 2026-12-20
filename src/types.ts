@@ -48,6 +48,7 @@ export interface PortalConfig {
   cardCheckoutUrl?: string;
   cardPrivateNote?: string;
   paymentQrImage?: string;
+  hasBaseQr?: boolean;
   howToPaySteps?: string;
   approvalNotice: string;
   instructions: string;

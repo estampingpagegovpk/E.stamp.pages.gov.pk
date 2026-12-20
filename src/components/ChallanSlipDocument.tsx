@@ -92,8 +92,6 @@ export function ChallanSlipDocument({
   const rate100 = challan.rate100 && challan.rate100 > 0 ? challan.rate100 : 50;
   const rate200 = challan.rate200 && challan.rate200 > 0 ? challan.rate200 : 100;
   const rate300 = challan.rate300 && challan.rate300 > 0 ? challan.rate300 : 150;
-  const faceValue =
-    challan.qty100 * 100 + challan.qty200 * 200 + challan.qty300 * 300;
   const sub100 = challan.qty100 * rate100;
   const sub200 = challan.qty200 * rate200;
   const sub300 = challan.qty300 * rate300;
@@ -224,52 +222,35 @@ export function ChallanSlipDocument({
           <thead>
             <tr className="bg-neutral-100 text-neutral-900 border-b border-neutral-300">
               <th className="py-2 px-3 text-left">Stamp Denomination</th>
-              <th className="py-2 px-3 text-right">Unit Rate</th>
-              <th className="py-2 px-3 text-right">Quantity</th>
-              <th className="py-2 px-3 text-right">Face Value (PKR)</th>
+              <th className="py-2 px-3 text-center">Quantity</th>
               <th className="py-2 px-3 text-right">Payable Amount (PKR)</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-neutral-200 font-mono tabular-nums">
             <tr>
-              <td className="py-2 px-3 font-sans font-semibold">Rs 100/- E-Stamp</td>
-              <td className="py-2 px-3 text-right">Rs {rate100}/-</td>
-              <td className="py-2 px-3 text-right font-bold">{challan.qty100}</td>
-              <td className="py-2 px-3 text-right">
-                Rs {(challan.qty100 * 100).toLocaleString()}/-
-              </td>
+              <td className="py-2 px-3 font-sans font-semibold">Rs 100/- E-Stamp Paper</td>
+              <td className="py-2 px-3 text-center font-bold">{challan.qty100}</td>
               <td className="py-2 px-3 text-right font-bold">
                 Rs {sub100.toLocaleString()}/-
               </td>
             </tr>
             <tr>
-              <td className="py-2 px-3 font-sans font-semibold">Rs 200/- E-Stamp</td>
-              <td className="py-2 px-3 text-right">Rs {rate200}/-</td>
-              <td className="py-2 px-3 text-right font-bold">{challan.qty200}</td>
-              <td className="py-2 px-3 text-right">
-                Rs {(challan.qty200 * 200).toLocaleString()}/-
-              </td>
+              <td className="py-2 px-3 font-sans font-semibold">Rs 200/- E-Stamp Paper</td>
+              <td className="py-2 px-3 text-center font-bold">{challan.qty200}</td>
               <td className="py-2 px-3 text-right font-bold">
                 Rs {sub200.toLocaleString()}/-
               </td>
             </tr>
             <tr>
-              <td className="py-2 px-3 font-sans font-semibold">Rs 300/- E-Stamp</td>
-              <td className="py-2 px-3 text-right">Rs {rate300}/-</td>
-              <td className="py-2 px-3 text-right font-bold">{challan.qty300}</td>
-              <td className="py-2 px-3 text-right">
-                Rs {(challan.qty300 * 300).toLocaleString()}/-
-              </td>
+              <td className="py-2 px-3 font-sans font-semibold">Rs 300/- E-Stamp Paper</td>
+              <td className="py-2 px-3 text-center font-bold">{challan.qty300}</td>
               <td className="py-2 px-3 text-right font-bold">
                 Rs {sub300.toLocaleString()}/-
               </td>
             </tr>
             <tr className="bg-neutral-100 font-bold border-t border-neutral-400">
-              <td className="py-2 px-3 font-sans" colSpan={2}>
-                Grand Total ({totalQty} Stamps)
-              </td>
-              <td className="py-2 px-3 text-right">{totalQty}</td>
-              <td className="py-2 px-3 text-right">Rs {faceValue.toLocaleString()}/-</td>
+              <td className="py-2 px-3 font-sans">Grand Total</td>
+              <td className="py-2 px-3 text-center">{totalQty}</td>
               <td className="py-2 px-3 text-right text-sm text-[#1a7a3a]">
                 Rs {challan.totalAmount.toLocaleString()}/-
               </td>

@@ -2894,9 +2894,10 @@ export function AdminDashboardView({
               <div className="bg-[#f4fbf6] border border-[#b7d9bf] rounded p-3 text-xs text-neutral-800 flex items-start gap-2.5">
                 <BellRing className="w-4 h-4 text-[#1a7a3a] shrink-0 mt-0.5" />
                 <span>
-                  Saving rates immediately updates Challan 32-A pricing across the portal and sends
-                  a dismissible <strong>&quot;Now Stamp Rate is Updated&quot;</strong> notification
-                  to every Vendor ID. It appears right on screen when they log in.
+                  Saving rates immediately updates Challan 32-A amounts across the portal and sends
+                  a simple dismissible notice asking vendors to check updated totals inside{' '}
+                  <strong>Generate Challan 32-A</strong> (rate numbers stay hidden everywhere else
+                  on the site).
                 </span>
               </div>
 

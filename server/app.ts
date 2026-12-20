@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import dotenv from 'dotenv';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
+import QRCode from 'qrcode';
+import { buildEmvQrWithAmount, validateEmvQrPayload } from '../src/utils/emvQr.ts';
 import {
   createDbClient,
   getOrCreateSettingSecret,
@@ -52,6 +54,11 @@ const DEFAULT_CONFIG = {
   cardCheckoutUrl: '',
   cardPrivateNote: '',
   paymentQrImage: '',
+  baseQrPayload: '',
+  baseQrDynamic: true,
+  baseQrDecimals: 0 as 0 | 2,
+  baseQrMerchantName: '',
+  baseQrMerchantCity: '',
   howToPaySteps:
     '1. Select the number of Rs 100, Rs 200, and Rs 300 stamps you need to calculate your Total Payable amount.\n2. Click "Pay with Debit / Credit Card" (or use the merchant card checkout link provided) and complete payment for the exact Total Payable amount.\n3. Note down the Payment Reference / Auth ID from your card payment receipt.\n4. Enter your Reference ID or upload your receipt screenshot, then submit Challan 32-A for verification.',
   approvalNotice:
@@ -91,9 +98,18 @@ function validateHttpsCheckoutUrl(raw: unknown): string {
 }
 
 function redactConfigForPublic(cfg: typeof DEFAULT_CONFIG, includePaymentForVendor = false) {
-  const { cardPrivateNote: _omitPrivate, ...rawRest } = cfg;
+  const {
+    cardPrivateNote: _omitPrivate,
+    baseQrPayload: _omitBaseQr,
+    baseQrDynamic: _omitBaseDyn,
+    baseQrDecimals: _omitBaseDec,
+    baseQrMerchantName: _omitBaseName,
+    baseQrMerchantCity: _omitBaseCity,
+    ...rawRest
+  } = cfg;
   const rest = {
     ...rawRest,
+    hasBaseQr: Boolean(String(cfg.baseQrPayload || '').trim()),
     accountTitle:
       String(rawRest.accountTitle || '').trim() === 'Portal Administrator'
         ? 'e-Stamping Treasury Account'
@@ -380,16 +396,22 @@ function mapVendorNotificationRow(row: Record<string, unknown>) {
       meta = null;
     }
   }
+  const rawType = String(row.type || 'rate_update');
+  const noteOnly = meta?.note ? ` Note: ${meta.note}` : '';
+  const sanitizedMessage =
+    rawType === 'rate_update'
+      ? `Challan Form 32-A payable amounts have been updated. Open Generate Challan 32-A to view updated totals.${noteOnly}`
+      : String(row.message || '').replace(
+          /\bAdmin has updated the Private Vendor ID Challan 32-A stamp rates\b/gi,
+          'Challan Form 32-A payable amounts have been updated',
+        );
   return {
     id: String(row.id),
     vendorUid: String(row.vendor_uid),
-    type: String(row.type || 'rate_update'),
-    title: String(row.title || 'Now Stamp Rate is Updated'),
-    message: String(row.message || '').replace(
-      /\bAdmin has updated the Private Vendor ID Challan 32-A stamp rates\b/gi,
-      'The Private Vendor ID Challan 32-A stamp rates have been updated',
-    ),
-    meta,
+    type: rawType,
+    title: String(row.title || 'Challan 32-A Amounts Updated'),
+    message: sanitizedMessage,
+    meta: rawType === 'rate_update' ? null : meta,
     dismissed: Number(row.dismissed) === 1,
     dismissedAt: String(row.dismissed_at || ''),
     createdAt,
@@ -1963,7 +1985,7 @@ async function buildApiApp(): Promise<express.Express> {
 
   async function attachAmountQrs(
     challans: ReturnType<typeof mapChallanRow>[],
-    fallbackQr: string,
+    cfg: typeof DEFAULT_CONFIG,
   ) {
     if (challans.length === 0) return challans;
     const amounts = Array.from(
@@ -1982,6 +2004,34 @@ async function buildApiApp(): Promise<express.Express> {
         }
       }
     }
+
+    const basePayload = String(cfg.baseQrPayload || '').trim();
+    const setDynamic = cfg.baseQrDynamic !== false;
+    const decimalPlaces: 0 | 2 = Number(cfg.baseQrDecimals) === 2 ? 2 : 0;
+    const fallbackQr = cfg.paymentQrImage || '';
+
+    // Auto-generate dynamic EMVCo / Raast QR for any amount without a manual override
+    if (basePayload) {
+      for (const amt of amounts) {
+        if (qrByAmount.has(amt)) continue;
+        try {
+          const built = buildEmvQrWithAmount(basePayload, amt, {
+            setDynamic,
+            decimalPlaces,
+          });
+          const dataUrl = await QRCode.toDataURL(built.payload, {
+            width: 340,
+            margin: 2,
+            errorCorrectionLevel: 'M',
+            color: { dark: '#000000', light: '#ffffff' },
+          });
+          qrByAmount.set(amt, dataUrl);
+        } catch {
+          // fall back cleanly to static QR image if base payload fails
+        }
+      }
+    }
+
     return challans.map((c) => ({
       ...c,
       paymentQrForAmount: qrByAmount.get(Math.floor(Number(c.totalAmount) || 0)) || fallbackQr || '',
@@ -2004,7 +2054,7 @@ async function buildApiApp(): Promise<express.Express> {
         ),
         getPortalConfig(),
       ]);
-      const mapped = await attachAmountQrs(rows.map(mapChallanRow), cfg.paymentQrImage || '');
+      const mapped = await attachAmountQrs(rows.map(mapChallanRow), cfg);
       res.json({ challans: mapped });
     }),
   );
@@ -2119,7 +2169,7 @@ async function buildApiApp(): Promise<express.Express> {
         return;
       }
 
-      const [withQr] = await attachAmountQrs([mapChallanRow(outcome.row)], cfg.paymentQrImage || '');
+      const [withQr] = await attachAmountQrs([mapChallanRow(outcome.row)], cfg);
       res.status(201).json({ challan: withQr });
     }),
   );
@@ -2207,7 +2257,7 @@ async function buildApiApp(): Promise<express.Express> {
         return;
       }
 
-      const [withQr] = await attachAmountQrs([mapChallanRow(outcome.row)], cfg.paymentQrImage || '');
+      const [withQr] = await attachAmountQrs([mapChallanRow(outcome.row)], cfg);
       res.json({ challan: withQr });
     }),
   );
@@ -3266,6 +3316,170 @@ async function buildApiApp(): Promise<express.Express> {
     }),
   );
 
+  // Admin Single Base EMVCo / Raast QR Code (Auto-generates exact amount QRs dynamically)
+  app.get(
+    '/api/admin/base-qr',
+    requireAdmin,
+    wrap(async (_req, res) => {
+      const cfg = await getPortalConfig();
+      const payload = String(cfg.baseQrPayload || '').trim();
+      if (!payload) {
+        res.json({
+          configured: false,
+          baseQrDynamic: cfg.baseQrDynamic !== false,
+          baseQrDecimals: Number(cfg.baseQrDecimals) === 2 ? 2 : 0,
+        });
+        return;
+      }
+      const info = validateEmvQrPayload(payload);
+      res.json({
+        configured: info.valid,
+        merchantName: info.merchantName || cfg.baseQrMerchantName || '',
+        merchantCity: info.merchantCity || cfg.baseQrMerchantCity || '',
+        currency: info.currency || '586',
+        initiationMethod: info.initiationMethod || '11',
+        payloadLength: payload.length,
+        baseQrDynamic: cfg.baseQrDynamic !== false,
+        baseQrDecimals: Number(cfg.baseQrDecimals) === 2 ? 2 : 0,
+      });
+    }),
+  );
+
+  app.put(
+    '/api/admin/base-qr',
+    requireAdmin,
+    wrap(async (req, res) => {
+      const current = await getPortalConfig();
+      let nextPayload = String(current.baseQrPayload || '').trim();
+      let merchantName = String(current.baseQrMerchantName || '');
+      let merchantCity = String(current.baseQrMerchantCity || '');
+      let currency = '586';
+      let initiationMethod = '11';
+
+      if (req.body?.baseQrPayload !== undefined) {
+        const submitted = String(req.body.baseQrPayload || '').trim();
+        const check = validateEmvQrPayload(submitted);
+        if (!check.valid) {
+          res.status(400).json({ error: check.error || 'Invalid EMVCo / Raast QR code.' });
+          return;
+        }
+        nextPayload = submitted;
+        merchantName = check.merchantName || '';
+        merchantCity = check.merchantCity || '';
+        currency = check.currency || '586';
+        initiationMethod = check.initiationMethod || '11';
+      } else if (!nextPayload) {
+        res.status(400).json({ error: 'Please upload a base QR code first.' });
+        return;
+      }
+
+      const baseQrDynamic =
+        req.body?.baseQrDynamic !== undefined
+          ? Boolean(req.body.baseQrDynamic)
+          : current.baseQrDynamic !== false;
+      const baseQrDecimals: 0 | 2 =
+        req.body?.baseQrDecimals !== undefined
+          ? Number(req.body.baseQrDecimals) === 2
+            ? 2
+            : 0
+          : Number(current.baseQrDecimals) === 2
+          ? 2
+          : 0;
+
+      const nextConfig = {
+        ...current,
+        baseQrPayload: nextPayload,
+        baseQrDynamic,
+        baseQrDecimals,
+        baseQrMerchantName: merchantName,
+        baseQrMerchantCity: merchantCity,
+      };
+      await db.execute(
+        'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value',
+        ['portal_config', JSON.stringify(nextConfig)],
+      );
+
+      res.json({
+        ok: true,
+        configured: true,
+        merchantName,
+        merchantCity,
+        currency,
+        initiationMethod,
+        payloadLength: nextPayload.length,
+        baseQrDynamic,
+        baseQrDecimals,
+      });
+    }),
+  );
+
+  app.post(
+    '/api/admin/base-qr/preview',
+    requireAdmin,
+    wrap(async (req, res) => {
+      const cfg = await getPortalConfig();
+      const basePayload = String(cfg.baseQrPayload || '').trim();
+      if (!basePayload) {
+        res.status(400).json({ error: 'Upload a base QR code first to generate a test QR.' });
+        return;
+      }
+      const amount = Number(req.body?.amount);
+      if (!Number.isFinite(amount) || amount <= 0 || amount > 10_000_000) {
+        res.status(400).json({ error: 'Enter a valid test amount (e.g., 10, 50, 250).' });
+        return;
+      }
+      const setDynamic =
+        req.body?.setDynamic !== undefined
+          ? Boolean(req.body.setDynamic)
+          : cfg.baseQrDynamic !== false;
+      const decimalPlaces: 0 | 2 =
+        req.body?.decimalPlaces !== undefined
+          ? Number(req.body.decimalPlaces) === 2
+            ? 2
+            : 0
+          : Number(cfg.baseQrDecimals) === 2
+          ? 2
+          : 0;
+
+      const built = buildEmvQrWithAmount(basePayload, amount, {
+        setDynamic,
+        decimalPlaces,
+      });
+      const qrImage = await QRCode.toDataURL(built.payload, {
+        width: 360,
+        margin: 2,
+        errorCorrectionLevel: 'M',
+        color: { dark: '#000000', light: '#ffffff' },
+      });
+      res.json({
+        amount,
+        amountFormatted: built.amountFormatted,
+        initiationMethod: built.initiationMethod,
+        crc: built.crc,
+        qrImage,
+      });
+    }),
+  );
+
+  app.delete(
+    '/api/admin/base-qr',
+    requireAdmin,
+    wrap(async (_req, res) => {
+      const current = await getPortalConfig();
+      const nextConfig = {
+        ...current,
+        baseQrPayload: '',
+        baseQrMerchantName: '',
+        baseQrMerchantCity: '',
+      };
+      await db.execute(
+        'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value',
+        ['portal_config', JSON.stringify(nextConfig)],
+      );
+      res.json({ ok: true, configured: false });
+    }),
+  );
+
   // Admin Amount-Wise Scan to Pay QR Codes
   app.get(
     '/api/admin/amount-qrs',
@@ -3620,11 +3834,10 @@ async function buildApiApp(): Promise<express.Express> {
         ratesUpdatedAt: nowIso,
       };
 
-      const rateSummaryText = `Rs 100 Stamp = Rs ${rate100}/- (was Rs ${oldRates[100]}/-) · Rs 200 Stamp = Rs ${rate200}/- (was Rs ${oldRates[200]}/-) · Rs 300 Stamp = Rs ${rate300}/- (was Rs ${oldRates[300]}/-)`;
-      const notifTitle = 'Now Stamp Rate is Updated';
+      const notifTitle = 'Challan 32-A Amounts Updated';
       const notifMessage = note
-        ? `The Private Vendor ID Challan 32-A stamp rates have been updated. ${rateSummaryText}. Note: ${note}`
-        : `The Private Vendor ID Challan 32-A stamp rates have been updated. ${rateSummaryText}.`;
+        ? `Challan Form 32-A payable amounts have been updated. Open Generate Challan 32-A to view updated totals. Note: ${note}`
+        : 'Challan Form 32-A payable amounts have been updated. Open Generate Challan 32-A to view updated totals.';
       const metaJson = JSON.stringify({
         oldRates,
         newRates,

@@ -4,6 +4,7 @@ import { apiFetch } from '../api';
 import { COPY } from '../i18n';
 import { formatCnicInput, Language, StampRecord, VendorProfile } from '../types';
 import { downloadStampPdf } from '../utils/stampPdf';
+import { downloadIssuedStampsStatementPdf } from '../utils/statementPdf';
 import { StampDocument } from './StampDocument';
 
 interface VendorHistoryViewProps {
@@ -191,51 +192,17 @@ export function VendorHistoryView({
   const matched200 = filteredStamps.filter((s) => s.amount === 200).length;
   const matched300 = filteredStamps.filter((s) => s.amount === 300).length;
 
-  const handleExportCsv = () => {
-    const header = [
-      'Vendor Serial',
-      'Stamp PID',
-      'Issue Date & Time',
-      'Valid Until',
-      'Denomination (PKR)',
-      'Applicant Name',
-      'Applicant CNIC',
-      'Relation',
-      'Contact Phone',
-      'Agent',
-      'Purpose',
-      'Reason',
-      'Status',
-    ];
-    const escapeCsv = (val: string | number) =>
-      `"${String(val ?? '').replace(/"/g, '""')}"`;
-
-    const rows = filteredStamps.map((s) => [
-      `#${String(s.serialNo || 0).padStart(4, '0')}`,
-      s.id,
-      s.issueDateDisplay,
-      s.validityDateDisplay,
-      s.amount,
-      s.applicantName,
-      s.applicantCnic,
-      `${s.relationType} ${s.relationName}`,
-      s.applicantContact,
-      s.agent,
-      s.description,
-      s.reason,
-      s.status.toUpperCase(),
-    ]);
-
-    const csv = [header.map(escapeCsv).join(','), ...rows.map((r) => r.map(escapeCsv).join(','))].join(
-      '\n',
-    );
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${vendor.vendorCode}-stamp-register.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const handleDownloadStatementPdf = () => {
+    const parts: string[] = [];
+    if (fromDate || toDate) {
+      parts.push(`Date: ${fromDate || 'Start'} to ${toDate || 'Latest'}`);
+    } else {
+      parts.push('All Time');
+    }
+    if (denomFilter !== 'all') parts.push(`Rs ${denomFilter}/-`);
+    if (cnicQuery.trim()) parts.push(`CNIC: ${cnicQuery.trim()}`);
+    if (serialQuery.trim()) parts.push(`Search: ${serialQuery.trim()}`);
+    downloadIssuedStampsStatementPdf(vendor, filteredStamps, parts.join(' | '));
   };
 
   return (
@@ -300,11 +267,11 @@ export function VendorHistoryView({
             {filteredStamps.length > 0 && (
               <button
                 type="button"
-                onClick={handleExportCsv}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#1a7a3a] bg-neutral-50 border border-neutral-300 rounded hover:bg-neutral-100 cursor-pointer shrink-0 w-fit"
+                onClick={handleDownloadStatementPdf}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-[#1a7a3a] bg-[#eef7f0] border border-[#b7d9bf] rounded hover:bg-[#dff0e3] cursor-pointer shrink-0 w-fit"
               >
                 <Download className="w-3.5 h-3.5" />
-                Export CSV
+                Download PDF Statement
               </button>
             )}
           </div>
@@ -389,7 +356,7 @@ export function VendorHistoryView({
             <div className="font-mono tabular-nums text-neutral-900">
               Matched Stamps: <strong>{filteredStamps.length}</strong>{' '}
               <span className="text-neutral-600">
-                (Rs 100×{matched100} · Rs 200×{matched200} · Rs 300×{matched300})
+                (Rs 100: {matched100} · Rs 200: {matched200} · Rs 300: {matched300})
               </span>
             </div>
           </div>

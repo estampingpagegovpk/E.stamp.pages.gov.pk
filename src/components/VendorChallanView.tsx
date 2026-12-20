@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Clock,
   CreditCard,
+  Download,
   ExternalLink,
   FileText,
   Image as ImageIcon,
@@ -25,6 +26,11 @@ import {
   PortalConfig,
   VendorProfile,
 } from '../types';
+import {
+  downloadChallanSlipPdf,
+  downloadChallanStatementPdf,
+  formatChallanStampSummary,
+} from '../utils/statementPdf';
 import { ChallanSlipDocument } from './ChallanSlipDocument';
 
 interface VendorChallanViewProps {
@@ -342,9 +348,8 @@ export function VendorChallanView({
                 <strong className="text-neutral-900">{cancelTarget.id}</strong>
               </p>
               <p>
-                <span className="font-sans text-neutral-500">Stamps:</span> Rs 100×
-                {cancelTarget.qty100} · Rs 200×{cancelTarget.qty200} · Rs 300×
-                {cancelTarget.qty300}
+                <span className="font-sans text-neutral-500">Stamps:</span>{' '}
+                {formatChallanStampSummary(cancelTarget)}
               </p>
               <p>
                 <span className="font-sans text-neutral-500">Payable:</span>{' '}
@@ -421,11 +426,19 @@ export function VendorChallanView({
               )}
               <button
                 type="button"
+                onClick={() => downloadChallanSlipPdf(activeChallan, config, vendor.officeLocation)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-[#1a7a3a] bg-[#eef7f0] border border-[#b7d9bf] rounded hover:bg-[#dff0e3] cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Download PDF
+              </button>
+              <button
+                type="button"
                 onClick={() => handlePrintPdf(activeChallan.id)}
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] cursor-pointer"
               >
                 <Printer className="w-3.5 h-3.5" />
-                Print / Save PDF (A4)
+                Print A4
               </button>
             </div>
           </div>
@@ -771,18 +784,13 @@ export function VendorChallanView({
                               <h3 className="text-sm font-extrabold text-neutral-900">
                                 {item.label}
                               </h3>
-                              <p className="text-[11px] font-mono text-neutral-600 tabular-nums">
-                                Unit Rate: <strong>Rs {item.rate}/-</strong> per stamp
-                                {active && (
-                                  <span className="ml-2 text-[#1a7a3a] font-semibold">
-                                    · Face Value: Rs {(item.qty * item.denom).toLocaleString()}/-
-                                  </span>
-                                )}
+                              <p className="text-[11px] text-neutral-500">
+                                Select pack quantity
                               </p>
                             </div>
                             <div className="text-right font-mono tabular-nums">
                               <span className="block text-[10px] uppercase tracking-wider text-neutral-500">
-                                Pack Payable
+                                Payable Total
                               </span>
                               <strong
                                 className={`text-sm sm:text-base font-extrabold ${
@@ -836,10 +844,12 @@ export function VendorChallanView({
                           Requisition Summary
                         </span>
                         <span className="text-xs sm:text-sm font-bold text-neutral-900">
-                          {totalStamps} Total Stamp{totalStamps === 1 ? '' : 's'}{' '}
-                          <span className="font-mono font-normal text-neutral-600">
-                            (100×{qty100} · 200×{qty200} · 300×{qty300})
-                          </span>
+                          {totalStamps} Total Stamp{totalStamps === 1 ? '' : 's'}
+                          {totalStamps > 0 && (
+                            <span className="font-normal text-neutral-600 ml-1.5">
+                              ({formatChallanStampSummary({ qty100, qty200, qty300 })})
+                            </span>
+                          )}
                         </span>
                       </div>
                       <div className="text-right font-mono tabular-nums">
@@ -903,9 +913,9 @@ export function VendorChallanView({
                               · {c.createdDisplay || c.createdAt.slice(0, 10)}
                             </span>
                           </div>
-                          <p className="text-neutral-700 font-mono tabular-nums">
-                            Rs 100×{c.qty100} · Rs 200×{c.qty200} · Rs 300×{c.qty300} —{' '}
-                            <strong className="text-[#1a7a3a]">
+                          <p className="text-neutral-700 tabular-nums">
+                            {formatChallanStampSummary(c)} —{' '}
+                            <strong className="font-mono text-[#1a7a3a]">
                               Rs {c.totalAmount.toLocaleString()}/-
                             </strong>
                           </p>
@@ -948,7 +958,31 @@ export function VendorChallanView({
                     View, pay pending challans, or print / save your official Challan 32-A PDF.
                   </p>
                 </div>
-                <span className="text-xs text-neutral-500">Review Time: Up to 2 Working Days</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  {filteredChallans.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const parts: string[] = [];
+                        if (trackStatus !== 'all') parts.push(`Status: ${trackStatus.toUpperCase()}`);
+                        if (trackFrom || trackTo) {
+                          parts.push(`Date: ${trackFrom || 'Start'} to ${trackTo || 'Latest'}`);
+                        }
+                        if (trackQuery.trim()) parts.push(`Search: ${trackQuery.trim()}`);
+                        downloadChallanStatementPdf(
+                          vendor,
+                          filteredChallans,
+                          parts.length > 0 ? parts.join(' | ') : 'All Challans',
+                        );
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[#1a7a3a] bg-[#eef7f0] border border-[#b7d9bf] rounded hover:bg-[#dff0e3] cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Download PDF Statement
+                    </button>
+                  )}
+                  <span className="text-xs text-neutral-500">Review Time: Up to 2 Working Days</span>
+                </div>
               </div>
 
               {/* Search & Filter Toolbar */}
@@ -1032,7 +1066,7 @@ export function VendorChallanView({
                             </p>
                           </td>
                           <td className="py-2.5 px-3 tabular-nums">
-                            100×{c.qty100} · 200×{c.qty200} · 300×{c.qty300}
+                            {formatChallanStampSummary(c)}
                           </td>
                           <td className="py-2.5 px-3 text-right font-mono font-bold tabular-nums">
                             Rs {c.totalAmount.toLocaleString()}/-

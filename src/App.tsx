@@ -609,39 +609,6 @@ function PortalApp() {
                         </button>
                       </div>
                     </div>
-
-                    {notif.meta?.newRates && (
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-neutral-200 text-xs font-mono tabular-nums">
-                        {([100, 200, 300] as const).map((denom) => {
-                          const oldRate = notif.meta?.oldRates?.[denom];
-                          const newRate = notif.meta?.newRates?.[denom];
-                          return (
-                            <div
-                              key={denom}
-                              className="bg-[#f4fbf6] border border-[#d6ebd9] rounded px-3 py-2 flex items-center justify-between"
-                            >
-                              <span className="font-sans font-semibold text-neutral-800">
-                                Rs {denom}/- Stamp
-                              </span>
-                              <span>
-                                {oldRate !== undefined &&
-                                newRate !== undefined &&
-                                oldRate !== newRate ? (
-                                  <>
-                                    <span className="line-through text-neutral-400 mr-1.5">
-                                      Rs {oldRate}
-                                    </span>
-                                    <strong className="text-[#1a7a3a]">Rs {newRate}/-</strong>
-                                  </>
-                                ) : (
-                                  <strong className="text-[#1a7a3a]">Rs {newRate}/-</strong>
-                                )}
-                              </span>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
                   </div>
                 ))}
               </div>
@@ -673,7 +640,7 @@ function PortalApp() {
                     colorClass="bg-[#1da851]"
                     icon={<FileSpreadsheet className="w-9 h-9" />}
                     title="Generate Challan 32-A"
-                    description={`Generate Challan Form 32-A at current rates (Rs ${config.rate100 ?? 50} / ${config.rate200 ?? 100} / ${config.rate300 ?? 150})`}
+                    description="Generate official Challan Form 32-A to add Rs 100, 200 & 300 e-Stamps"
                     onClick={() => navigate('challan-create')}
                   />
                 <PortalTile
