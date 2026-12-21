@@ -3500,6 +3500,7 @@ async function buildApiApp(): Promise<express.Express> {
       const info = validateEmvQrPayload(payload);
       res.json({
         configured: info.valid,
+        qrFormat: info.qrFormat || 'p2m',
         merchantName: info.merchantName || cfg.baseQrMerchantName || '',
         merchantCity: info.merchantCity || cfg.baseQrMerchantCity || '',
         currency: info.currency || '586',
@@ -3521,12 +3522,13 @@ async function buildApiApp(): Promise<express.Express> {
       let merchantCity = String(current.baseQrMerchantCity || '');
       let currency = '586';
       let initiationMethod = '11';
+      let qrFormat: 'p2m' | 'p2p' = 'p2m';
 
       if (req.body?.baseQrPayload !== undefined) {
         const submitted = String(req.body.baseQrPayload || '').trim();
         const check = validateEmvQrPayload(submitted);
         if (!check.valid) {
-          res.status(400).json({ error: check.error || 'Invalid EMVCo / Raast QR code.' });
+          res.status(400).json({ error: check.error || 'Invalid payment QR code.' });
           return;
         }
         nextPayload = submitted;
@@ -3534,9 +3536,13 @@ async function buildApiApp(): Promise<express.Express> {
         merchantCity = check.merchantCity || '';
         currency = check.currency || '586';
         initiationMethod = check.initiationMethod || '11';
+        qrFormat = check.qrFormat || 'p2m';
       } else if (!nextPayload) {
         res.status(400).json({ error: 'Please upload a base QR code first.' });
         return;
+      } else {
+        const check = validateEmvQrPayload(nextPayload);
+        if (check.valid && check.qrFormat) qrFormat = check.qrFormat;
       }
 
       const baseQrDynamic =
@@ -3568,6 +3574,7 @@ async function buildApiApp(): Promise<express.Express> {
       res.json({
         ok: true,
         configured: true,
+        qrFormat,
         merchantName,
         merchantCity,
         currency,
@@ -3622,6 +3629,8 @@ async function buildApiApp(): Promise<express.Express> {
         amountFormatted: built.amountFormatted,
         initiationMethod: built.initiationMethod,
         crc: built.crc,
+        qrFormat: built.qrFormat,
+        amountTag: built.amountTag,
         qrImage,
       });
     }),

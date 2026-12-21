@@ -13,6 +13,7 @@ import { validateEmvQrPayload } from '../utils/emvQr';
 
 interface BaseQrStatus {
   configured: boolean;
+  qrFormat?: 'p2m' | 'p2p';
   merchantName?: string;
   merchantCity?: string;
   currency?: string;
@@ -27,6 +28,8 @@ interface BaseQrPreviewResponse {
   amountFormatted: string;
   initiationMethod: string;
   crc: string;
+  qrFormat?: 'p2m' | 'p2p';
+  amountTag?: '54' | '05';
   qrImage: string;
 }
 
@@ -212,9 +215,10 @@ export function AdminAmountQrManager() {
               )}
             </div>
             <p className="text-[11px] text-neutral-600 mt-0.5">
-              Upload any EMVCo / Raast / JazzCash / business merchant QR code here once. Whenever you
-              upload or replace it, the portal detects the account details automatically and generates
-              a fresh valid QR code with the exact Challan 32-A payable amount (Tag 54) and
+              Upload any Pakistani payment QR code — <strong>Easypaisa, JazzCash (Personal or
+              Business), SadaPay, NayaPay, or any Bank Raast QR</strong>. The portal detects
+              both Personal (P2P <code>000202</code>) and Merchant (P2M <code>000201</code>) QRs
+              automatically and builds a fresh valid QR with the exact Challan 32-A amount and
               recalculated CRC-16 checksum for every order.
             </p>
           </div>
@@ -263,18 +267,24 @@ export function AdminAmountQrManager() {
           <div className="bg-white border border-[#cde3cd] rounded p-3 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
               <div>
-                <span className="text-neutral-500">Merchant: </span>
+                <span className="text-neutral-500">Account: </span>
                 <span className="font-bold text-neutral-900">
-                  {baseQr.merchantName || 'Verified Raast Merchant'}
+                  {baseQr.merchantName || 'Verified Raast Account'}
                 </span>
                 {baseQr.merchantCity && (
-                  <span className="text-neutral-600"> · {baseQr.merchantCity}</span>
+                  <span className="text-neutral-600 font-mono text-[10px]">
+                    {' '}· {baseQr.merchantCity}
+                  </span>
                 )}
               </div>
-              <span className="font-mono text-[10px] text-neutral-600">
-                Currency:{' '}
-                {baseQr.currency === '586' || !baseQr.currency ? 'PKR (586)' : baseQr.currency}
-              </span>
+              <div className="flex items-center gap-1.5">
+                <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-[#eef7f0] text-[#145c2c] border border-[#b7d9bf]">
+                  {baseQr.qrFormat === 'p2p' ? 'Raast P2P' : 'Merchant P2M'}
+                </span>
+                <span className="font-mono text-[10px] text-neutral-600">
+                  {baseQr.currency === '586' || !baseQr.currency ? 'PKR' : baseQr.currency}
+                </span>
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-neutral-100">
@@ -309,7 +319,7 @@ export function AdminAmountQrManager() {
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-neutral-100">
               <span className="text-[11px] font-semibold text-neutral-700">
-                Amount Format (Tag 54)
+                Amount Format (Tag {baseQr.qrFormat === 'p2p' ? '05' : '54'})
               </span>
               <div className="flex items-center gap-1">
                 <button
@@ -390,7 +400,8 @@ export function AdminAmountQrManager() {
                     Test Rs {Number(testPreview.amount).toLocaleString()}/-
                   </p>
                   <p className="font-mono text-[10px]">
-                    Tag 54: <strong>{testPreview.amountFormatted}</strong>
+                    Tag {testPreview.amountTag || (testPreview.qrFormat === 'p2p' ? '05' : '54')}:{' '}
+                    <strong>{testPreview.amountFormatted}</strong>
                   </p>
                   <p className="font-mono text-[10px]">
                     Tag 01: <strong>{testPreview.initiationMethod}</strong> (

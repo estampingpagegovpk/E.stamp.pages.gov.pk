@@ -1,3 +1,5 @@
+export type EmvQrFormat = 'p2m' | 'p2p';
+
 export interface EmvTlvEntry {
   tag: string;
   value: string;
@@ -6,12 +8,51 @@ export interface EmvTlvEntry {
 export interface EmvQrValidation {
   valid: boolean;
   error?: string;
+  qrFormat?: EmvQrFormat;
   merchantName?: string;
   merchantCity?: string;
   currency?: string;
   initiationMethod?: string;
   hasExistingAmount?: boolean;
   existingAmount?: string;
+  maskedIban?: string;
+}
+
+const PK_IBAN_BANK_NAMES: Record<string, string> = {
+  TMFB: 'Easypaisa (Telenor)',
+  JCMA: 'JazzCash',
+  MEZN: 'Meezan Bank',
+  HABB: 'HBL',
+  UNIL: 'United Bank (UBL)',
+  ALFH: 'Bank Alfalah',
+  MUCB: 'MCB Bank',
+  BPUN: 'Bank of Punjab',
+  ABPA: 'Allied Bank',
+  SADA: 'SadaPay',
+  NAYA: 'NayaPay',
+  ASCM: 'Askari Bank',
+  FAYS: 'Faysal Bank',
+  BAHL: 'Bank AL Habib',
+  NBPA: 'National Bank (NBP)',
+  SCBL: 'Standard Chartered',
+  SUMB: 'Summit Bank',
+  SONE: 'Soneri Bank',
+  JSBL: 'JS Bank',
+  DUIB: 'Dubai Islamic Bank',
+  MCIB: 'MCB Islamic',
+  KHBL: 'Khushhali Bank',
+};
+
+function labelFromIban(iban: string): { label: string; masked: string } {
+  const clean = String(iban || '').trim().toUpperCase();
+  if (!/^PK\d{2}[A-Z]{4}/.test(clean)) {
+    return { label: 'Raast P2P Account', masked: '' };
+  }
+  const bankCode = clean.slice(4, 8);
+  const bankName = PK_IBAN_BANK_NAMES[bankCode] || `${bankCode} Bank`;
+  const masked =
+    clean.length >= 12 ? `${clean.slice(0, 8)}••••${clean.slice(-4)}` : `${clean.slice(0, 8)}••••`;
+  return { label: `${bankName} (Raast P2P)`, masked };
 }
 
 /**
@@ -62,19 +103,39 @@ function serializeEmvTlv(entries: EmvTlvEntry[]): string {
 export function validateEmvQrPayload(raw: string): EmvQrValidation {
   const payload = String(raw || '').trim();
   if (!payload || payload.length < 30 || payload.length > 600) {
-    return { valid: false, error: 'QR data does not look like a valid EMVCo / Raast payment QR.' };
+    return {
+      valid: false,
+      error: 'QR data does not look like a valid Pakistani / Raast payment QR code.',
+    };
   }
-  if (!payload.startsWith('000201')) {
-    return { valid: false, error: 'Only EMVCo / Raast Merchant QR codes (starting with 000201) are supported.' };
+
+  const isMerchant = payload.startsWith('000201');
+  const isP2p = payload.startsWith('000202');
+
+  if (!isMerchant && !isP2p) {
+    return {
+      valid: false,
+      error:
+        'Only Pakistani EMVCo / Raast payment QR codes (Merchant 000201 or Personal P2P 000202 — JazzCash, Easypaisa, Banks) are supported.',
+    };
   }
+
   const entries = parseEmvTlv(payload);
-  if (!entries || entries.length < 5) {
+  if (!entries || entries.length < 4) {
     return { valid: false, error: 'Could not read payment tags inside this QR code.' };
   }
+
+  const getTag = (t: string) => entries.find((e) => e.tag === t)?.value;
   const last = entries[entries.length - 1];
-  if (!last || last.tag !== '63' || last.value.length !== 4) {
-    return { valid: false, error: 'Missing EMVCo CRC checksum (Tag 63).' };
+  const expectedCrcTag = isP2p ? '10' : '63';
+
+  if (!last || last.tag !== expectedCrcTag || last.value.length !== 4) {
+    return {
+      valid: false,
+      error: `Missing ${isP2p ? 'Raast P2P' : 'EMVCo'} CRC checksum (Tag ${expectedCrcTag}).`,
+    };
   }
+
   const bodyWithCrcTag = payload.slice(0, payload.length - 4);
   const expectedCrc = crc16CcittFalse(bodyWithCrcTag);
   if (expectedCrc !== last.value.toUpperCase()) {
@@ -84,19 +145,47 @@ export function validateEmvQrPayload(raw: string): EmvQrValidation {
     };
   }
 
-  const getTag = (t: string) => entries.find((e) => e.tag === t)?.value;
+  if (isP2p) {
+    const iban = getTag('04') || '';
+    if (!iban || iban.length < 10) {
+      return {
+        valid: false,
+        error: 'No valid account / IBAN (Tag 04) found inside this Raast P2P QR code.',
+      };
+    }
+    const fiName = getTag('03') || '';
+    const ibanInfo = labelFromIban(iban);
+    const existingAmount = getTag('05');
+    return {
+      valid: true,
+      qrFormat: 'p2p',
+      merchantName: fiName ? `${fiName} (Raast P2P)` : ibanInfo.label,
+      merchantCity: ibanInfo.masked,
+      currency: '586',
+      initiationMethod: getTag('01') || '12',
+      hasExistingAmount: Boolean(existingAmount && Number(existingAmount) > 0),
+      existingAmount: existingAmount || '',
+      maskedIban: ibanInfo.masked,
+    };
+  }
+
+  // Merchant P2M (000201)
   const hasMerchantAccount = entries.some((e) => {
     const n = Number(e.tag);
     return n >= 2 && n <= 51;
   });
   if (!hasMerchantAccount) {
-    return { valid: false, error: 'No merchant/bank account identifier found inside this QR code.' };
+    return {
+      valid: false,
+      error: 'No merchant/bank account identifier found inside this QR code.',
+    };
   }
 
   const existingAmount = getTag('54');
   return {
     valid: true,
-    merchantName: getTag('59') || '',
+    qrFormat: 'p2m',
+    merchantName: getTag('59') || 'Raast Merchant Account',
     merchantCity: getTag('60') || '',
     currency: getTag('53') || '586',
     initiationMethod: getTag('01') || '11',
@@ -106,18 +195,27 @@ export function validateEmvQrPayload(raw: string): EmvQrValidation {
 }
 
 /**
- * Generates a fresh valid EMVCo / Raast QR payload string with Tag 54 (Amount)
- * injected and Tag 63 (CRC-16/CCITT-FALSE) recalculated cleanly.
+ * Generates a fresh valid EMVCo / SBP Raast QR payload string with exact amount injected
+ * and CRC-16/CCITT-FALSE recalculated cleanly.
+ * - Merchant (P2M, 000201): Amount in Tag 54, CRC in Tag 63
+ * - Personal (P2P, 000202): Amount in Tag 05, CRC in Tag 10
  */
 export function buildEmvQrWithAmount(
   basePayload: string,
   amount: number,
   options?: { setDynamic?: boolean; decimalPlaces?: 0 | 2 },
-): { payload: string; amountFormatted: string; initiationMethod: string; crc: string } {
+): {
+  payload: string;
+  amountFormatted: string;
+  initiationMethod: string;
+  crc: string;
+  qrFormat: EmvQrFormat;
+  amountTag: '54' | '05';
+} {
   const cleanBase = String(basePayload || '').trim();
   const check = validateEmvQrPayload(cleanBase);
-  if (!check.valid) {
-    throw new Error(check.error || 'Invalid base EMVCo QR payload.');
+  if (!check.valid || !check.qrFormat) {
+    throw new Error(check.error || 'Invalid base payment QR payload.');
   }
   if (!Number.isFinite(amount) || amount <= 0 || amount > 10_000_000) {
     throw new Error('Amount must be a positive number.');
@@ -129,7 +227,42 @@ export function buildEmvQrWithAmount(
     decimalPlaces === 2 ? Number(amount).toFixed(2) : String(Math.round(amount));
 
   const originalEntries = parseEmvTlv(cleanBase)!;
-  // Remove existing Tag 54 (Transaction Amount) and Tag 63 (CRC)
+
+  if (check.qrFormat === 'p2p') {
+    // SBP Raast P2P (000202): Tag 05 = Amount, Tag 10 = CRC-16
+    const filtered = originalEntries
+      .filter((e) => e.tag !== '05' && e.tag !== '10')
+      .map((e) => {
+        if (e.tag === '01') {
+          return { tag: '01', value: setDynamic ? '12' : '11' };
+        }
+        return e;
+      });
+
+    // Insert Tag 05 immediately after Tag 04 (IBAN)
+    let insertIdx = filtered.findIndex((e) => e.tag === '04');
+    if (insertIdx !== -1) {
+      insertIdx += 1;
+    } else {
+      insertIdx = filtered.findIndex((e) => Number(e.tag) > 5);
+      if (insertIdx === -1) insertIdx = filtered.length;
+    }
+    filtered.splice(insertIdx, 0, { tag: '05', value: amountFormatted });
+
+    const bodyWithoutCrc = serializeEmvTlv(filtered);
+    const bodyWithCrcHeader = `${bodyWithoutCrc}1004`;
+    const crc = crc16CcittFalse(bodyWithCrcHeader);
+    return {
+      payload: `${bodyWithCrcHeader}${crc}`,
+      amountFormatted,
+      initiationMethod: setDynamic ? '12' : '11',
+      crc,
+      qrFormat: 'p2p',
+      amountTag: '05',
+    };
+  }
+
+  // EMVCo / Raast Merchant P2M (000201): Tag 54 = Amount, Tag 63 = CRC-16
   const filtered = originalEntries
     .filter((e) => e.tag !== '54' && e.tag !== '63')
     .map((e) => {
@@ -157,5 +290,7 @@ export function buildEmvQrWithAmount(
     amountFormatted,
     initiationMethod: setDynamic ? '12' : '11',
     crc,
+    qrFormat: 'p2m',
+    amountTag: '54',
   };
 }
