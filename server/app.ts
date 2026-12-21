@@ -10,6 +10,7 @@ import {
   type DbClient,
   type DbExecutor,
 } from './db.ts';
+import { extractPaymentSlipDetails, sanitizeSlipDetails } from './slipReader.ts';
 import {
   countActiveEmailSenders,
   createAndSendPasswordResetOtp,
@@ -327,6 +328,15 @@ function mapChallanRow(row: Record<string, unknown>) {
     transactionId: String(row.transaction_id),
     senderAccount: String(row.sender_account),
     slipImage: String(row.slip_image || ''),
+    slipDetails: (() => {
+      const raw = String(row.slip_meta_json || '').trim();
+      if (!raw) return null;
+      try {
+        return sanitizeSlipDetails(JSON.parse(raw));
+      } catch {
+        return null;
+      }
+    })(),
     note: String(row.note || ''),
     status: String(row.status) as 'unpaid' | 'pending' | 'approved' | 'rejected' | 'cancelled',
     adminNote: String(row.admin_note || ''),
@@ -1992,28 +2002,14 @@ async function buildApiApp(): Promise<express.Express> {
       new Set(challans.map((c) => Math.floor(Number(c.totalAmount) || 0)).filter((a) => a > 0)),
     );
     const qrByAmount = new Map<number, string>();
-    if (amounts.length > 0) {
-      const placeholders = amounts.map(() => '?').join(', ');
-      const rows = await db.queryAll<{ amount: number; qr_image: string }>(
-        `SELECT amount, qr_image FROM amount_qr_codes WHERE amount IN (${placeholders})`,
-        amounts,
-      );
-      for (const r of rows) {
-        if (r.qr_image) {
-          qrByAmount.set(Number(r.amount), String(r.qr_image));
-        }
-      }
-    }
-
     const basePayload = String(cfg.baseQrPayload || '').trim();
     const setDynamic = cfg.baseQrDynamic !== false;
     const decimalPlaces: 0 | 2 = Number(cfg.baseQrDecimals) === 2 ? 2 : 0;
     const fallbackQr = cfg.paymentQrImage || '';
 
-    // Auto-generate dynamic EMVCo / Raast QR for any amount without a manual override
+    // Primary: whenever a Base QR is uploaded, generate a fresh QR with exact amount for EVERY challan
     if (basePayload) {
       for (const amt of amounts) {
-        if (qrByAmount.has(amt)) continue;
         try {
           const built = buildEmvQrWithAmount(basePayload, amt, {
             setDynamic,
@@ -2027,7 +2023,19 @@ async function buildApiApp(): Promise<express.Express> {
           });
           qrByAmount.set(amt, dataUrl);
         } catch {
-          // fall back cleanly to static QR image if base payload fails
+          // fall back cleanly below if base payload fails
+        }
+      }
+    } else if (amounts.length > 0) {
+      // Legacy fallback only when no Base QR is configured
+      const placeholders = amounts.map(() => '?').join(', ');
+      const rows = await db.queryAll<{ amount: number; qr_image: string }>(
+        `SELECT amount, qr_image FROM amount_qr_codes WHERE amount IN (${placeholders})`,
+        amounts,
+      );
+      for (const r of rows) {
+        if (r.qr_image) {
+          qrByAmount.set(Number(r.amount), String(r.qr_image));
         }
       }
     }
@@ -2072,16 +2080,20 @@ async function buildApiApp(): Promise<express.Express> {
       const raw200 = Number(req.body?.qty200 ?? 0);
       const raw300 = Number(req.body?.qty300 ?? 0);
 
+      const maxQty = 5000;
       if (
         !Number.isInteger(raw100) ||
-        !ALLOWED_PACK_QTYS.has(raw100) ||
+        raw100 < 0 ||
+        raw100 > maxQty ||
         !Number.isInteger(raw200) ||
-        !ALLOWED_PACK_QTYS.has(raw200) ||
+        raw200 < 0 ||
+        raw200 > maxQty ||
         !Number.isInteger(raw300) ||
-        !ALLOWED_PACK_QTYS.has(raw300)
+        raw300 < 0 ||
+        raw300 > maxQty
       ) {
         res.status(400).json({
-          error: 'Invalid pack selection. Choose only 0, 1, 5, 7, 15, 20, or 50 stamps per denomination.',
+          error: 'Enter a valid stamp quantity (0 to 5,000 per denomination).',
         });
         return;
       }
@@ -2091,7 +2103,7 @@ async function buildApiApp(): Promise<express.Express> {
       const qty300 = raw300;
 
       if (qty100 + qty200 + qty300 <= 0) {
-        res.status(400).json({ error: 'Select at least one stamp pack (Rs 100, 200, or 300).' });
+        res.status(400).json({ error: 'Select at least one stamp (Rs 100, 200, or 300).' });
         return;
       }
 
@@ -2201,7 +2213,19 @@ async function buildApiApp(): Promise<express.Express> {
         return;
       }
 
-      if (!transactionId && !slipImage) {
+      const slipDetails = sanitizeSlipDetails(req.body?.slipDetails);
+      const effectiveTid = (transactionId || slipDetails?.transactionId || '').slice(0, 80);
+      const effectiveSenderFromSlip = [slipDetails?.senderName, slipDetails?.senderNumber]
+        .filter(Boolean)
+        .join(' · ')
+        .slice(0, 80);
+      const effectivePaymentMethod = isCardMode
+        ? 'Card Payment (Online Checkout)'
+        : slipDetails?.bankOrApp
+        ? slipDetails.bankOrApp.slice(0, 50)
+        : paymentMethod;
+
+      if (!effectiveTid && !slipImage) {
         res.status(400).json({
           error: isCardMode
             ? 'Please upload your payment receipt for proof or enter your Payment Reference / Auth ID.'
@@ -2209,7 +2233,8 @@ async function buildApiApp(): Promise<express.Express> {
         });
         return;
       }
-      const normalizedSenderAccount = senderAccount || (isCardMode ? 'CARD-ONLINE' : 'QR-PAY');
+      const normalizedSenderAccount =
+        senderAccount || effectiveSenderFromSlip || (isCardMode ? 'CARD-ONLINE' : 'QR-PAY');
 
       const vendorUid = req.session.uid;
       const outcome = await db.transaction(async (tx) => {
@@ -2229,15 +2254,17 @@ async function buildApiApp(): Promise<express.Express> {
 
         const now = new Date().toISOString();
         const nextNote = noteInput !== undefined ? noteInput : String(row.note || '');
+        const slipMetaJson = slipDetails ? JSON.stringify(slipDetails) : '';
         await tx.execute(
           `UPDATE challans
-           SET payment_method = ?, transaction_id = ?, sender_account = ?, slip_image = ?, note = ?, status = 'pending', updated_at = ?
+           SET payment_method = ?, transaction_id = ?, sender_account = ?, slip_image = ?, slip_meta_json = ?, note = ?, status = 'pending', updated_at = ?
            WHERE id = ? AND vendor_uid = ?`,
           [
-            paymentMethod,
-            transactionId || 'SLIP-UPLOADED',
+            effectivePaymentMethod,
+            effectiveTid || 'SLIP-UPLOADED',
             normalizedSenderAccount,
             slipImage,
+            slipMetaJson,
             nextNote,
             now,
             id,
@@ -2934,6 +2961,145 @@ async function buildApiApp(): Promise<express.Express> {
       }
 
       res.json({ ok: true });
+    }),
+  );
+
+  // Vendor Smart Slip Reader (reads ANY bank/wallet receipt automatically via Gemini server-side)
+  app.post(
+    '/api/vendor/challans/:id/parse-slip',
+    requireAuth,
+    wrap(async (req, res) => {
+      if (req.session?.role !== 'vendor') {
+        res.status(403).json({ error: 'Vendor access required.' });
+        return;
+      }
+      const id = String(req.params.id || '').trim();
+      const row = await db.queryOne<{ vendor_uid: string; status: string }>(
+        'SELECT vendor_uid, status FROM challans WHERE id = ?',
+        [id],
+      );
+      if (!row || String(row.vendor_uid) !== req.session.uid) {
+        res.status(404).json({ error: 'Challan not found.' });
+        return;
+      }
+      if (String(row.status) !== 'unpaid') {
+        res.status(400).json({ error: 'Slip reader is available for unpaid challans only.' });
+        return;
+      }
+
+      let slipImage = '';
+      try {
+        slipImage = validateSlipImage(req.body?.slipImage);
+      } catch (err) {
+        res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid slip image.' });
+        return;
+      }
+      if (!slipImage) {
+        res.status(400).json({ error: 'Upload a payment slip image first.' });
+        return;
+      }
+
+      try {
+        const details = await extractPaymentSlipDetails(slipImage);
+        res.json({ ok: true, details });
+      } catch (err) {
+        res.status(502).json({
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Could not read receipt details automatically. You can still submit manually.',
+        });
+      }
+    }),
+  );
+
+  // Admin Delete Single Slip Image (keeps ALL challan text & extracted receipt details permanently)
+  app.delete(
+    '/api/admin/challans/:id/slip',
+    requireAdmin,
+    wrap(async (req, res) => {
+      const id = String(req.params.id || '').trim();
+      const row = await db.queryOne<{ id: string }>('SELECT id FROM challans WHERE id = ?', [id]);
+      if (!row) {
+        res.status(404).json({ error: 'Challan not found.' });
+        return;
+      }
+      await db.execute("UPDATE challans SET slip_image = '', updated_at = ? WHERE id = ?", [
+        new Date().toISOString(),
+        id,
+      ]);
+      res.json({ ok: true, id });
+    }),
+  );
+
+  // Admin Bulk Cleanup for Processed Challan Slip Images (never touches pending challans or text records)
+  app.post(
+    '/api/admin/challans/clean-slips',
+    requireAdmin,
+    wrap(async (req, res) => {
+      const olderThanDays = Math.max(0, Math.min(3650, Math.floor(Number(req.body?.olderThanDays) || 0)));
+      const nowIso = new Date().toISOString();
+
+      let clearedCount = 0;
+      if (olderThanDays > 0) {
+        const cutoffIso = new Date(Date.now() - olderThanDays * 24 * 60 * 60 * 1000).toISOString();
+        const toClear = await db.queryOne<{ cnt: number | string }>(
+          `SELECT COUNT(*) AS cnt FROM challans
+           WHERE status IN ('approved', 'rejected') AND slip_image != '' AND updated_at <= ?`,
+          [cutoffIso],
+        );
+        clearedCount = Number(toClear?.cnt) || 0;
+        if (clearedCount > 0) {
+          await db.execute(
+            `UPDATE challans SET slip_image = '', updated_at = ?
+             WHERE status IN ('approved', 'rejected') AND slip_image != '' AND updated_at <= ?`,
+            [nowIso, cutoffIso],
+          );
+        }
+      } else {
+        const toClear = await db.queryOne<{ cnt: number | string }>(
+          `SELECT COUNT(*) AS cnt FROM challans
+           WHERE status IN ('approved', 'rejected') AND slip_image != ''`,
+        );
+        clearedCount = Number(toClear?.cnt) || 0;
+        if (clearedCount > 0) {
+          await db.execute(
+            `UPDATE challans SET slip_image = '', updated_at = ?
+             WHERE status IN ('approved', 'rejected') AND slip_image != ''`,
+            [nowIso],
+          );
+        }
+      }
+
+      const rem = await db.queryOne<{ cnt: number | string }>(
+        `SELECT COUNT(*) AS cnt FROM challans WHERE slip_image != ''`,
+      );
+      res.json({
+        ok: true,
+        clearedCount,
+        remainingCount: Number(rem?.cnt) || 0,
+      });
+    }),
+  );
+
+  // Admin Delete Stored Vendor KYC Images (keeps vendor account, CNIC text, stock & stamp history intact)
+  app.delete(
+    '/api/admin/vendors/:uid/photos',
+    requireAdmin,
+    wrap(async (req, res) => {
+      const uid = String(req.params.uid || '').trim();
+      const row = await db.queryOne<{ uid: string }>('SELECT uid FROM vendors WHERE uid = ?', [uid]);
+      if (!row) {
+        res.status(404).json({ error: 'Vendor not found.' });
+        return;
+      }
+      await db.execute(
+        `UPDATE vendors
+         SET photo_image = '', cnic_front_image = '', cnic_back_image = '', updated_at = ?
+         WHERE uid = ?`,
+        [new Date().toISOString(), uid],
+      );
+      res.json({ ok: true, uid });
     }),
   );
 

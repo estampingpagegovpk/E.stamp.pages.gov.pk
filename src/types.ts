@@ -88,6 +88,19 @@ export interface EmailLogEntry {
   createdAt: string;
 }
 
+export interface SlipExtractedDetails {
+  bankOrApp?: string;
+  amount?: number | null;
+  transactionId?: string;
+  senderName?: string;
+  senderNumber?: string;
+  recipientName?: string;
+  paymentDateTime?: string;
+  statusText?: string;
+  notes?: string;
+  extractedAt?: string;
+}
+
 export interface ChallanRequest {
   id: string;
   vendorUid: string;
@@ -106,6 +119,7 @@ export interface ChallanRequest {
   transactionId: string;
   senderAccount: string;
   slipImage: string;
+  slipDetails?: SlipExtractedDetails | null;
   note: string;
   status: 'unpaid' | 'pending' | 'approved' | 'rejected' | 'cancelled';
   adminNote: string;

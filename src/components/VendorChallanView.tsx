@@ -19,11 +19,11 @@ import {
 import { apiFetch } from '../api';
 import { COPY } from '../i18n';
 import {
-  CHALLAN_PACK_OPTIONS,
   CHALLAN_RATES,
   ChallanRequest,
   Language,
   PortalConfig,
+  SlipExtractedDetails,
   VendorProfile,
 } from '../types';
 import {
@@ -104,6 +104,9 @@ export function VendorChallanView({
   const [transactionId, setTransactionId] = useState('');
   const [slipImage, setSlipImage] = useState('');
   const [slipName, setSlipName] = useState('');
+  const [slipDetails, setSlipDetails] = useState<SlipExtractedDetails | null>(null);
+  const [parsingSlip, setParsingSlip] = useState(false);
+  const [parseSlipError, setParseSlipError] = useState('');
   const [payError, setPayError] = useState('');
   const [paying, setPaying] = useState(false);
   const [paidSuccessMsg, setPaidSuccessMsg] = useState('');
@@ -197,12 +200,40 @@ export function VendorChallanView({
 
   const handleSlipFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     setPayError('');
+    setParseSlipError('');
+    setSlipDetails(null);
     const file = e.target.files?.[0];
     if (!file) return;
     try {
       const compressed = await compressSlipImage(file);
       setSlipImage(compressed);
       setSlipName(file.name);
+      if (activeChallan && activeChallan.status === 'unpaid') {
+        setParsingSlip(true);
+        try {
+          const res = await apiFetch<{ ok: boolean; details: SlipExtractedDetails }>(
+            `/api/vendor/challans/${encodeURIComponent(activeChallan.id)}/parse-slip`,
+            {
+              method: 'POST',
+              body: JSON.stringify({ slipImage: compressed }),
+            },
+          );
+          if (res.details) {
+            setSlipDetails(res.details);
+            if (res.details.transactionId) {
+              setTransactionId(res.details.transactionId);
+            }
+          }
+        } catch (parseErr) {
+          setParseSlipError(
+            parseErr instanceof Error
+              ? parseErr.message
+              : 'Could not read slip details automatically. You can still submit manually.',
+          );
+        } finally {
+          setParsingSlip(false);
+        }
+      }
     } catch (err) {
       setPayError(err instanceof Error ? err.message : 'Could not read slip image.');
     }
@@ -233,9 +264,10 @@ export function VendorChallanView({
           body: JSON.stringify({
             paymentMethod: isCardMode
               ? 'Card Payment (Online Checkout)'
-              : 'Scan to Pay (QR Code)',
+              : slipDetails?.bankOrApp || 'Scan to Pay (QR Code)',
             transactionId: transactionId.trim(),
             slipImage,
+            slipDetails,
           }),
         },
       );
@@ -244,8 +276,10 @@ export function VendorChallanView({
       setTransactionId('');
       setSlipImage('');
       setSlipName('');
+      setSlipDetails(null);
+      setParseSlipError('');
       setPaidSuccessMsg(
-        `Slip submitted for Challan ${res.challan.id}. Your submission is now under review.`,
+        `Proof submitted for Challan ${res.challan.id}. Verification takes up to 2 days (48 hours).`,
       );
     } catch (err) {
       setPayError(err instanceof Error ? err.message : 'Payment submission failed.');
@@ -602,26 +636,127 @@ export function VendorChallanView({
                   </label>
 
                   {slipImage && (
-                    <div className="flex items-center gap-3 p-2.5 bg-neutral-50 border border-neutral-300 rounded">
-                      <ImageIcon className="w-4 h-4 text-[#1a7a3a] shrink-0" />
-                      <img
-                        src={slipImage}
-                        alt="Uploaded slip preview"
-                        className="h-16 w-auto rounded border border-neutral-300 object-contain bg-white"
-                      />
-                      <span className="text-xs font-medium text-neutral-700 truncate">
-                        {slipName}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSlipImage('');
-                          setSlipName('');
-                        }}
-                        className="text-xs font-semibold text-red-700 underline ml-auto cursor-pointer shrink-0"
-                      >
-                        Remove Slip
-                      </button>
+                    <div className="space-y-2.5">
+                      <div className="flex items-center gap-3 p-2.5 bg-neutral-50 border border-neutral-300 rounded">
+                        <ImageIcon className="w-4 h-4 text-[#1a7a3a] shrink-0" />
+                        <img
+                          src={slipImage}
+                          alt="Uploaded slip preview"
+                          className="h-16 w-auto rounded border border-neutral-300 object-contain bg-white"
+                        />
+                        <div className="min-w-0">
+                          <span className="block text-xs font-medium text-neutral-700 truncate">
+                            {slipName}
+                          </span>
+                          {parsingSlip && (
+                            <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#1a7a3a] mt-0.5">
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                              Reading payment slip details automatically...
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSlipImage('');
+                            setSlipName('');
+                            setSlipDetails(null);
+                            setParseSlipError('');
+                          }}
+                          className="text-xs font-semibold text-red-700 underline ml-auto cursor-pointer shrink-0"
+                        >
+                          Remove Slip
+                        </button>
+                      </div>
+
+                      {slipDetails && (
+                        <div className="bg-[#f4fbf6] border border-[#b7d9bf] rounded p-3 text-xs space-y-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-[#cde3cd]">
+                            <span className="font-bold text-[#145c2c]">
+                              Auto-Detected Slip Details
+                            </span>
+                            {slipDetails.amount !== null && slipDetails.amount !== undefined && (
+                              <span
+                                className={`text-[11px] font-bold px-2 py-0.5 rounded border ${
+                                  Math.abs(slipDetails.amount - activeChallan.totalAmount) < 1
+                                    ? 'text-[#1a7a3a] bg-white border-[#b7d9bf]'
+                                    : 'text-amber-800 bg-amber-50 border-amber-300'
+                                }`}
+                              >
+                                {Math.abs(slipDetails.amount - activeChallan.totalAmount) < 1
+                                  ? `Amount matches Rs ${activeChallan.totalAmount.toLocaleString()}/-`
+                                  : `Detected Rs ${slipDetails.amount.toLocaleString()}/- (Challan Rs ${activeChallan.totalAmount.toLocaleString()}/-)`}
+                              </span>
+                            )}
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-[11px]">
+                            {slipDetails.bankOrApp && (
+                              <p>
+                                <span className="text-neutral-500">Bank / App: </span>
+                                <strong className="text-neutral-900">{slipDetails.bankOrApp}</strong>
+                              </p>
+                            )}
+                            {slipDetails.amount !== null && slipDetails.amount !== undefined && (
+                              <p>
+                                <span className="text-neutral-500">Amount: </span>
+                                <strong className="font-mono text-neutral-900">
+                                  Rs {slipDetails.amount.toLocaleString()}/-
+                                </strong>
+                              </p>
+                            )}
+                            {slipDetails.transactionId && (
+                              <p>
+                                <span className="text-neutral-500">TID / Ref: </span>
+                                <strong className="font-mono text-neutral-900">
+                                  {slipDetails.transactionId}
+                                </strong>
+                              </p>
+                            )}
+                            {slipDetails.senderName && (
+                              <p>
+                                <span className="text-neutral-500">From Name: </span>
+                                <strong className="text-neutral-900">{slipDetails.senderName}</strong>
+                              </p>
+                            )}
+                            {slipDetails.senderNumber && (
+                              <p>
+                                <span className="text-neutral-500">From No.: </span>
+                                <strong className="font-mono text-neutral-900">
+                                  {slipDetails.senderNumber}
+                                </strong>
+                              </p>
+                            )}
+                            {slipDetails.recipientName && (
+                              <p>
+                                <span className="text-neutral-500">To: </span>
+                                <strong className="text-neutral-900">
+                                  {slipDetails.recipientName}
+                                </strong>
+                              </p>
+                            )}
+                            {slipDetails.paymentDateTime && (
+                              <p>
+                                <span className="text-neutral-500">Date / Time: </span>
+                                <strong className="text-neutral-900">
+                                  {slipDetails.paymentDateTime}
+                                </strong>
+                              </p>
+                            )}
+                            {slipDetails.statusText && (
+                              <p>
+                                <span className="text-neutral-500">Status: </span>
+                                <strong className="text-neutral-900">{slipDetails.statusText}</strong>
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      )}
+
+                      {parseSlipError && (
+                        <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-2.5 py-1.5">
+                          {parseSlipError}
+                        </p>
+                      )}
                     </div>
                   )}
 
@@ -693,29 +828,24 @@ export function VendorChallanView({
 
           {mode === 'create' && (
             <div className="max-w-3xl mx-auto space-y-5">
-              {/* Pre-Generation Official Pack Builder — ZERO Payment Destination Details Shown Before Generation */}
+              {/* Pre-Generation Quantity Builder — ZERO Payment Destination Details Shown Before Generation */}
               <div className="bg-white border-2 border-[#1a7a3a]/25 rounded-md overflow-hidden shadow-xs">
                 <div className="bg-gradient-to-r from-[#145c2c] via-[#1a7a3a] to-[#1f8a42] text-white px-5 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-emerald-100">
-                      Official E-Stamp Requisition · Form 32-A
+                      E-Stamp Requisition · Form 32-A
                     </p>
                     <h2 className="text-base sm:text-lg font-extrabold tracking-tight mt-0.5">
-                      Select Stamp Packs (Rs 100, 200 &amp; 300)
+                      Select Stamp Quantity (Rs 100, 200 &amp; 300)
                     </h2>
-                  </div>
-                  <div className="text-right">
-                    <span className="inline-block px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider bg-white/15 border border-white/25 rounded">
-                      Standard Authorized Packs
-                    </span>
                   </div>
                 </div>
 
                 <div className="p-5 sm:p-6">
                   <p className="text-xs text-neutral-600 mb-3">
-                    Choose an authorized pack quantity (<strong>1, 5, 7, 15, 20, or 50</strong>) for
-                    one or more denominations to generate your official Challan Form 32-A. Payment
-                    QR code is displayed only on the generated Challan slip.
+                    Enter how many stamps you need for Rs 100, Rs 200, or Rs 300 to calculate your
+                    total and generate Challan Form 32-A. Payment QR code is displayed only on the
+                    generated Challan slip.
                   </p>
 
                   <div className="mb-5 px-3.5 py-2.5 bg-[#f7faf7] border border-[#cde3cd] rounded flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs">
@@ -783,60 +913,68 @@ export function VendorChallanView({
                               : 'border-neutral-200 bg-white hover:border-neutral-300'
                           }`}
                         >
-                          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
                             <div>
                               <h3 className="text-sm font-extrabold text-neutral-900">
                                 {item.label}
                               </h3>
                               <p className="text-[11px] text-neutral-500">
-                                Select pack quantity
+                                Enter quantity (0 to 5,000)
                               </p>
                             </div>
-                            <div className="text-right font-mono tabular-nums">
-                              <span className="block text-[10px] uppercase tracking-wider text-neutral-500">
-                                Payable Total
-                              </span>
-                              <strong
-                                className={`text-sm sm:text-base font-extrabold ${
-                                  active ? 'text-[#1a7a3a]' : 'text-neutral-400'
-                                }`}
-                              >
-                                Rs {item.sub.toLocaleString()}/-
-                              </strong>
-                            </div>
-                          </div>
-
-                          <div className="grid grid-cols-4 sm:grid-cols-7 gap-2">
-                            {CHALLAN_PACK_OPTIONS.map((packQty) => {
-                              const selected = item.qty === packQty;
-                              return (
+                            <div className="flex items-center gap-4">
+                              <div className="inline-flex items-center border border-neutral-300 rounded overflow-hidden bg-white">
                                 <button
-                                  key={packQty}
                                   type="button"
-                                  onClick={() => item.setQty(packQty)}
-                                  className={`py-2 px-1 rounded border text-center transition-all cursor-pointer ${
-                                    selected
-                                      ? 'bg-[#1a7a3a] text-white border-[#145c2c] shadow-xs'
-                                      : packQty === 0
-                                      ? 'bg-neutral-50 text-neutral-500 border-neutral-200 hover:bg-neutral-100'
-                                      : 'bg-white text-neutral-800 border-neutral-300 hover:border-[#1a7a3a] hover:text-[#1a7a3a]'
+                                  aria-label={`Decrease ${item.label} quantity`}
+                                  onClick={() => item.setQty(Math.max(0, item.qty - 1))}
+                                  className="w-9 h-9 flex items-center justify-center text-base font-bold text-neutral-700 hover:bg-neutral-100 cursor-pointer border-r border-neutral-300"
+                                >
+                                  −
+                                </button>
+                                <input
+                                  type="number"
+                                  inputMode="numeric"
+                                  min={0}
+                                  max={5000}
+                                  step={1}
+                                  aria-label={`${item.label} quantity`}
+                                  value={item.qty}
+                                  onChange={(e) => {
+                                    const raw = e.target.value;
+                                    if (raw === '') {
+                                      item.setQty(0);
+                                      return;
+                                    }
+                                    const parsed = Math.floor(Number(raw));
+                                    if (Number.isFinite(parsed)) {
+                                      item.setQty(Math.max(0, Math.min(5000, parsed)));
+                                    }
+                                  }}
+                                  className="w-20 h-9 text-center font-mono text-sm font-extrabold text-neutral-900 focus:outline-none tabular-nums"
+                                />
+                                <button
+                                  type="button"
+                                  aria-label={`Increase ${item.label} quantity`}
+                                  onClick={() => item.setQty(Math.min(5000, item.qty + 1))}
+                                  className="w-9 h-9 flex items-center justify-center text-base font-bold text-neutral-700 hover:bg-neutral-100 cursor-pointer border-l border-neutral-300"
+                                >
+                                  +
+                                </button>
+                              </div>
+                              <div className="text-right font-mono tabular-nums min-w-[96px]">
+                                <span className="block text-[10px] uppercase tracking-wider text-neutral-500">
+                                  Payable Total
+                                </span>
+                                <strong
+                                  className={`text-sm sm:text-base font-extrabold ${
+                                    active ? 'text-[#1a7a3a]' : 'text-neutral-400'
                                   }`}
                                 >
-                                  <span className="block font-mono text-sm font-extrabold leading-none">
-                                    {packQty === 0 ? 'None' : packQty}
-                                  </span>
-                                  {packQty > 0 && (
-                                    <span
-                                      className={`block font-mono text-[10px] mt-1 leading-none tabular-nums ${
-                                        selected ? 'text-emerald-100' : 'text-neutral-500'
-                                      }`}
-                                    >
-                                      Rs {(packQty * item.rate).toLocaleString()}
-                                    </span>
-                                  )}
-                                </button>
-                              );
-                            })}
+                                  Rs {item.sub.toLocaleString()}/-
+                                </strong>
+                              </div>
+                            </div>
                           </div>
                         </div>
                       );

@@ -200,6 +200,16 @@ export function AdminDashboardView({
   const [testTargetEmail, setTestTargetEmail] = useState('');
   const [testingSenderId, setTestingSenderId] = useState('');
 
+  // Slip Image & KYC Photo Cleanup state (keeps ALL text records & auto-read details intact)
+  const [cleanOlderDays, setCleanOlderDays] = useState<number>(0);
+  const [confirmCleanSlips, setConfirmCleanSlips] = useState(false);
+  const [cleaningSlips, setCleaningSlips] = useState(false);
+  const [cleanSlipsMsg, setCleanSlipsMsg] = useState('');
+  const [confirmDeleteSlipId, setConfirmDeleteSlipId] = useState('');
+  const [deletingSlipId, setDeletingSlipId] = useState('');
+  const [confirmClearPhotosUid, setConfirmClearPhotosUid] = useState('');
+  const [clearingPhotosUid, setClearingPhotosUid] = useState('');
+
   // Stamp Rates & Broadcast Notification state
   const [rate100, setRate100] = useState<number>(config.rate100 ?? CHALLAN_RATES[100]);
   const [rate200, setRate200] = useState<number>(config.rate200 ?? CHALLAN_RATES[200]);
@@ -563,6 +573,81 @@ export function AdminDashboardView({
       });
     } finally {
       setDeleteBusy(false);
+    }
+  };
+
+  const handleDeleteSingleSlipImage = async (challanId: string) => {
+    setDeletingSlipId(challanId);
+    setCleanSlipsMsg('');
+    try {
+      await apiFetch(`/api/admin/challans/${encodeURIComponent(challanId)}/slip`, {
+        method: 'DELETE',
+      });
+      setChallans((prev) =>
+        prev.map((c) => (c.id === challanId ? { ...c, slipImage: '' } : c)),
+      );
+      setConfirmDeleteSlipId('');
+      setCleanSlipsMsg(
+        `Deleted slip image for ${challanId}. All payment text & extracted details remain saved.`,
+      );
+    } catch (err) {
+      setCleanSlipsMsg(err instanceof Error ? err.message : 'Failed to delete slip image.');
+    } finally {
+      setDeletingSlipId('');
+    }
+  };
+
+  const handleBulkCleanSlips = async () => {
+    setCleaningSlips(true);
+    setCleanSlipsMsg('');
+    try {
+      const res = await apiFetch<{ ok: boolean; clearedCount: number; remainingCount: number }>(
+        '/api/admin/challans/clean-slips',
+        {
+          method: 'POST',
+          body: JSON.stringify({ olderThanDays: cleanOlderDays }),
+        },
+      );
+      setConfirmCleanSlips(false);
+      await loadOverview();
+      setCleanSlipsMsg(
+        res.clearedCount > 0
+          ? `Removed ${res.clearedCount} processed slip image${res.clearedCount === 1 ? '' : 's'} (${res.remainingCount} still stored). All text records & extracted details are safe.`
+          : 'No matching approved/rejected slip images found to remove.',
+      );
+    } catch (err) {
+      setCleanSlipsMsg(err instanceof Error ? err.message : 'Failed to clean old slip images.');
+    } finally {
+      setCleaningSlips(false);
+    }
+  };
+
+  const handleClearVendorPhotos = async (uid: string, name: string) => {
+    setClearingPhotosUid(uid);
+    setVendorActionNotice(null);
+    try {
+      await apiFetch(`/api/admin/vendors/${encodeURIComponent(uid)}/photos`, {
+        method: 'DELETE',
+      });
+      setVendors((prev) =>
+        prev.map((v) =>
+          v.uid === uid
+            ? { ...v, photoImage: '', cnicFrontImage: '', cnicBackImage: '' }
+            : v,
+        ),
+      );
+      setConfirmClearPhotosUid('');
+      setVendorActionNotice({
+        type: 'ok',
+        text: `Cleared stored KYC photos for ${name}. Account text, CNIC number, stock & history remain saved.`,
+      });
+    } catch (err) {
+      setVendorActionNotice({
+        type: 'warn',
+        text: err instanceof Error ? err.message : 'Failed to clear KYC photos.',
+      });
+    } finally {
+      setClearingPhotosUid('');
     }
   };
 
@@ -1276,6 +1361,76 @@ export function AdminDashboardView({
             />
           </div>
 
+          {/* Slip Image Storage & Cleanup Bar (keeps ALL text records & auto-read details permanently) */}
+          {(() => {
+            const withImages = challans.filter((ch) => Boolean(ch.slipImage));
+            const totalChars = withImages.reduce((sum, ch) => sum + (ch.slipImage?.length || 0), 0);
+            const approxBytes = Math.round(totalChars * 0.75);
+            const sizeLabel =
+              approxBytes >= 1_048_576
+                ? `${(approxBytes / 1_048_576).toFixed(2)} MB`
+                : `${Math.max(0, Math.round(approxBytes / 1024))} KB`;
+            return (
+              <div className="px-4 py-2.5 border-b border-neutral-200 bg-[#f7faf7] flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="text-neutral-700">
+                  <strong className="text-neutral-900">{withImages.length}</strong> slip image
+                  {withImages.length === 1 ? '' : 's'} stored (
+                  <span className="font-mono font-semibold">{sizeLabel}</span>) · Deleting images
+                  keeps all payment text &amp; auto-detected details safe.
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={cleanOlderDays}
+                    onChange={(e) => {
+                      setCleanOlderDays(Number(e.target.value) || 0);
+                      setConfirmCleanSlips(false);
+                    }}
+                    className="px-2 py-1 text-[11px] bg-white border border-neutral-300 rounded"
+                  >
+                    <option value={0}>All Approved / Rejected</option>
+                    <option value={30}>Processed &gt; 30 days old</option>
+                    <option value={90}>Processed &gt; 90 days old</option>
+                  </select>
+
+                  {!confirmCleanSlips ? (
+                    <button
+                      type="button"
+                      disabled={withImages.length === 0 || cleaningSlips}
+                      onClick={() => setConfirmCleanSlips(true)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-red-700 bg-white border border-red-300 rounded hover:bg-red-50 cursor-pointer disabled:opacity-45"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      Delete Old Slips
+                    </button>
+                  ) : (
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={cleaningSlips}
+                        onClick={() => void handleBulkCleanSlips()}
+                        className="px-2.5 py-1 text-[11px] font-bold text-white bg-red-700 rounded hover:bg-red-800 cursor-pointer disabled:opacity-50"
+                      >
+                        {cleaningSlips ? 'Cleaning...' : 'Confirm Delete Images'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmCleanSlips(false)}
+                        className="px-2 py-1 text-[11px] font-semibold text-neutral-700 bg-white border border-neutral-300 rounded cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {cleanSlipsMsg && (
+                  <p className="w-full text-[11px] font-semibold text-[#1a7a3a]">{cleanSlipsMsg}</p>
+                )}
+              </div>
+            );
+          })()}
+
           {loading ? (
             <div className="p-8 text-center text-sm text-neutral-500">{t.loading}</div>
           ) : (
@@ -1316,15 +1471,96 @@ export function AdminDashboardView({
                           {c.paymentMethod} · <span className="font-mono">{c.transactionId}</span>
                         </p>
                         <p className="text-neutral-600">From: {c.senderAccount}</p>
-                        {c.slipImage && (
-                          <button
-                            type="button"
-                            onClick={() => setSlipModalUrl(c.slipImage)}
-                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#1a7a3a] bg-neutral-100 border border-neutral-300 rounded cursor-pointer"
-                          >
-                            <Eye className="w-3 h-3" />
-                            View Uploaded Slip
-                          </button>
+
+                        {c.slipDetails && (
+                          <div className="mt-1 p-2 bg-[#f7faf7] border border-[#cde3cd] rounded text-[10.5px] space-y-0.5 text-neutral-700">
+                            <div className="flex flex-wrap items-center justify-between gap-1 font-bold text-[#145c2c]">
+                              <span>Auto-Read: {c.slipDetails.bankOrApp || 'Receipt'}</span>
+                              {c.slipDetails.amount !== null &&
+                                c.slipDetails.amount !== undefined && (
+                                  <span
+                                    className={
+                                      Math.abs(c.slipDetails.amount - c.totalAmount) < 1
+                                        ? 'text-[#1a7a3a]'
+                                        : 'text-amber-800'
+                                    }
+                                  >
+                                    Rs {c.slipDetails.amount.toLocaleString()}/-
+                                    {Math.abs(c.slipDetails.amount - c.totalAmount) < 1
+                                      ? ' ✓'
+                                      : ' (Mismatch!)'}
+                                  </span>
+                                )}
+                            </div>
+                            {(c.slipDetails.senderName || c.slipDetails.senderNumber) && (
+                              <p>
+                                Sender:{' '}
+                                <strong>
+                                  {[c.slipDetails.senderName, c.slipDetails.senderNumber]
+                                    .filter(Boolean)
+                                    .join(' · ')}
+                                </strong>
+                              </p>
+                            )}
+                            {c.slipDetails.recipientName && (
+                              <p>To: {c.slipDetails.recipientName}</p>
+                            )}
+                            {c.slipDetails.paymentDateTime && (
+                              <p className="font-mono text-[10px]">
+                                {c.slipDetails.paymentDateTime}
+                                {c.slipDetails.statusText ? ` · ${c.slipDetails.statusText}` : ''}
+                              </p>
+                            )}
+                          </div>
+                        )}
+
+                        {c.slipImage ? (
+                          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                            <button
+                              type="button"
+                              onClick={() => setSlipModalUrl(c.slipImage)}
+                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#1a7a3a] bg-neutral-100 border border-neutral-300 rounded cursor-pointer"
+                            >
+                              <Eye className="w-3 h-3" />
+                              View Slip
+                            </button>
+
+                            {confirmDeleteSlipId === c.id ? (
+                              <span className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={deletingSlipId === c.id}
+                                  onClick={() => void handleDeleteSingleSlipImage(c.id)}
+                                  className="px-2 py-1 text-[10.5px] font-bold text-white bg-red-700 rounded cursor-pointer disabled:opacity-50"
+                                >
+                                  {deletingSlipId === c.id ? '...' : 'Confirm'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteSlipId('')}
+                                  className="px-1.5 py-1 text-[10.5px] font-semibold text-neutral-600 bg-white border border-neutral-300 rounded cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteSlipId(c.id)}
+                                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-red-700 bg-white border border-red-200 rounded hover:bg-red-50 cursor-pointer"
+                                title="Delete stored image only (keeps text record)"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                Delete Image
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          c.status !== 'unpaid' && (
+                            <p className="text-[10px] text-neutral-400 italic">
+                              No image stored (text record kept)
+                            </p>
+                          )
                         )}
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono font-bold tabular-nums text-neutral-900">
@@ -1534,6 +1770,39 @@ export function AdminDashboardView({
                     </div>
 
                     {/* 3 Uploaded Identity Photos */}
+                    {(app.photoImage || app.cnicFrontImage || app.cnicBackImage) && (
+                      <div className="flex items-center justify-end pt-2 border-t border-neutral-200">
+                        {confirmClearPhotosUid === app.uid ? (
+                          <span className="inline-flex items-center gap-1.5 text-[11px]">
+                            <span className="text-neutral-600">Delete images only?</span>
+                            <button
+                              type="button"
+                              disabled={clearingPhotosUid === app.uid}
+                              onClick={() => void handleClearVendorPhotos(app.uid, app.name)}
+                              className="px-2 py-1 font-bold text-white bg-red-700 rounded cursor-pointer disabled:opacity-50"
+                            >
+                              {clearingPhotosUid === app.uid ? '...' : 'Confirm'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmClearPhotosUid('')}
+                              className="px-2 py-1 font-semibold text-neutral-700 bg-white border border-neutral-300 rounded cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmClearPhotosUid(app.uid)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-red-700 bg-white border border-red-200 rounded hover:bg-red-50 cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            Clear KYC Photos (Keep Account)
+                          </button>
+                        )}
+                      </div>
+                    )}
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-neutral-200">
                       {[
                         { label: 'Applicant Photo', url: app.photoImage },
@@ -2458,64 +2727,7 @@ export function AdminDashboardView({
 
             {paymentMode === 'normal' ? (
               <div className="space-y-4">
-                {/* Primary Scan to Pay QR Code Upload */}
-                <div className="border border-[#b7d9bf] rounded p-4 bg-[#f7faf7] space-y-3">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="flex items-start gap-2">
-                      <QrCode className="w-4 h-4 text-[#1a7a3a] shrink-0 mt-0.5" />
-                      <div>
-                        <p className="text-xs font-bold text-neutral-900">
-                          Scan to Pay — Payment QR Code (Primary)
-                        </p>
-                        <p className="text-[11px] text-neutral-600 mt-0.5">
-                          Upload your payment QR code. It appears under &ldquo;Scan to Pay&rdquo; on
-                          generated Challan 32-A with &ldquo;Upload Your Payment Slip for Proof&rdquo;
-                          directly below.
-                        </p>
-                      </div>
-                    </div>
-
-                    {paymentQrImage && (
-                      <button
-                        type="button"
-                        onClick={() => setPaymentQrImage('')}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-red-700 bg-white border border-red-300 rounded hover:bg-red-50 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        Remove QR Code
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="flex flex-col sm:flex-row sm:items-center gap-4">
-                    {paymentQrImage && (
-                      <div className="p-2 bg-white border border-neutral-300 rounded w-fit shrink-0">
-                        <img
-                          src={paymentQrImage}
-                          alt="Uploaded Payment QR"
-                          className="w-32 h-32 object-contain"
-                        />
-                      </div>
-                    )}
-
-                    <label className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-[#1a7a3a] bg-white border border-dashed border-[#1a7a3a] rounded cursor-pointer hover:bg-[#f4fbf6] w-fit">
-                      <Upload className="w-4 h-4" />
-                      <span>
-                        {paymentQrImage
-                          ? 'Replace Scan to Pay QR Code'
-                          : 'Upload Scan to Pay QR Code (PNG / JPG)'}
-                      </span>
-                      <input
-                        type="file"
-                        accept="image/png,image/jpeg,image/webp"
-                        onChange={handlePaymentQrUpload}
-                        className="hidden"
-                      />
-                    </label>
-                  </div>
-                </div>
-
-                {/* Amount-Wise Scan to Pay QR Codes */}
+                {/* Single Base Payment QR Code (Auto-Amount Generator) */}
                 <AdminAmountQrManager />
 
                 {/* Optional Toggle for Bank / Account Details */}

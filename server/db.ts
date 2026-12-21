@@ -229,6 +229,7 @@ async function initSchema(db: DbClient): Promise<void> {
         transaction_id TEXT NOT NULL,
         sender_account TEXT NOT NULL,
         slip_image TEXT NOT NULL DEFAULT '',
+        slip_meta_json TEXT NOT NULL DEFAULT '',
         note TEXT NOT NULL DEFAULT '',
         status TEXT NOT NULL DEFAULT 'pending',
         admin_note TEXT NOT NULL DEFAULT '',
@@ -349,6 +350,7 @@ async function initSchema(db: DbClient): Promise<void> {
       ALTER TABLE challans ADD COLUMN IF NOT EXISTS rate_100 INTEGER NOT NULL DEFAULT 50;
       ALTER TABLE challans ADD COLUMN IF NOT EXISTS rate_200 INTEGER NOT NULL DEFAULT 100;
       ALTER TABLE challans ADD COLUMN IF NOT EXISTS rate_300 INTEGER NOT NULL DEFAULT 150;
+      ALTER TABLE challans ADD COLUMN IF NOT EXISTS slip_meta_json TEXT NOT NULL DEFAULT '';
     `);
   } else {
     await db.execute(`
@@ -394,6 +396,7 @@ async function initSchema(db: DbClient): Promise<void> {
         transaction_id TEXT NOT NULL,
         sender_account TEXT NOT NULL,
         slip_image TEXT NOT NULL DEFAULT '',
+        slip_meta_json TEXT NOT NULL DEFAULT '',
         note TEXT NOT NULL DEFAULT '',
         status TEXT NOT NULL DEFAULT 'pending',
         admin_note TEXT NOT NULL DEFAULT '',
@@ -513,6 +516,9 @@ async function initSchema(db: DbClient): Promise<void> {
     if (!challanColNames.has('rate_300')) {
       await db.execute('ALTER TABLE challans ADD COLUMN rate_300 INTEGER NOT NULL DEFAULT 150;');
     }
+    if (!challanColNames.has('slip_meta_json')) {
+      await db.execute("ALTER TABLE challans ADD COLUMN slip_meta_json TEXT NOT NULL DEFAULT '';");
+    }
 
     const stampCols = await db.queryAll<{ name: string }>('PRAGMA table_info(stamps)');
     if (!stampCols.some((c) => c.name === 'vendor_seq')) {
@@ -546,6 +552,17 @@ async function initSchema(db: DbClient): Promise<void> {
       await db.execute("ALTER TABLE vendors ADD COLUMN warning_at TEXT NOT NULL DEFAULT '';");
     }
   }
+
+  // Secondary indexes to keep queries fast as records grow
+  await db.execute(`
+    CREATE INDEX IF NOT EXISTS idx_challans_vendor_created ON challans (vendor_uid, created_at);
+    CREATE INDEX IF NOT EXISTS idx_challans_status_created ON challans (status, created_at);
+    CREATE INDEX IF NOT EXISTS idx_stamps_vendor_created ON stamps (vendor_uid, created_at);
+    CREATE INDEX IF NOT EXISTS idx_stamps_created ON stamps (created_at);
+    CREATE INDEX IF NOT EXISTS idx_vendor_notif_uid_dismissed ON vendor_notifications (vendor_uid, dismissed);
+    CREATE INDEX IF NOT EXISTS idx_email_otps_uid_purpose ON email_otps (vendor_uid, purpose);
+    CREATE INDEX IF NOT EXISTS idx_email_logs_created ON email_logs (created_at);
+  `);
 
   // Backfill phone_norm for existing vendor rows
   const unnormVendors = await db.queryAll<{ uid: string; phone: string }>(
