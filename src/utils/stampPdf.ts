@@ -25,7 +25,7 @@ function renderBarcodePng(value: string): string {
     lineColor: '#000000',
     background: '#ffffff',
     width: 3,
-    height: 86,
+    height: 82,
     displayValue: false,
     margin: 0,
   });
@@ -34,6 +34,7 @@ function renderBarcodePng(value: string): string {
 
 async function renderUrduNotePng(
   targetWidthMm: number,
+  targetHeightMm: number,
 ): Promise<{ dataUrl: string; heightMm: number }> {
   if (typeof document !== 'undefined' && document.fonts?.ready) {
     try {
@@ -47,17 +48,17 @@ async function renderUrduNotePng(
     }
   }
 
-  // High-DPI canvas matching the page content width (12 px per mm ≈ 300 DPI)
+  // High-DPI canvas matching the bordered box (12 px per mm ≈ 300 DPI)
   const scale = 12;
   const widthPx = Math.round(targetWidthMm * scale);
-  const heightPx = Math.round(12.5 * scale);
+  const heightPx = Math.round(targetHeightMm * scale);
   const canvas = document.createElement('canvas');
   canvas.width = widthPx;
   canvas.height = heightPx;
 
   const ctx = canvas.getContext('2d');
   if (!ctx) {
-    return { dataUrl: '', heightMm: 12 };
+    return { dataUrl: '', heightMm: targetHeightMm };
   }
 
   ctx.fillStyle = '#ffffff';
@@ -68,18 +69,18 @@ async function renderUrduNotePng(
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
 
-  const padX = Math.round(0.5 * scale);
+  const padX = Math.round(3.0 * scale);
   const maxTextWidth = widthPx - padX * 2;
   const fontFamily = '"Noto Nastaliq Urdu", "Noto Naskh Arabic", Tahoma, Arial, sans-serif';
 
-  let fontSize = Math.round(3.15 * scale);
+  let fontSize = Math.round(2.75 * scale);
   ctx.font = `500 ${fontSize}px ${fontFamily}`;
   while (fontSize > 16 && ctx.measureText(STAMP_URDU_NOTE).width > maxTextWidth) {
     fontSize -= 2;
     ctx.font = `500 ${fontSize}px ${fontFamily}`;
   }
 
-  ctx.fillText(STAMP_URDU_NOTE, widthPx - padX, Math.round(heightPx * 0.48));
+  ctx.fillText(STAMP_URDU_NOTE, widthPx - padX, Math.round(heightPx * 0.36));
 
   return {
     dataUrl: canvas.toDataURL('image/png'),
@@ -96,22 +97,33 @@ export async function downloadStampPdf(stamp: StampRecord): Promise<void> {
   });
 
   const pageWidth = 210;
-  const marginX = 24;
-  const contentWidth = pageWidth - marginX * 2; // 162mm
+  const marginX = 25;
+  const contentWidth = pageWidth - marginX * 2; // 160mm
+  const valueOffsetX = 36; // Shared alignment column for ID/Type/Amount AND all detail values
   const topY = 14;
 
-  // Classic Centered Heading
+  // Centered Bold Underlined Heading
+  const titleText = 'E-STAMP';
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(18);
   doc.setTextColor(0, 0, 0);
-  doc.text('E-STAMP', pageWidth / 2, topY + 6.5, { align: 'center' });
+  doc.text(titleText, pageWidth / 2, topY + 6.5, { align: 'center' });
+  const titleWidth = doc.getTextWidth(titleText);
+  doc.setDrawColor(0, 0, 0);
+  doc.setLineWidth(0.55);
+  doc.line(
+    pageWidth / 2 - titleWidth / 2,
+    topY + 7.5,
+    pageWidth / 2 + titleWidth / 2,
+    topY + 7.5,
+  );
 
-  // Identity band: Barcode + ID/Type/Amount on LEFT, QR Code on RIGHT
-  const bandY = topY + 11.5;
+  // Identity band (No horizontal divider lines): Barcode + bold summary on LEFT, QR on RIGHT
+  const bandY = topY + 13;
 
   try {
     const barcodeUrl = renderBarcodePng(stamp.id);
-    doc.addImage(barcodeUrl, 'PNG', marginX, bandY, 66, 9, undefined, 'FAST');
+    doc.addImage(barcodeUrl, 'PNG', marginX, bandY, 54, 8.2, undefined, 'FAST');
   } catch (err) {
     console.error('PDF barcode error:', err);
   }
@@ -121,7 +133,7 @@ export async function downloadStampPdf(stamp: StampRecord): Promise<void> {
     ['Type :', stamp.type],
     ['Amount :', `Rs ${stamp.amount}/-`],
   ];
-  let sy = bandY + 14.5;
+  let sy = bandY + 13.5;
   for (const [label, value] of topRows) {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9.0);
@@ -131,19 +143,20 @@ export async function downloadStampPdf(stamp: StampRecord): Promise<void> {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(9.2);
     doc.setTextColor(0, 0, 0);
-    doc.text(String(value || ''), marginX + 22, sy);
-    sy += 5.0;
+    doc.text(String(value || '—'), marginX + valueOffsetX, sy);
+    sy += 4.9;
   }
 
-  // QR Code on Right
-  const qrSize = 23.5;
-  const qrX = marginX + contentWidth - qrSize;
-  const qrY = bandY - 0.5;
+  // QR Code on Right (centered over caption)
+  const qrSize = 21.5;
+  const qrCenterX = marginX + contentWidth - 18;
+  const qrX = qrCenterX - qrSize / 2;
+  const qrY = bandY;
   const verifyUrl = getStampVerificationUrl(stamp.id);
   try {
     const qrUrl = await QRCode.toDataURL(verifyUrl, {
-      width: 420,
-      margin: 1,
+      width: 440,
+      margin: 0,
       errorCorrectionLevel: 'M',
       color: {
         dark: '#000000',
@@ -156,19 +169,13 @@ export async function downloadStampPdf(stamp: StampRecord): Promise<void> {
   }
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(6.8);
-  doc.setTextColor(55, 55, 55);
-  doc.text('Scan for online verification', qrX + qrSize / 2, qrY + qrSize + 3.6, {
+  doc.setFontSize(8.2);
+  doc.setTextColor(35, 35, 35);
+  doc.text('Scan for online verification', qrCenterX, qrY + qrSize + 4.8, {
     align: 'center',
   });
 
-  // Divider line after identity band
-  const lineAfterBand = bandY + 29;
-  doc.setDrawColor(195, 195, 195);
-  doc.setLineWidth(0.28);
-  doc.line(marginX, lineAfterBand, marginX + contentWidth, lineAfterBand);
-
-  // Classic full-width stacked label-value rows
+  // Aligned detail rows (No horizontal divider lines, matching reference PDF spacing)
   const detailRows: Array<[string, string]> = [
     ['Description :', stamp.description],
     ['Applicant :', `${stamp.applicantName} [${stamp.applicantCnic}]`],
@@ -182,43 +189,45 @@ export async function downloadStampPdf(stamp: StampRecord): Promise<void> {
     ['Vendor Information :', stamp.vendorInformation],
   ];
 
-  let y = lineAfterBand + 5.2;
-  const labelW = 35;
-  const valX = marginX + labelW;
-  const valMaxW = contentWidth - labelW;
+  let y = sy + 6.0;
+  const valX = marginX + valueOffsetX;
+  const valMaxW = contentWidth - valueOffsetX;
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.6);
+  doc.setFontSize(8.8);
 
   for (const [label, rawValue] of detailRows) {
     const val = String(rawValue || '—');
     const lines = doc.splitTextToSize(val, valMaxW) as string[];
 
-    doc.setTextColor(75, 75, 75);
+    doc.setTextColor(65, 65, 65);
     doc.text(label, marginX, y);
 
-    doc.setTextColor(18, 18, 18);
+    doc.setTextColor(20, 20, 20);
     doc.text(lines, valX, y);
 
-    y += lines.length * 3.7 + 1.5;
+    y += lines.length * 3.8 + 1.1;
   }
 
-  // Divider line before Urdu note
-  const lineBeforeNote = y + 0.5;
-  doc.setDrawColor(195, 195, 195);
-  doc.setLineWidth(0.28);
-  doc.line(marginX, lineBeforeNote, marginX + contentWidth, lineBeforeNote);
+  // Solid black rectangular Urdu note box (white background, single line near top-right)
+  const boxY = y + 4.5;
+  const boxHeight = 14.0;
+  const innerPad = 0.6;
+  const noteImg = await renderUrduNotePng(contentWidth - innerPad * 2, boxHeight - innerPad * 2);
 
-  // Clean single-line Urdu note on white background
-  const noteImg = await renderUrduNotePng(contentWidth);
+  doc.setFillColor(255, 255, 255);
+  doc.setDrawColor(0, 0, 0);
+  doc.setLineWidth(0.45);
+  doc.rect(marginX, boxY, contentWidth, boxHeight, 'FD');
+
   if (noteImg.dataUrl) {
     doc.addImage(
       noteImg.dataUrl,
       'PNG',
-      marginX,
-      lineBeforeNote + 1.2,
-      contentWidth,
-      noteImg.heightMm,
+      marginX + innerPad,
+      boxY + innerPad,
+      contentWidth - innerPad * 2,
+      boxHeight - innerPad * 2,
       undefined,
       'FAST',
     );
@@ -230,7 +239,7 @@ export async function downloadStampPdf(stamp: StampRecord): Promise<void> {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(26);
     doc.setTextColor(200, 30, 30);
-    doc.text('CANCELLED / VOID', pageWidth / 2, lineAfterBand + 26, {
+    doc.text('CANCELLED / VOID', pageWidth / 2, bandY + 42, {
       align: 'center',
       angle: 14,
     });
