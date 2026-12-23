@@ -95,9 +95,13 @@ export interface SlipExtractedDetails {
   senderName?: string;
   senderNumber?: string;
   recipientName?: string;
+  recipientAccount?: string;
+  recipientBank?: string;
   paymentDateTime?: string;
   statusText?: string;
   notes?: string;
+  recipientCheck?: 'matched' | 'mismatch' | 'unverified';
+  recipientCheckMessage?: string;
   extractedAt?: string;
 }
 

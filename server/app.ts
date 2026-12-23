@@ -3,14 +3,19 @@ import dotenv from 'dotenv';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import QRCode from 'qrcode';
-import { buildEmvQrWithAmount, validateEmvQrPayload } from '../src/utils/emvQr.ts';
+import { buildEmvQrWithAmount, parseEmvTlv, validateEmvQrPayload } from '../src/utils/emvQr.ts';
 import {
   createDbClient,
   getOrCreateSettingSecret,
   type DbClient,
   type DbExecutor,
 } from './db.ts';
-import { extractPaymentSlipDetails, sanitizeSlipDetails } from './slipReader.ts';
+import {
+  extractPaymentSlipDetails,
+  sanitizeSlipDetails,
+  verifySlipRecipient,
+  type ExpectedRecipientHints,
+} from './slipReader.ts';
 import {
   countActiveEmailSenders,
   createAndSendPasswordResetOtp,
@@ -60,6 +65,7 @@ const DEFAULT_CONFIG = {
   baseQrDecimals: 0 as 0 | 2,
   baseQrMerchantName: '',
   baseQrMerchantCity: '',
+  baseQrReceiverName: '',
   howToPaySteps:
     '1. Select the number of Rs 100, Rs 200, and Rs 300 stamps you need to calculate your Total Payable amount.\n2. Click "Pay with Debit / Credit Card" (or use the merchant card checkout link provided) and complete payment for the exact Total Payable amount.\n3. Note down the Payment Reference / Auth ID from your card payment receipt.\n4. Enter your Reference ID or upload your receipt screenshot, then submit Challan 32-A for verification.',
   approvalNotice:
@@ -106,6 +112,7 @@ function redactConfigForPublic(cfg: typeof DEFAULT_CONFIG, includePaymentForVend
     baseQrDecimals: _omitBaseDec,
     baseQrMerchantName: _omitBaseName,
     baseQrMerchantCity: _omitBaseCity,
+    baseQrReceiverName: _omitBaseReceiver,
     ...rawRest
   } = cfg;
   const rest = {
@@ -1993,6 +2000,86 @@ async function buildApiApp(): Promise<express.Express> {
     }),
   );
 
+  const IBAN_BANK_KEYWORDS: Record<string, string[]> = {
+    TMFB: ['easypaisa', 'telenor', 'tmfb'],
+    JCMA: ['jazzcash', 'mobilink', 'jcma'],
+    MEZN: ['meezan'],
+    HABB: ['hbl', 'habib bank'],
+    UNIL: ['ubl', 'united bank'],
+    ALFH: ['alfalah'],
+    MUCB: ['mcb'],
+    BPUN: ['punjab', 'bop'],
+    ABPA: ['allied'],
+    SADA: ['sadapay'],
+    NAYA: ['nayapay'],
+  };
+
+  function extractExpectedRecipientHints(cfg: typeof DEFAULT_CONFIG): ExpectedRecipientHints {
+    const names = new Set<string>();
+    const accounts = new Set<string>();
+    const bankKeywords = new Set<string>();
+
+    const addName = (v: unknown) => {
+      const s = String(v || '').trim();
+      if (s && s.length >= 3 && s !== 'Raast Merchant Account' && s !== 'e-Stamping Treasury Account') {
+        names.add(s);
+      }
+    };
+    const addAcc = (v: unknown) => {
+      const d = String(v || '').replace(/\D/g, '');
+      if (d.length >= 4) accounts.add(d);
+    };
+
+    addName(cfg.baseQrReceiverName);
+    addName(cfg.accountTitle);
+    addAcc(cfg.accountNumber);
+    addAcc(cfg.iban);
+    if (cfg.bankName) {
+      bankKeywords.add(String(cfg.bankName).trim().toLowerCase());
+    }
+
+    const basePayload = String(cfg.baseQrPayload || '').trim();
+    if (basePayload) {
+      const entries = parseEmvTlv(basePayload) || [];
+      const getTag = (t: string) => entries.find((e) => e.tag === t)?.value || '';
+      if (basePayload.startsWith('000202')) {
+        // Raast P2P
+        const iban = getTag('04').toUpperCase();
+        if (iban) {
+          addAcc(iban);
+          const bankCode = iban.slice(4, 8);
+          for (const kw of IBAN_BANK_KEYWORDS[bankCode] || []) bankKeywords.add(kw);
+        }
+        addName(getTag('03'));
+      } else if (basePayload.startsWith('000201')) {
+        // Merchant P2M
+        addName(getTag('59'));
+        for (const e of entries) {
+          const n = Number(e.tag);
+          if (n >= 26 && n <= 51) {
+            const sub = parseEmvTlv(e.value) || [];
+            for (const se of sub) {
+              const sv = se.value || '';
+              if (/^PK\d{2}[A-Z]{4}/i.test(sv)) {
+                addAcc(sv);
+                const bankCode = sv.toUpperCase().slice(4, 8);
+                for (const kw of IBAN_BANK_KEYWORDS[bankCode] || []) bankKeywords.add(kw);
+              } else if (/\d{7,}/.test(sv)) {
+                addAcc(sv);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    return {
+      names: Array.from(names),
+      accounts: Array.from(accounts),
+      bankKeywords: Array.from(bankKeywords),
+    };
+  }
+
   async function attachAmountQrs(
     challans: ReturnType<typeof mapChallanRow>[],
     cfg: typeof DEFAULT_CONFIG,
@@ -2213,7 +2300,17 @@ async function buildApiApp(): Promise<express.Express> {
         return;
       }
 
-      const slipDetails = sanitizeSlipDetails(req.body?.slipDetails);
+      const rawSlipDetails = sanitizeSlipDetails(req.body?.slipDetails);
+      const slipDetails = rawSlipDetails
+        ? (() => {
+            const check = verifySlipRecipient(rawSlipDetails, extractExpectedRecipientHints(cfg));
+            return {
+              ...rawSlipDetails,
+              recipientCheck: check.status,
+              recipientCheckMessage: check.message,
+            };
+          })()
+        : null;
       const effectiveTid = (transactionId || slipDetails?.transactionId || '').slice(0, 80);
       const effectiveSenderFromSlip = [slipDetails?.senderName, slipDetails?.senderNumber]
         .filter(Boolean)
@@ -3000,7 +3097,14 @@ async function buildApiApp(): Promise<express.Express> {
       }
 
       try {
-        const details = await extractPaymentSlipDetails(slipImage);
+        const extracted = await extractPaymentSlipDetails(slipImage);
+        const cfg = await getPortalConfig();
+        const check = verifySlipRecipient(extracted, extractExpectedRecipientHints(cfg));
+        const details = {
+          ...extracted,
+          recipientCheck: check.status,
+          recipientCheckMessage: check.message,
+        };
         res.json({ ok: true, details });
       } catch (err) {
         res.status(502).json({
@@ -3503,6 +3607,7 @@ async function buildApiApp(): Promise<express.Express> {
         qrFormat: info.qrFormat || 'p2m',
         merchantName: info.merchantName || cfg.baseQrMerchantName || '',
         merchantCity: info.merchantCity || cfg.baseQrMerchantCity || '',
+        receiverName: String(cfg.baseQrReceiverName || ''),
         currency: info.currency || '586',
         initiationMethod: info.initiationMethod || '11',
         payloadLength: payload.length,
@@ -3557,6 +3662,10 @@ async function buildApiApp(): Promise<express.Express> {
           : Number(current.baseQrDecimals) === 2
           ? 2
           : 0;
+      const baseQrReceiverName =
+        req.body?.receiverName !== undefined
+          ? String(req.body.receiverName || '').trim().slice(0, 100)
+          : String(current.baseQrReceiverName || '');
 
       const nextConfig = {
         ...current,
@@ -3565,6 +3674,7 @@ async function buildApiApp(): Promise<express.Express> {
         baseQrDecimals,
         baseQrMerchantName: merchantName,
         baseQrMerchantCity: merchantCity,
+        baseQrReceiverName,
       };
       await db.execute(
         'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value',
@@ -3577,6 +3687,7 @@ async function buildApiApp(): Promise<express.Express> {
         qrFormat,
         merchantName,
         merchantCity,
+        receiverName: baseQrReceiverName,
         currency,
         initiationMethod,
         payloadLength: nextPayload.length,

@@ -21,6 +21,7 @@ interface BaseQrStatus {
   payloadLength?: number;
   baseQrDynamic: boolean;
   baseQrDecimals: 0 | 2;
+  receiverName?: string;
 }
 
 interface BaseQrPreviewResponse {
@@ -43,12 +44,15 @@ export function AdminAmountQrManager() {
   const [testAmount, setTestAmount] = useState('50');
   const [testLoading, setTestLoading] = useState(false);
   const [testPreview, setTestPreview] = useState<BaseQrPreviewResponse | null>(null);
+  const [receiverNameInput, setReceiverNameInput] = useState('');
+  const [savingReceiver, setSavingReceiver] = useState(false);
 
   const loadBaseQr = async () => {
     setBaseLoading(true);
     try {
       const res = await apiFetch<BaseQrStatus>('/api/admin/base-qr');
       setBaseQr(res);
+      setReceiverNameInput(res.receiverName || '');
     } catch (error) {
       setBaseErr(error instanceof Error ? error.message : 'Failed to load base QR status.');
     } finally {
@@ -181,13 +185,41 @@ export function AdminAmountQrManager() {
         configured: false,
         baseQrDynamic: prev?.baseQrDynamic ?? true,
         baseQrDecimals: prev?.baseQrDecimals ?? 0,
+        receiverName: '',
       }));
+      setReceiverNameInput('');
       setTestPreview(null);
       setBaseMsg('Base QR removed. Upload a new merchant QR code to resume auto-amount generation.');
     } catch (error) {
       setBaseErr(error instanceof Error ? error.message : 'Failed to remove base QR.');
     } finally {
       setBaseBusy(false);
+    }
+  };
+
+  const handleSaveReceiverName = async () => {
+    if (!baseQr?.configured) return;
+    setBaseMsg('');
+    setBaseErr('');
+    setSavingReceiver(true);
+    try {
+      const res = await apiFetch<BaseQrStatus & { ok: boolean }>('/api/admin/base-qr', {
+        method: 'PUT',
+        body: JSON.stringify({
+          receiverName: receiverNameInput.trim(),
+        }),
+      });
+      setBaseQr(res);
+      setReceiverNameInput(res.receiverName || '');
+      setBaseMsg(
+        res.receiverName
+          ? `Expected receiver name saved ("${res.receiverName}") for automatic slip verification.`
+          : 'Expected receiver name cleared.',
+      );
+    } catch (error) {
+      setBaseErr(error instanceof Error ? error.message : 'Failed to save receiver name.');
+    } finally {
+      setSavingReceiver(false);
     }
   };
 
@@ -352,6 +384,35 @@ export function AdminAmountQrManager() {
               If your bank/JazzCash app does not auto-fill the amount in Dynamic (12) mode, try
               switching to Static (11) or 2 Decimals (.00) and scan-test again.
             </p>
+
+            <div className="pt-2 border-t border-neutral-100 space-y-1.5">
+              <label className="block text-[11px] font-semibold text-neutral-700">
+                Expected Receiver Name (Optional — for Slip Check)
+              </label>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={receiverNameInput}
+                  onChange={(e) => setReceiverNameInput(e.target.value)}
+                  maxLength={100}
+                  placeholder="Exact account holder / business name"
+                  className="flex-1 min-w-0 px-2 py-1 text-[11px] bg-white border border-neutral-300 rounded focus:outline-none focus:border-[#1a7a3a]"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleSaveReceiverName()}
+                  disabled={savingReceiver || baseBusy}
+                  className="px-2.5 py-1 text-[11px] font-semibold text-white bg-[#1a7a3a] border border-[#145c2c] rounded hover:bg-[#14612e] cursor-pointer disabled:opacity-50 shrink-0"
+                >
+                  {savingReceiver ? 'Saving...' : 'Save'}
+                </button>
+              </div>
+              <p className="text-[10px] text-neutral-500 leading-snug">
+                Personal Raast QR codes (like Easypaisa) only carry the IBAN. Adding your exact
+                account title here lets the portal verify payment slips even when the screenshot
+                masks the IBAN.
+              </p>
+            </div>
           </div>
 
           {/* Live Test QR Generator */}

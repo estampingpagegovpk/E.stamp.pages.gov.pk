@@ -25,7 +25,7 @@ function renderBarcodePng(value: string): string {
     lineColor: '#000000',
     background: '#ffffff',
     width: 3,
-    height: 82,
+    height: 86,
     displayValue: false,
     margin: 0,
   });
@@ -47,7 +47,7 @@ async function renderUrduNotePng(
     }
   }
 
-  // High-DPI canvas matching the box width (12 px per mm ≈ 300 DPI)
+  // High-DPI canvas matching the page content width (12 px per mm ≈ 300 DPI)
   const scale = 12;
   const widthPx = Math.round(targetWidthMm * scale);
   const heightPx = Math.round(12.5 * scale);
@@ -60,7 +60,7 @@ async function renderUrduNotePng(
     return { dataUrl: '', heightMm: 12 };
   }
 
-  ctx.fillStyle = '#fafafa';
+  ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, widthPx, heightPx);
 
   ctx.fillStyle = '#000000';
@@ -68,7 +68,7 @@ async function renderUrduNotePng(
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
 
-  const padX = Math.round(3.5 * scale);
+  const padX = Math.round(0.5 * scale);
   const maxTextWidth = widthPx - padX * 2;
   const fontFamily = '"Noto Nastaliq Urdu", "Noto Naskh Arabic", Tahoma, Arial, sans-serif';
 
@@ -100,42 +100,45 @@ export async function downloadStampPdf(stamp: StampRecord): Promise<void> {
   const contentWidth = pageWidth - marginX * 2; // 162mm
   const topY = 14;
 
-  // Outer header bar with distinct layout (left title + right Private ID mark)
-  doc.setDrawColor(0, 0, 0);
-  doc.setLineWidth(0.75);
-  doc.line(marginX, topY, marginX + contentWidth, topY);
-
+  // Classic Centered Heading
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(17.5);
+  doc.setFontSize(18);
   doc.setTextColor(0, 0, 0);
-  doc.text('E-STAMP', marginX + 1, topY + 8.5);
+  doc.text('E-STAMP', pageWidth / 2, topY + 6.5, { align: 'center' });
 
-  // Subtle compact Private ID tag on right of header
-  const badgeW = 24;
-  const badgeH = 5.8;
-  const badgeX = marginX + contentWidth - badgeW;
-  const badgeY = topY + 3.2;
-  doc.setFillColor(244, 244, 244);
-  doc.setDrawColor(120, 120, 120);
-  doc.setLineWidth(0.28);
-  doc.rect(badgeX, badgeY, badgeW, badgeH, 'FD');
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7.2);
-  doc.setTextColor(35, 35, 35);
-  doc.text('PRIVATE ID', badgeX + badgeW / 2, badgeY + 4.1, { align: 'center' });
+  // Identity band: Barcode + ID/Type/Amount on LEFT, QR Code on RIGHT
+  const bandY = topY + 11.5;
 
-  const dividerAfterHeader = topY + 11.5;
-  doc.setDrawColor(0, 0, 0);
-  doc.setLineWidth(0.32);
-  doc.line(marginX, dividerAfterHeader, marginX + contentWidth, dividerAfterHeader);
+  try {
+    const barcodeUrl = renderBarcodePng(stamp.id);
+    doc.addImage(barcodeUrl, 'PNG', marginX, bandY, 66, 9, undefined, 'FAST');
+  } catch (err) {
+    console.error('PDF barcode error:', err);
+  }
 
-  // Identity band (distinct flipped arrangement: QR left, Barcode + Summary right)
-  const bandY = dividerAfterHeader + 2.5;
-  const qrColW = 32;
-  const qrSize = 22.5;
-  const qrX = marginX + (qrColW - qrSize) / 2 - 1.5;
-  const qrY = bandY + 0.5;
+  const topRows: Array<[string, string]> = [
+    ['ID :', stamp.id],
+    ['Type :', stamp.type],
+    ['Amount :', `Rs ${stamp.amount}/-`],
+  ];
+  let sy = bandY + 14.5;
+  for (const [label, value] of topRows) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9.0);
+    doc.setTextColor(65, 65, 65);
+    doc.text(label, marginX, sy);
 
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9.2);
+    doc.setTextColor(0, 0, 0);
+    doc.text(String(value || ''), marginX + 22, sy);
+    sy += 5.0;
+  }
+
+  // QR Code on Right
+  const qrSize = 23.5;
+  const qrX = marginX + contentWidth - qrSize;
+  const qrY = bandY - 0.5;
   const verifyUrl = getStampVerificationUrl(stamp.id);
   try {
     const qrUrl = await QRCode.toDataURL(verifyUrl, {
@@ -147,165 +150,74 @@ export async function downloadStampPdf(stamp: StampRecord): Promise<void> {
         light: '#ffffff',
       },
     });
-    doc.setDrawColor(180, 180, 180);
-    doc.setLineWidth(0.25);
-    doc.rect(qrX - 1.2, qrY - 1.2, qrSize + 2.4, qrSize + 2.4);
     doc.addImage(qrUrl, 'PNG', qrX, qrY, qrSize, qrSize, undefined, 'FAST');
   } catch (err) {
     console.error('PDF QR error:', err);
   }
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(6.6);
-  doc.setTextColor(45, 45, 45);
-  doc.text('Scan for online verification', qrX + qrSize / 2, qrY + qrSize + 4.1, {
+  doc.setFontSize(6.8);
+  doc.setTextColor(55, 55, 55);
+  doc.text('Scan for online verification', qrX + qrSize / 2, qrY + qrSize + 3.6, {
     align: 'center',
   });
 
-  // Vertical hairline separating QR column from Barcode + Summary column
-  const splitX = marginX + qrColW;
-  const bandBottomY = bandY + 28.5;
-  doc.setDrawColor(200, 200, 200);
-  doc.setLineWidth(0.25);
-  doc.line(splitX, bandY, splitX, bandBottomY);
+  // Divider line after identity band
+  const lineAfterBand = bandY + 29;
+  doc.setDrawColor(195, 195, 195);
+  doc.setLineWidth(0.28);
+  doc.line(marginX, lineAfterBand, marginX + contentWidth, lineAfterBand);
 
-  // Right column: Barcode across top + tinted summary panel (ID, Type, Amount)
-  const rightX = splitX + 5;
-  const rightW = marginX + contentWidth - rightX;
-
-  try {
-    const barcodeUrl = renderBarcodePng(stamp.id);
-    doc.addImage(barcodeUrl, 'PNG', rightX, bandY, Math.min(68, rightW), 8.6, undefined, 'FAST');
-  } catch (err) {
-    console.error('PDF barcode error:', err);
-  }
-
-  const sumY = bandY + 10.4;
-  const sumH = 17.6;
-  doc.setFillColor(247, 247, 247);
-  doc.setDrawColor(205, 205, 205);
-  doc.setLineWidth(0.25);
-  doc.rect(rightX, sumY, rightW, sumH, 'FD');
-
-  const topRows: Array<[string, string]> = [
-    ['ID :', stamp.id],
-    ['Type :', stamp.type],
-    ['Amount :', `Rs ${stamp.amount}/-`],
+  // Classic full-width stacked label-value rows
+  const detailRows: Array<[string, string]> = [
+    ['Description :', stamp.description],
+    ['Applicant :', `${stamp.applicantName} [${stamp.applicantCnic}]`],
+    [`${stamp.relationType} :`, stamp.relationName],
+    ['Agent :', stamp.agent],
+    ['Address :', stamp.address],
+    ['Issue Date :', stamp.issueDateDisplay],
+    ['Delisted On/Validity :', stamp.validityDateDisplay],
+    ['Amount in Words :', stamp.amountInWords],
+    ['Reason :', stamp.reason],
+    ['Vendor Information :', stamp.vendorInformation],
   ];
-  let sy = sumY + 4.8;
-  for (const [label, value] of topRows) {
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8.6);
-    doc.setTextColor(75, 75, 75);
-    doc.text(label, rightX + 3.2, sy);
 
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9.0);
-    doc.setTextColor(0, 0, 0);
-    doc.text(String(value || ''), rightX + 24, sy);
-    sy += 5.2;
+  let y = lineAfterBand + 5.2;
+  const labelW = 35;
+  const valX = marginX + labelW;
+  const valMaxW = contentWidth - labelW;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.6);
+
+  for (const [label, rawValue] of detailRows) {
+    const val = String(rawValue || '—');
+    const lines = doc.splitTextToSize(val, valMaxW) as string[];
+
+    doc.setTextColor(75, 75, 75);
+    doc.text(label, marginX, y);
+
+    doc.setTextColor(18, 18, 18);
+    doc.text(lines, valX, y);
+
+    y += lines.length * 3.7 + 1.5;
   }
 
-  // Details grid (same fields & wording, compact crisp bordered 2-column layout)
-  let y = bandBottomY + 3;
-  const halfW = contentWidth / 2;
+  // Divider line before Urdu note
+  const lineBeforeNote = y + 0.5;
+  doc.setDrawColor(195, 195, 195);
+  doc.setLineWidth(0.28);
+  doc.line(marginX, lineBeforeNote, marginX + contentWidth, lineBeforeNote);
 
-  const drawFullRow = (label: string, rawValue: string) => {
-    const val = String(rawValue || '—');
-    const padX = 2.8;
-    const labelW = 34;
-    const valMaxW = contentWidth - padX * 2 - labelW;
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8.4);
-    const lines = doc.splitTextToSize(val, valMaxW) as string[];
-    const rowH = Math.max(6.4, 3.0 + lines.length * 3.6);
-
-    doc.setDrawColor(195, 195, 195);
-    doc.setLineWidth(0.22);
-    doc.rect(marginX, y, contentWidth, rowH);
-
-    doc.setTextColor(80, 80, 80);
-    doc.text(label, marginX + padX, y + 4.3);
-
-    doc.setTextColor(18, 18, 18);
-    doc.text(lines, marginX + padX + labelW, y + 4.3);
-    y += rowH;
-  };
-
-  const drawPairRow = (
-    leftLabel: string,
-    leftRaw: string,
-    rightLabel: string,
-    rightRaw: string,
-  ) => {
-    const padX = 2.8;
-    const valMaxW = halfW - padX * 2;
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8.4);
-    const leftLines = doc.splitTextToSize(String(leftRaw || '—'), valMaxW) as string[];
-    const rightLines = doc.splitTextToSize(String(rightRaw || '—'), valMaxW) as string[];
-    const maxLines = Math.max(leftLines.length, rightLines.length);
-    const rowH = Math.max(9.2, 5.2 + maxLines * 3.5);
-
-    doc.setDrawColor(195, 195, 195);
-    doc.setLineWidth(0.22);
-    doc.rect(marginX, y, halfW, rowH);
-    doc.rect(marginX + halfW, y, halfW, rowH);
-
-    // Left cell
-    doc.setFontSize(7.0);
-    doc.setTextColor(95, 95, 95);
-    doc.text(leftLabel, marginX + padX, y + 3.2);
-    doc.setFontSize(8.4);
-    doc.setTextColor(18, 18, 18);
-    doc.text(leftLines, marginX + padX, y + 6.9);
-
-    // Right cell
-    doc.setFontSize(7.0);
-    doc.setTextColor(95, 95, 95);
-    doc.text(rightLabel, marginX + halfW + padX, y + 3.2);
-    doc.setFontSize(8.4);
-    doc.setTextColor(18, 18, 18);
-    doc.text(rightLines, marginX + halfW + padX, y + 6.9);
-
-    y += rowH;
-  };
-
-  drawFullRow('Description :', stamp.description);
-  drawPairRow(
-    'Applicant :',
-    `${stamp.applicantName} [${stamp.applicantCnic}]`,
-    `${stamp.relationType} :`,
-    stamp.relationName,
-  );
-  drawPairRow('Agent :', stamp.agent, 'Address :', stamp.address);
-  drawPairRow(
-    'Issue Date :',
-    stamp.issueDateDisplay,
-    'Delisted On/Validity :',
-    stamp.validityDateDisplay,
-  );
-  drawPairRow('Amount in Words :', stamp.amountInWords, 'Reason :', stamp.reason);
-  drawFullRow('Vendor Information :', stamp.vendorInformation);
-
-  // Crisp bordered Urdu note box clearly identifying Private ID & QR verification
-  const boxY = y + 3.0;
-  const boxPaddingX = 0.8;
-  const noteImg = await renderUrduNotePng(contentWidth - boxPaddingX * 2);
-  const boxHeight = Math.max(noteImg.heightMm + 0.8, 13.3);
-
-  doc.setFillColor(250, 250, 250);
-  doc.setDrawColor(0, 0, 0);
-  doc.setLineWidth(0.38);
-  doc.rect(marginX, boxY, contentWidth, boxHeight, 'FD');
-
+  // Clean single-line Urdu note on white background
+  const noteImg = await renderUrduNotePng(contentWidth);
   if (noteImg.dataUrl) {
     doc.addImage(
       noteImg.dataUrl,
       'PNG',
-      marginX + boxPaddingX,
-      boxY + 0.5,
-      contentWidth - boxPaddingX * 2,
+      marginX,
+      lineBeforeNote + 1.2,
+      contentWidth,
       noteImg.heightMm,
       undefined,
       'FAST',
@@ -318,7 +230,7 @@ export async function downloadStampPdf(stamp: StampRecord): Promise<void> {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(26);
     doc.setTextColor(200, 30, 30);
-    doc.text('CANCELLED / VOID', pageWidth / 2, bandBottomY + 26, {
+    doc.text('CANCELLED / VOID', pageWidth / 2, lineAfterBand + 26, {
       align: 'center',
       angle: 14,
     });

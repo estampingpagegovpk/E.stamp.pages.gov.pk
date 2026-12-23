@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   CheckCircle2,
   Clock,
@@ -102,11 +103,13 @@ export function VendorChallanView({
         config.iban?.trim()),
   );
   const [transactionId, setTransactionId] = useState('');
+  const [senderAccount, setSenderAccount] = useState('');
   const [slipImage, setSlipImage] = useState('');
   const [slipName, setSlipName] = useState('');
   const [slipDetails, setSlipDetails] = useState<SlipExtractedDetails | null>(null);
   const [parsingSlip, setParsingSlip] = useState(false);
   const [parseSlipError, setParseSlipError] = useState('');
+  const [showManualFallback, setShowManualFallback] = useState(false);
   const [payError, setPayError] = useState('');
   const [paying, setPaying] = useState(false);
   const [paidSuccessMsg, setPaidSuccessMsg] = useState('');
@@ -163,8 +166,12 @@ export function VendorChallanView({
     setPayError('');
     setPaidSuccessMsg('');
     setTransactionId('');
+    setSenderAccount('');
     setSlipImage('');
     setSlipName('');
+    setSlipDetails(null);
+    setParseSlipError('');
+    setShowManualFallback(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -202,6 +209,9 @@ export function VendorChallanView({
     setPayError('');
     setParseSlipError('');
     setSlipDetails(null);
+    setShowManualFallback(false);
+    setTransactionId('');
+    setSenderAccount('');
     const file = e.target.files?.[0];
     if (!file) return;
     try {
@@ -220,16 +230,24 @@ export function VendorChallanView({
           );
           if (res.details) {
             setSlipDetails(res.details);
-            if (res.details.transactionId) {
+            if (res.details.recipientCheck === 'mismatch') {
+              setShowManualFallback(true);
+            } else if (res.details.transactionId) {
               setTransactionId(res.details.transactionId);
             }
+          } else {
+            setParseSlipError(
+              'Could not read payment details from this slip automatically. Please enter them manually below.',
+            );
+            setShowManualFallback(true);
           }
         } catch (parseErr) {
           setParseSlipError(
             parseErr instanceof Error
               ? parseErr.message
-              : 'Could not read slip details automatically. You can still submit manually.',
+              : 'Could not read slip details automatically. Please enter them manually below.',
           );
+          setShowManualFallback(true);
         } finally {
           setParsingSlip(false);
         }
@@ -246,12 +264,20 @@ export function VendorChallanView({
     setPayError('');
     setPaidSuccessMsg('');
 
-    if (!transactionId.trim() && !slipImage) {
+    if (!slipImage && !transactionId.trim()) {
       setPayError(
         isCardMode
-          ? 'Please upload your payment receipt for proof or enter your Reference / Auth ID.'
-          : 'Please upload your payment slip for proof or enter your Transaction ID / Reference No.',
+          ? 'Please upload your payment receipt for proof.'
+          : 'Please upload your payment slip for proof.',
       );
+      return;
+    }
+
+    if (slipDetails?.recipientCheck === 'mismatch' && !transactionId.trim()) {
+      setPayError(
+        'Payment slip is not valid — receiver details do not match the payment QR code. Upload a valid slip or enter the Transaction ID manually below.',
+      );
+      setShowManualFallback(true);
       return;
     }
 
@@ -266,6 +292,7 @@ export function VendorChallanView({
               ? 'Card Payment (Online Checkout)'
               : slipDetails?.bankOrApp || 'Scan to Pay (QR Code)',
             transactionId: transactionId.trim(),
+            senderAccount: senderAccount.trim(),
             slipImage,
             slipDetails,
           }),
@@ -274,10 +301,12 @@ export function VendorChallanView({
       setChallans((prev) => prev.map((c) => (c.id === res.challan.id ? res.challan : c)));
       setActiveChallan(res.challan);
       setTransactionId('');
+      setSenderAccount('');
       setSlipImage('');
       setSlipName('');
       setSlipDetails(null);
       setParseSlipError('');
+      setShowManualFallback(false);
       setPaidSuccessMsg(
         `Proof submitted for Challan ${res.challan.id}. Verification takes up to 2 days (48 hours).`,
       );
@@ -662,6 +691,9 @@ export function VendorChallanView({
                             setSlipName('');
                             setSlipDetails(null);
                             setParseSlipError('');
+                            setShowManualFallback(false);
+                            setTransactionId('');
+                            setSenderAccount('');
                           }}
                           className="text-xs font-semibold text-red-700 underline ml-auto cursor-pointer shrink-0"
                         >
@@ -669,12 +701,61 @@ export function VendorChallanView({
                         </button>
                       </div>
 
+                      {slipDetails && slipDetails.recipientCheck === 'mismatch' && (
+                        <div className="p-3 bg-red-50 border-2 border-red-400 rounded text-xs text-red-900 flex items-start gap-2.5">
+                          <AlertTriangle className="w-4 h-4 text-red-700 shrink-0 mt-0.5" />
+                          <div className="space-y-0.5">
+                            <p className="font-extrabold text-red-800">
+                              Payment slip is not valid
+                            </p>
+                            <p className="text-[11px] text-red-800/90">
+                              {slipDetails.recipientCheckMessage ||
+                                'The receiver details on this slip do not match the payment QR code shown above.'}
+                            </p>
+                            <p className="text-[11px] text-red-900 font-semibold pt-0.5">
+                              Please upload the correct payment slip, or enter the transaction details manually below.
+                            </p>
+                          </div>
+                        </div>
+                      )}
+
                       {slipDetails && (
-                        <div className="bg-[#f4fbf6] border border-[#b7d9bf] rounded p-3 text-xs space-y-1.5">
-                          <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-[#cde3cd]">
-                            <span className="font-bold text-[#145c2c]">
-                              Auto-Detected Slip Details
-                            </span>
+                        <div
+                          className={`rounded p-3 text-xs space-y-1.5 border ${
+                            slipDetails.recipientCheck === 'mismatch'
+                              ? 'bg-red-50/40 border-red-200'
+                              : 'bg-[#f4fbf6] border-[#b7d9bf]'
+                          }`}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-black/10">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`font-bold ${
+                                  slipDetails.recipientCheck === 'mismatch'
+                                    ? 'text-red-800'
+                                    : 'text-[#145c2c]'
+                                }`}
+                              >
+                                Auto-Detected Slip Details
+                              </span>
+                              {slipDetails.recipientCheck === 'matched' && (
+                                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#1a7a3a] bg-white border border-[#b7d9bf] px-1.5 py-0.5 rounded">
+                                  <CheckCircle2 className="w-3 h-3" />
+                                  Receiver Verified
+                                </span>
+                              )}
+                              {slipDetails.recipientCheck === 'mismatch' && (
+                                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-red-800 bg-red-100 border border-red-300 px-1.5 py-0.5 rounded">
+                                  <XCircle className="w-3 h-3" />
+                                  Not Valid
+                                </span>
+                              )}
+                              {slipDetails.recipientCheck === 'unverified' && (
+                                <span className="text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-300 px-1.5 py-0.5 rounded">
+                                  Receiver Unverified
+                                </span>
+                              )}
+                            </div>
                             {slipDetails.amount !== null && slipDetails.amount !== undefined && (
                               <span
                                 className={`text-[11px] font-bold px-2 py-0.5 rounded border ${
@@ -728,9 +809,25 @@ export function VendorChallanView({
                             )}
                             {slipDetails.recipientName && (
                               <p>
-                                <span className="text-neutral-500">To: </span>
+                                <span className="text-neutral-500">To Name: </span>
                                 <strong className="text-neutral-900">
                                   {slipDetails.recipientName}
+                                </strong>
+                              </p>
+                            )}
+                            {slipDetails.recipientAccount && (
+                              <p>
+                                <span className="text-neutral-500">To Account: </span>
+                                <strong className="font-mono text-neutral-900">
+                                  {slipDetails.recipientAccount}
+                                </strong>
+                              </p>
+                            )}
+                            {slipDetails.recipientBank && (
+                              <p>
+                                <span className="text-neutral-500">To Bank: </span>
+                                <strong className="text-neutral-900">
+                                  {slipDetails.recipientBank}
                                 </strong>
                               </p>
                             )}
@@ -749,36 +846,64 @@ export function VendorChallanView({
                               </p>
                             )}
                           </div>
+                          {slipDetails.recipientCheck === 'unverified' &&
+                            slipDetails.recipientCheckMessage && (
+                              <p className="text-[11px] text-amber-800 pt-1 border-t border-black/10">
+                                {slipDetails.recipientCheckMessage}
+                              </p>
+                            )}
                         </div>
                       )}
 
                       {parseSlipError && (
-                        <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-2.5 py-1.5">
-                          {parseSlipError}
-                        </p>
+                        <div className="text-[11px] text-amber-900 bg-amber-50 border border-amber-300 rounded px-3 py-2 flex items-start gap-2">
+                          <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                          <span>{parseSlipError}</span>
+                        </div>
                       )}
                     </div>
                   )}
 
-                  <div>
-                    <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                      Transaction ID / Reference No. (Optional)
-                    </label>
-                    <input
-                      type="text"
-                      value={transactionId}
-                      onChange={(e) => setTransactionId(e.target.value)}
-                      placeholder="Optional reference or transaction number"
-                      className="w-full px-3 py-2 text-sm font-mono bg-white border border-neutral-300 rounded focus:outline-none focus:border-[#1a7a3a]"
-                    />
-                  </div>
+                  {showManualFallback && (
+                    <div className="p-3.5 bg-neutral-50 border border-neutral-300 rounded space-y-3">
+                      <p className="text-[11px] font-bold text-neutral-800">
+                        Manual Details (Shown because slip reading failed or did not match)
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                            Transaction ID / Reference No.
+                          </label>
+                          <input
+                            type="text"
+                            value={transactionId}
+                            onChange={(e) => setTransactionId(e.target.value)}
+                            placeholder="Enter TID / Reference number"
+                            className="w-full px-3 py-2 text-sm font-mono bg-white border border-neutral-300 rounded focus:outline-none focus:border-[#1a7a3a]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-neutral-700 mb-1">
+                            Sender Name / Account (Optional)
+                          </label>
+                          <input
+                            type="text"
+                            value={senderAccount}
+                            onChange={(e) => setSenderAccount(e.target.value)}
+                            placeholder="e.g. Ali / 0300-1234567"
+                            className="w-full px-3 py-2 text-sm bg-white border border-neutral-300 rounded focus:outline-none focus:border-[#1a7a3a]"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
 
                   {payError && <p className="text-xs font-bold text-red-700">{payError}</p>}
 
                   <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
                     <button
                       type="submit"
-                      disabled={paying}
+                      disabled={paying || parsingSlip}
                       className="inline-flex items-center gap-2 px-6 py-2.5 text-xs font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] disabled:opacity-50 cursor-pointer"
                     >
                       <Send className="w-3.5 h-3.5" />

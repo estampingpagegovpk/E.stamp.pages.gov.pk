@@ -1473,24 +1473,53 @@ export function AdminDashboardView({
                         <p className="text-neutral-600">From: {c.senderAccount}</p>
 
                         {c.slipDetails && (
-                          <div className="mt-1 p-2 bg-[#f7faf7] border border-[#cde3cd] rounded text-[10.5px] space-y-0.5 text-neutral-700">
+                          <div
+                            className={`mt-1 p-2 border rounded text-[10.5px] space-y-0.5 text-neutral-700 ${
+                              c.slipDetails.recipientCheck === 'mismatch'
+                                ? 'bg-red-50 border-red-300'
+                                : 'bg-[#f7faf7] border-[#cde3cd]'
+                            }`}
+                          >
                             <div className="flex flex-wrap items-center justify-between gap-1 font-bold text-[#145c2c]">
-                              <span>Auto-Read: {c.slipDetails.bankOrApp || 'Receipt'}</span>
-                              {c.slipDetails.amount !== null &&
-                                c.slipDetails.amount !== undefined && (
-                                  <span
-                                    className={
-                                      Math.abs(c.slipDetails.amount - c.totalAmount) < 1
-                                        ? 'text-[#1a7a3a]'
-                                        : 'text-amber-800'
-                                    }
-                                  >
-                                    Rs {c.slipDetails.amount.toLocaleString()}/-
-                                    {Math.abs(c.slipDetails.amount - c.totalAmount) < 1
-                                      ? ' ✓'
-                                      : ' (Mismatch!)'}
+                              <span
+                                className={
+                                  c.slipDetails.recipientCheck === 'mismatch' ? 'text-red-800' : ''
+                                }
+                              >
+                                Auto-Read: {c.slipDetails.bankOrApp || 'Receipt'}
+                              </span>
+                              <div className="flex flex-wrap items-center gap-1">
+                                {c.slipDetails.recipientCheck === 'matched' && (
+                                  <span className="text-[9.5px] font-bold text-[#1a7a3a] bg-white border border-[#b7d9bf] px-1 py-0.5 rounded">
+                                    Verified Receiver ✓
                                   </span>
                                 )}
+                                {c.slipDetails.recipientCheck === 'mismatch' && (
+                                  <span className="text-[9.5px] font-bold text-red-800 bg-red-100 border border-red-300 px-1 py-0.5 rounded">
+                                    Receiver Mismatch!
+                                  </span>
+                                )}
+                                {c.slipDetails.recipientCheck === 'unverified' && (
+                                  <span className="text-[9.5px] font-bold text-amber-800 bg-amber-50 border border-amber-300 px-1 py-0.5 rounded">
+                                    Unverified
+                                  </span>
+                                )}
+                                {c.slipDetails.amount !== null &&
+                                  c.slipDetails.amount !== undefined && (
+                                    <span
+                                      className={
+                                        Math.abs(c.slipDetails.amount - c.totalAmount) < 1
+                                          ? 'text-[#1a7a3a]'
+                                          : 'text-amber-800'
+                                      }
+                                    >
+                                      Rs {c.slipDetails.amount.toLocaleString()}/-
+                                      {Math.abs(c.slipDetails.amount - c.totalAmount) < 1
+                                        ? ' ✓'
+                                        : ' (Mismatch!)'}
+                                    </span>
+                                  )}
+                              </div>
                             </div>
                             {(c.slipDetails.senderName || c.slipDetails.senderNumber) && (
                               <p>
@@ -1502,8 +1531,19 @@ export function AdminDashboardView({
                                 </strong>
                               </p>
                             )}
-                            {c.slipDetails.recipientName && (
-                              <p>To: {c.slipDetails.recipientName}</p>
+                            {(c.slipDetails.recipientName ||
+                              c.slipDetails.recipientAccount ||
+                              c.slipDetails.recipientBank) && (
+                              <p>
+                                To:{' '}
+                                {[
+                                  c.slipDetails.recipientName,
+                                  c.slipDetails.recipientAccount,
+                                  c.slipDetails.recipientBank,
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </p>
                             )}
                             {c.slipDetails.paymentDateTime && (
                               <p className="font-mono text-[10px]">
