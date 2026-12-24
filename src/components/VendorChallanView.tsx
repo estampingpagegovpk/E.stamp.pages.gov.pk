@@ -32,6 +32,7 @@ import {
   downloadChallanStatementPdf,
   formatChallanStampSummary,
 } from '../utils/statementPdf';
+import { extractSlipDetailsWithOcr } from '../utils/parseSlipOcr';
 import { ChallanSlipDocument } from './ChallanSlipDocument';
 
 interface VendorChallanViewProps {
@@ -104,10 +105,13 @@ export function VendorChallanView({
   );
   const [transactionId, setTransactionId] = useState('');
   const [senderAccount, setSenderAccount] = useState('');
+  const [paymentMethodInput, setPaymentMethodInput] = useState('');
+  const [detectedAmountInput, setDetectedAmountInput] = useState('');
   const [slipImage, setSlipImage] = useState('');
   const [slipName, setSlipName] = useState('');
   const [slipDetails, setSlipDetails] = useState<SlipExtractedDetails | null>(null);
   const [parsingSlip, setParsingSlip] = useState(false);
+  const [ocrProgress, setOcrProgress] = useState(0);
   const [parseSlipError, setParseSlipError] = useState('');
   const [showManualFallback, setShowManualFallback] = useState(false);
   const [payError, setPayError] = useState('');
@@ -167,9 +171,12 @@ export function VendorChallanView({
     setPaidSuccessMsg('');
     setTransactionId('');
     setSenderAccount('');
+    setPaymentMethodInput('');
+    setDetectedAmountInput('');
     setSlipImage('');
     setSlipName('');
     setSlipDetails(null);
+    setOcrProgress(0);
     setParseSlipError('');
     setShowManualFallback(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -212,6 +219,9 @@ export function VendorChallanView({
     setShowManualFallback(false);
     setTransactionId('');
     setSenderAccount('');
+    setPaymentMethodInput('');
+    setDetectedAmountInput('');
+    setOcrProgress(0);
     const file = e.target.files?.[0];
     if (!file) return;
     try {
@@ -221,23 +231,59 @@ export function VendorChallanView({
       if (activeChallan && activeChallan.status === 'unpaid') {
         setParsingSlip(true);
         try {
-          const res = await apiFetch<{ ok: boolean; details: SlipExtractedDetails }>(
-            `/api/vendor/challans/${encodeURIComponent(activeChallan.id)}/parse-slip`,
-            {
-              method: 'POST',
-              body: JSON.stringify({ slipImage: compressed }),
-            },
-          );
-          if (res.details) {
-            setSlipDetails(res.details);
-            if (res.details.recipientCheck === 'mismatch') {
+          // Local browser OCR — NO API key required
+          const extracted = await extractSlipDetailsWithOcr(file, (pct) => setOcrProgress(pct));
+
+          // Immediately autofill amount, sender name, and payment method
+          if (extracted.bankOrApp) {
+            setPaymentMethodInput(extracted.bankOrApp);
+          }
+          if (extracted.amount !== null && extracted.amount !== undefined) {
+            setDetectedAmountInput(String(extracted.amount));
+          }
+          if (extracted.senderName) {
+            setSenderAccount(extracted.senderName);
+          } else if (extracted.senderNumber) {
+            setSenderAccount(extracted.senderNumber);
+          }
+          if (extracted.transactionId) {
+            setTransactionId(extracted.transactionId);
+          }
+
+          let finalDetails: SlipExtractedDetails = extracted;
+          const hasAnyField =
+            Boolean(extracted.bankOrApp) ||
+            extracted.amount !== null ||
+            Boolean(extracted.senderName) ||
+            Boolean(extracted.senderNumber) ||
+            Boolean(extracted.transactionId) ||
+            Boolean(extracted.recipientName) ||
+            Boolean(extracted.recipientAccount);
+
+          if (hasAnyField) {
+            // Optional keyless server check against active Base QR recipient
+            try {
+              const res = await apiFetch<{ ok: boolean; details: SlipExtractedDetails | null }>(
+                `/api/vendor/challans/${encodeURIComponent(activeChallan.id)}/parse-slip`,
+                {
+                  method: 'POST',
+                  body: JSON.stringify({ slipDetails: extracted }),
+                },
+              );
+              if (res.details) {
+                finalDetails = res.details;
+              }
+            } catch {
+              // Keep local OCR autofill even if server check fails
+            }
+            setSlipDetails(finalDetails);
+            if (finalDetails.recipientCheck === 'mismatch') {
               setShowManualFallback(true);
-            } else if (res.details.transactionId) {
-              setTransactionId(res.details.transactionId);
             }
           } else {
+            setSlipDetails(extracted);
             setParseSlipError(
-              'Could not read payment details from this slip automatically. Please enter them manually below.',
+              'Slip text was unclear. Please check or fill Amount, Sender Name, and Payment Method below.',
             );
             setShowManualFallback(true);
           }
@@ -250,6 +296,7 @@ export function VendorChallanView({
           setShowManualFallback(true);
         } finally {
           setParsingSlip(false);
+          setOcrProgress(0);
         }
       }
     } catch (err) {
@@ -281,6 +328,34 @@ export function VendorChallanView({
       return;
     }
 
+    const parsedManualAmount = Number(String(detectedAmountInput).replace(/[, ]+/g, ''));
+    const effectiveAmount =
+      Number.isFinite(parsedManualAmount) && parsedManualAmount > 0
+        ? parsedManualAmount
+        : slipDetails?.amount ?? null;
+    const effectiveMethod = isCardMode
+      ? 'Card Payment (Online Checkout)'
+      : paymentMethodInput.trim() || slipDetails?.bankOrApp || 'Scan to Pay (QR Code)';
+    const effectiveSender = senderAccount.trim() || slipDetails?.senderName || '';
+
+    const mergedSlipDetails: SlipExtractedDetails | null =
+      slipDetails || effectiveAmount !== null || effectiveSender || paymentMethodInput.trim()
+        ? {
+            bankOrApp: paymentMethodInput.trim() || slipDetails?.bankOrApp || '',
+            amount: effectiveAmount,
+            transactionId: transactionId.trim() || slipDetails?.transactionId || '',
+            senderName: effectiveSender,
+            senderNumber: slipDetails?.senderNumber || '',
+            recipientName: slipDetails?.recipientName || '',
+            recipientAccount: slipDetails?.recipientAccount || '',
+            recipientBank: slipDetails?.recipientBank || '',
+            paymentDateTime: slipDetails?.paymentDateTime || '',
+            statusText: slipDetails?.statusText || '',
+            notes: slipDetails?.notes || '',
+            extractedAt: slipDetails?.extractedAt || new Date().toISOString(),
+          }
+        : null;
+
     setPaying(true);
     try {
       const res = await apiFetch<{ challan: ChallanRequest }>(
@@ -288,13 +363,11 @@ export function VendorChallanView({
         {
           method: 'POST',
           body: JSON.stringify({
-            paymentMethod: isCardMode
-              ? 'Card Payment (Online Checkout)'
-              : slipDetails?.bankOrApp || 'Scan to Pay (QR Code)',
+            paymentMethod: effectiveMethod,
             transactionId: transactionId.trim(),
-            senderAccount: senderAccount.trim(),
+            senderAccount: effectiveSender,
             slipImage,
-            slipDetails,
+            slipDetails: mergedSlipDetails,
           }),
         },
       );
@@ -302,9 +375,12 @@ export function VendorChallanView({
       setActiveChallan(res.challan);
       setTransactionId('');
       setSenderAccount('');
+      setPaymentMethodInput('');
+      setDetectedAmountInput('');
       setSlipImage('');
       setSlipName('');
       setSlipDetails(null);
+      setOcrProgress(0);
       setParseSlipError('');
       setShowManualFallback(false);
       setPaidSuccessMsg(
@@ -680,7 +756,7 @@ export function VendorChallanView({
                           {parsingSlip && (
                             <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#1a7a3a] mt-0.5">
                               <Loader2 className="w-3 h-3 animate-spin" />
-                              Reading payment slip details automatically...
+                              Reading slip locally{ocrProgress > 0 ? `... ${ocrProgress}%` : '...'}
                             </span>
                           )}
                         </div>
@@ -690,10 +766,13 @@ export function VendorChallanView({
                             setSlipImage('');
                             setSlipName('');
                             setSlipDetails(null);
+                            setOcrProgress(0);
                             setParseSlipError('');
                             setShowManualFallback(false);
                             setTransactionId('');
                             setSenderAccount('');
+                            setPaymentMethodInput('');
+                            setDetectedAmountInput('');
                           }}
                           className="text-xs font-semibold text-red-700 underline ml-auto cursor-pointer shrink-0"
                         >
@@ -719,10 +798,10 @@ export function VendorChallanView({
                         </div>
                       )}
 
-                      {slipDetails && (
+                      {(slipDetails || (!parsingSlip && slipImage)) && (
                         <div
-                          className={`rounded p-3 text-xs space-y-1.5 border ${
-                            slipDetails.recipientCheck === 'mismatch'
+                          className={`rounded p-3.5 text-xs space-y-3 border ${
+                            slipDetails?.recipientCheck === 'mismatch'
                               ? 'bg-red-50/40 border-red-200'
                               : 'bg-[#f4fbf6] border-[#b7d9bf]'
                           }`}
@@ -731,126 +810,135 @@ export function VendorChallanView({
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span
                                 className={`font-bold ${
-                                  slipDetails.recipientCheck === 'mismatch'
+                                  slipDetails?.recipientCheck === 'mismatch'
                                     ? 'text-red-800'
                                     : 'text-[#145c2c]'
                                 }`}
                               >
-                                Auto-Detected Slip Details
+                                Auto-Filled Slip Details
                               </span>
-                              {slipDetails.recipientCheck === 'matched' && (
+                              {slipDetails?.recipientCheck === 'matched' && (
                                 <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#1a7a3a] bg-white border border-[#b7d9bf] px-1.5 py-0.5 rounded">
                                   <CheckCircle2 className="w-3 h-3" />
                                   Receiver Verified
                                 </span>
                               )}
-                              {slipDetails.recipientCheck === 'mismatch' && (
+                              {slipDetails?.recipientCheck === 'mismatch' && (
                                 <span className="inline-flex items-center gap-1 text-[10px] font-bold text-red-800 bg-red-100 border border-red-300 px-1.5 py-0.5 rounded">
                                   <XCircle className="w-3 h-3" />
                                   Not Valid
                                 </span>
                               )}
-                              {slipDetails.recipientCheck === 'unverified' && (
-                                <span className="text-[10px] font-bold text-amber-800 bg-amber-50 border border-amber-300 px-1.5 py-0.5 rounded">
-                                  Receiver Unverified
-                                </span>
-                              )}
                             </div>
-                            {slipDetails.amount !== null && slipDetails.amount !== undefined && (
-                              <span
-                                className={`text-[11px] font-bold px-2 py-0.5 rounded border ${
-                                  Math.abs(slipDetails.amount - activeChallan.totalAmount) < 1
-                                    ? 'text-[#1a7a3a] bg-white border-[#b7d9bf]'
-                                    : 'text-amber-800 bg-amber-50 border-amber-300'
-                                }`}
-                              >
-                                {Math.abs(slipDetails.amount - activeChallan.totalAmount) < 1
-                                  ? `Amount matches Rs ${activeChallan.totalAmount.toLocaleString()}/-`
-                                  : `Detected Rs ${slipDetails.amount.toLocaleString()}/- (Challan Rs ${activeChallan.totalAmount.toLocaleString()}/-)`}
-                              </span>
-                            )}
+                            {(() => {
+                              const amt = Number(String(detectedAmountInput).replace(/[, ]+/g, ''));
+                              if (!Number.isFinite(amt) || amt <= 0) return null;
+                              const matches = Math.abs(amt - activeChallan.totalAmount) < 1;
+                              return (
+                                <span
+                                  className={`text-[11px] font-bold px-2 py-0.5 rounded border ${
+                                    matches
+                                      ? 'text-[#1a7a3a] bg-white border-[#b7d9bf]'
+                                      : 'text-amber-800 bg-amber-50 border-amber-300'
+                                  }`}
+                                >
+                                  {matches
+                                    ? `Amount matches Rs ${activeChallan.totalAmount.toLocaleString()}/-`
+                                    : `Detected Rs ${amt.toLocaleString()}/- (Challan Rs ${activeChallan.totalAmount.toLocaleString()}/-)`}
+                                </span>
+                              );
+                            })()}
                           </div>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-[11px]">
-                            {slipDetails.bankOrApp && (
-                              <p>
-                                <span className="text-neutral-500">Bank / App: </span>
-                                <strong className="text-neutral-900">{slipDetails.bankOrApp}</strong>
-                              </p>
-                            )}
-                            {slipDetails.amount !== null && slipDetails.amount !== undefined && (
-                              <p>
-                                <span className="text-neutral-500">Amount: </span>
-                                <strong className="font-mono text-neutral-900">
-                                  Rs {slipDetails.amount.toLocaleString()}/-
-                                </strong>
-                              </p>
-                            )}
-                            {slipDetails.transactionId && (
-                              <p>
-                                <span className="text-neutral-500">TID / Ref: </span>
-                                <strong className="font-mono text-neutral-900">
-                                  {slipDetails.transactionId}
-                                </strong>
-                              </p>
-                            )}
-                            {slipDetails.senderName && (
-                              <p>
-                                <span className="text-neutral-500">From Name: </span>
-                                <strong className="text-neutral-900">{slipDetails.senderName}</strong>
-                              </p>
-                            )}
-                            {slipDetails.senderNumber && (
-                              <p>
-                                <span className="text-neutral-500">From No.: </span>
-                                <strong className="font-mono text-neutral-900">
-                                  {slipDetails.senderNumber}
-                                </strong>
-                              </p>
-                            )}
-                            {slipDetails.recipientName && (
-                              <p>
-                                <span className="text-neutral-500">To Name: </span>
-                                <strong className="text-neutral-900">
-                                  {slipDetails.recipientName}
-                                </strong>
-                              </p>
-                            )}
-                            {slipDetails.recipientAccount && (
-                              <p>
-                                <span className="text-neutral-500">To Account: </span>
-                                <strong className="font-mono text-neutral-900">
-                                  {slipDetails.recipientAccount}
-                                </strong>
-                              </p>
-                            )}
-                            {slipDetails.recipientBank && (
-                              <p>
-                                <span className="text-neutral-500">To Bank: </span>
-                                <strong className="text-neutral-900">
-                                  {slipDetails.recipientBank}
-                                </strong>
-                              </p>
-                            )}
-                            {slipDetails.paymentDateTime && (
-                              <p>
-                                <span className="text-neutral-500">Date / Time: </span>
-                                <strong className="text-neutral-900">
-                                  {slipDetails.paymentDateTime}
-                                </strong>
-                              </p>
-                            )}
-                            {slipDetails.statusText && (
-                              <p>
-                                <span className="text-neutral-500">Status: </span>
-                                <strong className="text-neutral-900">{slipDetails.statusText}</strong>
-                              </p>
-                            )}
+
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                            <div>
+                              <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
+                                Amount (PKR)
+                              </label>
+                              <input
+                                type="number"
+                                min={1}
+                                step="any"
+                                value={detectedAmountInput}
+                                onChange={(e) => setDetectedAmountInput(e.target.value)}
+                                placeholder={String(activeChallan.totalAmount)}
+                                className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-neutral-300 rounded focus:outline-none focus:border-[#1a7a3a]"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
+                                Sender Name
+                              </label>
+                              <input
+                                type="text"
+                                value={senderAccount}
+                                onChange={(e) => setSenderAccount(e.target.value)}
+                                placeholder="e.g. Muhammad Ali"
+                                className="w-full px-2.5 py-1.5 text-xs bg-white border border-neutral-300 rounded focus:outline-none focus:border-[#1a7a3a]"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
+                                Payment Method
+                              </label>
+                              <input
+                                type="text"
+                                value={paymentMethodInput}
+                                onChange={(e) => setPaymentMethodInput(e.target.value)}
+                                placeholder="e.g. Easypaisa / JazzCash"
+                                className="w-full px-2.5 py-1.5 text-xs bg-white border border-neutral-300 rounded focus:outline-none focus:border-[#1a7a3a]"
+                              />
+                            </div>
                           </div>
-                          {slipDetails.recipientCheck === 'unverified' &&
-                            slipDetails.recipientCheckMessage && (
-                              <p className="text-[11px] text-amber-800 pt-1 border-t border-black/10">
-                                {slipDetails.recipientCheckMessage}
-                              </p>
+
+                          {slipDetails &&
+                            (slipDetails.transactionId ||
+                              slipDetails.senderNumber ||
+                              slipDetails.recipientName ||
+                              slipDetails.recipientAccount ||
+                              slipDetails.paymentDateTime) && (
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-0.5 text-[10.5px] pt-1 border-t border-black/10">
+                                {slipDetails.transactionId && (
+                                  <p>
+                                    <span className="text-neutral-500">TID / Ref: </span>
+                                    <strong className="font-mono text-neutral-900">
+                                      {slipDetails.transactionId}
+                                    </strong>
+                                  </p>
+                                )}
+                                {slipDetails.senderNumber && (
+                                  <p>
+                                    <span className="text-neutral-500">From No.: </span>
+                                    <strong className="font-mono text-neutral-900">
+                                      {slipDetails.senderNumber}
+                                    </strong>
+                                  </p>
+                                )}
+                                {slipDetails.recipientName && (
+                                  <p>
+                                    <span className="text-neutral-500">To Name: </span>
+                                    <strong className="text-neutral-900">
+                                      {slipDetails.recipientName}
+                                    </strong>
+                                  </p>
+                                )}
+                                {slipDetails.recipientAccount && (
+                                  <p>
+                                    <span className="text-neutral-500">To Account: </span>
+                                    <strong className="font-mono text-neutral-900">
+                                      {slipDetails.recipientAccount}
+                                    </strong>
+                                  </p>
+                                )}
+                                {slipDetails.paymentDateTime && (
+                                  <p>
+                                    <span className="text-neutral-500">Date / Time: </span>
+                                    <strong className="text-neutral-900">
+                                      {slipDetails.paymentDateTime}
+                                    </strong>
+                                  </p>
+                                )}
+                              </div>
                             )}
                         </div>
                       )}
@@ -865,36 +953,17 @@ export function VendorChallanView({
                   )}
 
                   {showManualFallback && (
-                    <div className="p-3.5 bg-neutral-50 border border-neutral-300 rounded space-y-3">
+                    <div className="p-3.5 bg-neutral-50 border border-neutral-300 rounded space-y-2.5">
                       <p className="text-[11px] font-bold text-neutral-800">
-                        Manual Details (Shown because slip reading failed or did not match)
+                        Transaction Reference (Optional manual backup)
                       </p>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div>
-                          <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                            Transaction ID / Reference No.
-                          </label>
-                          <input
-                            type="text"
-                            value={transactionId}
-                            onChange={(e) => setTransactionId(e.target.value)}
-                            placeholder="Enter TID / Reference number"
-                            className="w-full px-3 py-2 text-sm font-mono bg-white border border-neutral-300 rounded focus:outline-none focus:border-[#1a7a3a]"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-xs font-semibold text-neutral-700 mb-1">
-                            Sender Name / Account (Optional)
-                          </label>
-                          <input
-                            type="text"
-                            value={senderAccount}
-                            onChange={(e) => setSenderAccount(e.target.value)}
-                            placeholder="e.g. Ali / 0300-1234567"
-                            className="w-full px-3 py-2 text-sm bg-white border border-neutral-300 rounded focus:outline-none focus:border-[#1a7a3a]"
-                          />
-                        </div>
-                      </div>
+                      <input
+                        type="text"
+                        value={transactionId}
+                        onChange={(e) => setTransactionId(e.target.value)}
+                        placeholder="Enter TID / Reference number"
+                        className="w-full px-3 py-2 text-sm font-mono bg-white border border-neutral-300 rounded focus:outline-none focus:border-[#1a7a3a]"
+                      />
                     </div>
                   )}
 

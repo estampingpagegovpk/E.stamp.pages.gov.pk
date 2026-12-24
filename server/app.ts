@@ -11,7 +11,6 @@ import {
   type DbExecutor,
 } from './db.ts';
 import {
-  extractPaymentSlipDetails,
   sanitizeSlipDetails,
   verifySlipRecipient,
   type ExpectedRecipientHints,
@@ -3061,7 +3060,7 @@ async function buildApiApp(): Promise<express.Express> {
     }),
   );
 
-  // Vendor Smart Slip Reader (reads ANY bank/wallet receipt automatically via Gemini server-side)
+  // Vendor Slip Recipient Verification (no AI key needed — OCR runs client-side in browser)
   app.post(
     '/api/vendor/challans/:id/parse-slip',
     requireAuth,
@@ -3080,40 +3079,24 @@ async function buildApiApp(): Promise<express.Express> {
         return;
       }
       if (String(row.status) !== 'unpaid') {
-        res.status(400).json({ error: 'Slip reader is available for unpaid challans only.' });
+        res.status(400).json({ error: 'Slip check is available for unpaid challans only.' });
         return;
       }
 
-      let slipImage = '';
-      try {
-        slipImage = validateSlipImage(req.body?.slipImage);
-      } catch (err) {
-        res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid slip image.' });
-        return;
-      }
-      if (!slipImage) {
-        res.status(400).json({ error: 'Upload a payment slip image first.' });
+      const extracted = sanitizeSlipDetails(req.body?.slipDetails);
+      if (!extracted) {
+        res.json({ ok: true, details: null });
         return;
       }
 
-      try {
-        const extracted = await extractPaymentSlipDetails(slipImage);
-        const cfg = await getPortalConfig();
-        const check = verifySlipRecipient(extracted, extractExpectedRecipientHints(cfg));
-        const details = {
-          ...extracted,
-          recipientCheck: check.status,
-          recipientCheckMessage: check.message,
-        };
-        res.json({ ok: true, details });
-      } catch (err) {
-        res.status(502).json({
-          error:
-            err instanceof Error
-              ? err.message
-              : 'Could not read receipt details automatically. You can still submit manually.',
-        });
-      }
+      const cfg = await getPortalConfig();
+      const check = verifySlipRecipient(extracted, extractExpectedRecipientHints(cfg));
+      const details = {
+        ...extracted,
+        recipientCheck: check.status,
+        recipientCheckMessage: check.message,
+      };
+      res.json({ ok: true, details });
     }),
   );
 
