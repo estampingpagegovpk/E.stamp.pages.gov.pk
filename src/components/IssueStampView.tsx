@@ -22,6 +22,7 @@ import {
 } from '../types';
 import { downloadStampPdf } from '../utils/stampPdf';
 import { StampDocument } from './StampDocument';
+import { StampIssuedSummaryView } from './StampIssuedSummaryView';
 
 interface IssueStampViewProps {
   vendor: VendorProfile;
@@ -74,6 +75,7 @@ export function IssueStampView({
   const [issuing, setIssuing] = useState(false);
   const [error, setError] = useState('');
   const [issuedStamp, setIssuedStamp] = useState<StampRecord | null>(null);
+  const [showStampPaper, setShowStampPaper] = useState(false);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
 
   useEffect(() => {
@@ -276,6 +278,7 @@ export function IssueStampView({
       );
       onVendorUpdated(res.vendor);
       setIssuedStamp(res.stamp);
+      setShowStampPaper(false);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to issue stamp.');
@@ -308,6 +311,7 @@ export function IssueStampView({
 
   const resetForNext = () => {
     setIssuedStamp(null);
+    setShowStampPaper(false);
     setStep(1);
     setAllocatedSerial('');
     setPastedSerial('');
@@ -329,7 +333,21 @@ export function IssueStampView({
     setReason('');
   };
 
-  if (issuedStamp) {
+  if (issuedStamp && !showStampPaper) {
+    return (
+      <StampIssuedSummaryView
+        stamp={issuedStamp}
+        onPrintApplication={(selected) => {
+          setIssuedStamp(selected);
+          setShowStampPaper(true);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        onGenerateAnother={resetForNext}
+      />
+    );
+  }
+
+  if (issuedStamp && showStampPaper) {
     return (
       <div className="max-w-[700px] mx-auto space-y-3">
         <div className="no-print bg-white border border-[#ddd] rounded p-3.5 flex flex-col gap-2.5">
@@ -344,10 +362,20 @@ export function IssueStampView({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={resetForNext}
+              onClick={() => {
+                setShowStampPaper(false);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-neutral-800 bg-neutral-100 border border-[#ccc] rounded hover:bg-neutral-200 transition-colors cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
+              Back to Summary
+            </button>
+            <button
+              type="button"
+              onClick={resetForNext}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-neutral-800 bg-white border border-[#ccc] rounded hover:bg-neutral-100 transition-colors cursor-pointer"
+            >
               Generate Another
             </button>
             <button
