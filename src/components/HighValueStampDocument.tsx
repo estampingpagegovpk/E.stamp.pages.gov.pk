@@ -5,6 +5,7 @@ import { getStampVerificationUrl, STAMP_URDU_NOTE } from '../utils/stampPdf';
 
 interface HighValueStampDocumentProps {
   challan: HighValueChallan;
+  pageCount?: number;
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -89,10 +90,11 @@ function PrivateIdSeal({ className = '', muted = false }: { className?: string; 
   );
 }
 
-export function HighValueStampDocument({ challan }: HighValueStampDocumentProps) {
+export function HighValueStampDocument({ challan, pageCount = 1 }: HighValueStampDocumentProps) {
   const [qrDataUrl, setQrDataUrl] = useState('');
   const stampId = challan.stampId || challan.id;
   const verificationUrl = getStampVerificationUrl(stampId);
+  const totalPages = Math.max(1, Math.min(20, Math.floor(pageCount || 1)));
 
   useEffect(() => {
     let active = true;
@@ -125,90 +127,123 @@ export function HighValueStampDocument({ challan }: HighValueStampDocumentProps)
     ['Reason', `in the favour of ${challan.secondParty.name} [${challan.secondParty.cnic}]`],
   ];
 
+  const pageIndices = Array.from({ length: totalPages }, (_, i) => i + 1);
+
   return (
-    <div className="print-only-sheet relative bg-white text-black w-full max-w-[760px] mx-auto border border-neutral-300 shadow-xs px-8 sm:px-11 py-8 min-h-[1040px] flex flex-col justify-between print:border-none print:shadow-none print:max-w-none print:w-[210mm] print:min-h-[296mm] print:px-[14mm] print:py-[12mm]">
-      {/* Upper Official-Style Structured Section */}
-      <div>
-        {/* Centered Header */}
-        <div className="text-center mb-5">
-          <h1 className="text-[22px] print:text-[18pt] font-extrabold tracking-[0.03em] leading-[1.18] text-black">
-            E-STAMP
-          </h1>
-          <p className="text-[16px] print:text-[13pt] font-extrabold tracking-[0.02em] leading-[1.2] text-black mt-0.5">
-            (PRIVATE VENDOR ID)
-          </p>
-        </div>
-
-        {/* Seal Left + Stacked Stamp Summary Right */}
-        <div className="flex items-start gap-8 sm:gap-12 mb-5">
-          <div className="w-[122px] h-[122px] print:w-[32mm] print:h-[32mm] shrink-0 flex items-center justify-center">
-            <PrivateIdSeal className="w-full h-full" />
-          </div>
-
-          <div className="pt-2 space-y-2 text-[12px] print:text-[9.8pt] leading-[1.35] text-black font-normal">
-            <p className="font-semibold tracking-tight tabular-nums">{stampId}</p>
-            <p className="tabular-nums">PSID-{challan.psid}</p>
-            <p className="tabular-nums">Rs {challan.denomination.toLocaleString()}/-</p>
-            <p>{challan.amountInWords}</p>
-          </div>
-        </div>
-
-        {/* Colon-Aligned Details Table (No Divider Lines) */}
-        <div className="space-y-[4px] text-[11.5px] print:text-[9.3pt] leading-[1.42] text-black mt-3">
-          {detailRows.map(([label, value]) => (
-            <div
-              key={label}
-              className="grid grid-cols-[155px_12px_1fr] print:grid-cols-[44mm_4mm_1fr] items-start"
-            >
-              <span className="text-black font-normal">{label}</span>
-              <span className="text-black text-center">:</span>
-              <span className="text-black break-words">{value || '—'}</span>
-            </div>
-          ))}
-        </div>
-
-        {/* Bordered White Urdu Note Box */}
-        <div className="mt-5 border-[1.4px] border-black bg-white px-4 py-3 text-right">
-          <p
-            dir="rtl"
-            lang="ur"
-            className="font-urdu text-[11.5px] print:text-[9.5pt] leading-[1.9] text-black"
+    <div className="space-y-6 print:space-y-0">
+      {pageIndices.map((pageNum) => {
+        const isFirstPage = pageNum === 1;
+        return (
+          <div
+            key={pageNum}
+            className={`print-only-sheet relative bg-white text-black w-full max-w-[760px] mx-auto border border-neutral-300 shadow-xs px-8 sm:px-11 py-8 min-h-[1040px] flex flex-col justify-between print:border-none print:shadow-none print:max-w-none print:w-[210mm] print:min-h-[296mm] print:px-[14mm] print:py-[12mm] ${
+              pageNum < totalPages ? 'print:break-after-page' : ''
+            }`}
           >
-            {STAMP_URDU_NOTE}
-          </p>
-        </div>
+            {isFirstPage ? (
+              <div>
+                {/* Centered Header */}
+                <div className="text-center mb-5">
+                  <h1 className="text-[22px] print:text-[18pt] font-extrabold tracking-[0.03em] leading-[1.18] text-black">
+                    E-STAMP
+                  </h1>
+                  <p className="text-[16px] print:text-[13pt] font-extrabold tracking-[0.02em] leading-[1.2] text-black mt-0.5">
+                    (PRIVATE VENDOR ID)
+                  </p>
+                </div>
 
-        {/* Divider Line with Centered Label */}
-        <div className="mt-6 flex items-center gap-3">
-          <div className="flex-1 h-[1px] bg-neutral-400" />
-          <span className="text-[8.5px] print:text-[7pt] font-semibold text-neutral-700 whitespace-nowrap tracking-wide">
-            Please Write Below This Line
-          </span>
-          <div className="flex-1 h-[1px] bg-neutral-400" />
-        </div>
-      </div>
+                {/* Seal Left + Stacked Stamp Summary Right */}
+                <div className="flex items-start gap-8 sm:gap-12 mb-5">
+                  <div className="w-[122px] h-[122px] print:w-[32mm] print:h-[32mm] shrink-0 flex items-center justify-center">
+                    <PrivateIdSeal className="w-full h-full" />
+                  </div>
 
-      {/* Lower Blank Writing Area with Faint Centered Watermark + Bottom-Right QR */}
-      <div className="relative flex-1 min-h-[420px] print:min-h-[120mm] flex items-center justify-center">
-        <PrivateIdSeal
-          muted
-          className="w-[340px] h-[340px] print:w-[110mm] print:h-[110mm] opacity-55 pointer-events-none select-none"
-        />
+                  <div className="pt-2 space-y-2 text-[12px] print:text-[9.8pt] leading-[1.35] text-black font-normal">
+                    <p className="font-semibold tracking-tight tabular-nums">{stampId}</p>
+                    <p className="tabular-nums">PSID-{challan.psid}</p>
+                    <p className="tabular-nums">Rs {challan.denomination.toLocaleString()}/-</p>
+                    <p>{challan.amountInWords}</p>
+                  </div>
+                </div>
 
-        <div className="absolute bottom-0 right-0 flex flex-col items-center">
-          {qrDataUrl ? (
-            <img
-              src={qrDataUrl}
-              alt={`Verification QR for ${stampId}`}
-              className="w-[84px] h-[84px] print:w-[22mm] print:h-[22mm] object-contain"
-            />
-          ) : (
-            <div className="w-[84px] h-[84px] border border-neutral-300 flex items-center justify-center text-[9px] text-neutral-400">
-              QR
+                {/* Colon-Aligned Details Table (No Divider Lines) */}
+                <div className="space-y-[4px] text-[11.5px] print:text-[9.3pt] leading-[1.42] text-black mt-3">
+                  {detailRows.map(([label, value]) => (
+                    <div
+                      key={label}
+                      className="grid grid-cols-[155px_12px_1fr] print:grid-cols-[44mm_4mm_1fr] items-start"
+                    >
+                      <span className="text-black font-normal">{label}</span>
+                      <span className="text-black text-center">:</span>
+                      <span className="text-black break-words">{value || '—'}</span>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Bordered White Urdu Note Box */}
+                <div className="mt-5 border-[1.4px] border-black bg-white px-4 py-3 text-right">
+                  <p
+                    dir="rtl"
+                    lang="ur"
+                    className="font-urdu text-[11.5px] print:text-[9.5pt] leading-[1.9] text-black"
+                  >
+                    {STAMP_URDU_NOTE}
+                  </p>
+                </div>
+
+                {/* Divider Line with Centered Label */}
+                <div className="mt-6 flex items-center gap-3">
+                  <div className="flex-1 h-[1px] bg-neutral-400" />
+                  <span className="text-[8.5px] print:text-[7pt] font-semibold text-neutral-700 whitespace-nowrap tracking-wide">
+                    Please Write Below This Line
+                  </span>
+                  <div className="flex-1 h-[1px] bg-neutral-400" />
+                </div>
+              </div>
+            ) : (
+              <div className="h-4" />
+            )}
+
+            {/* Lower Blank Writing Area with Faint Centered Watermark + Bottom-Right QR + Bottom-Center Page Number */}
+            <div
+              className={`relative flex-1 ${
+                isFirstPage ? 'min-h-[400px] print:min-h-[115mm]' : 'min-h-[880px] print:min-h-[250mm]'
+              } flex items-center justify-center`}
+            >
+              <PrivateIdSeal
+                muted
+                className={`${
+                  isFirstPage
+                    ? 'w-[330px] h-[330px] print:w-[106mm] print:h-[106mm]'
+                    : 'w-[400px] h-[400px] print:w-[128mm] print:h-[128mm]'
+                } opacity-55 pointer-events-none select-none`}
+              />
+
+              {/* Bottom-Center Page Number */}
+              <div className="absolute bottom-1 left-1/2 -translate-x-1/2 text-center">
+                <span className="text-[10.5px] print:text-[8.5pt] font-semibold text-neutral-700 tabular-nums whitespace-nowrap">
+                  Page {pageNum} of {totalPages}
+                </span>
+              </div>
+
+              {/* Bottom-Right QR Code */}
+              <div className="absolute bottom-0 right-0 flex flex-col items-center">
+                {qrDataUrl ? (
+                  <img
+                    src={qrDataUrl}
+                    alt={`Verification QR for ${stampId}`}
+                    className="w-[82px] h-[82px] print:w-[22mm] print:h-[22mm] object-contain"
+                  />
+                ) : (
+                  <div className="w-[82px] h-[82px] border border-neutral-300 flex items-center justify-center text-[9px] text-neutral-400">
+                    QR
+                  </div>
+                )}
+              </div>
             </div>
-          )}
-        </div>
-      </div>
+          </div>
+        );
+      })}
     </div>
   );
 }

@@ -121,14 +121,27 @@ async function renderUrduBoxPng(widthMm: number): Promise<{ dataUrl: string; hei
   return { dataUrl: canvas.toDataURL('image/png'), heightMm: 16 };
 }
 
-export async function downloadHighValueStampPdf(challan: HighValueChallan): Promise<void> {
+export async function downloadHighValueStampPdf(
+  challan: HighValueChallan,
+  pageCount = 1,
+): Promise<void> {
+  const totalPages = Math.max(1, Math.min(20, Math.floor(pageCount || 1)));
   const stampId = challan.stampId || challan.id;
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageW = 210;
+  const pageH = 297;
   const marginX = 16;
   const contentW = pageW - marginX * 2;
 
-  // Header
+  const qrDataUrl = await QRCode.toDataURL(getStampVerificationUrl(stampId), {
+    width: 260,
+    margin: 0,
+    errorCorrectionLevel: 'M',
+    color: { dark: '#000000', light: '#ffffff' },
+  });
+  const watermarkPng = renderSealPng(true);
+
+  // Page 1 Header
   doc.setTextColor(0, 0, 0);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(17.5);
@@ -203,21 +216,31 @@ export async function downloadHighValueStampPdf(challan: HighValueChallan): Prom
   doc.line(pageW / 2 + labelHalf, y, pageW - marginX, y);
   doc.text(midLabel, pageW / 2, y + 1, { align: 'center' });
 
-  // Faint centered watermark
-  const watermarkPng = renderSealPng(true);
+  // Page 1 faint centered watermark
   if (watermarkPng) {
-    doc.addImage(watermarkPng, 'PNG', pageW / 2 - 58, 134, 116, 116);
+    doc.addImage(watermarkPng, 'PNG', pageW / 2 - 54, 142, 108, 108);
   }
 
-  // Bottom-right borderless QR
-  const qrDataUrl = await QRCode.toDataURL(getStampVerificationUrl(stampId), {
-    width: 260,
-    margin: 0,
-    errorCorrectionLevel: 'M',
-    color: { dark: '#000000', light: '#ffffff' },
-  });
-  doc.addImage(qrDataUrl, 'PNG', pageW - marginX - 24, 258, 24, 24);
+  // Page 1 bottom-center page number & bottom-right QR
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(60, 60, 60);
+  doc.text(`Page 1 of ${totalPages}`, pageW / 2, pageH - 13, { align: 'center' });
+  doc.addImage(qrDataUrl, 'PNG', pageW - marginX - 24, pageH - 39, 24, 24);
+
+  // Continuation Pages (2..N): watermark + bottom-center page number + bottom-right QR
+  for (let p = 2; p <= totalPages; p++) {
+    doc.addPage('a4', 'portrait');
+    if (watermarkPng) {
+      doc.addImage(watermarkPng, 'PNG', pageW / 2 - 64, pageH / 2 - 64, 128, 128);
+    }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(60, 60, 60);
+    doc.text(`Page ${p} of ${totalPages}`, pageW / 2, pageH - 13, { align: 'center' });
+    doc.addImage(qrDataUrl, 'PNG', pageW - marginX - 24, pageH - 39, 24, 24);
+  }
 
   const safeId = stampId.replace(/[^A-Za-z0-9_-]/g, '');
-  doc.save(`e-Stamping_HV_${safeId || 'stamp'}.pdf`);
+  doc.save(`e-Stamping_HV_${safeId || 'stamp'}_${totalPages}p.pdf`);
 }

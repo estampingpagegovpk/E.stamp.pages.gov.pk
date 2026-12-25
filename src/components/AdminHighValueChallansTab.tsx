@@ -25,6 +25,7 @@ export function AdminHighValueChallansTab() {
   const [rejectId, setRejectId] = useState('');
   const [rejectNote, setRejectNote] = useState('');
   const [previewStamp, setPreviewStamp] = useState<HighValueChallan | null>(null);
+  const [stampPageCount, setStampPageCount] = useState<number>(1);
 
   const load = async () => {
     setLoading(true);
@@ -107,13 +108,27 @@ export function AdminHighValueChallansTab() {
             Back to High-Value Challans
           </button>
           <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-700 bg-neutral-50 border border-neutral-300 rounded px-2.5 py-1.5">
+              <span>Pages:</span>
+              <input
+                type="number"
+                min={1}
+                max={20}
+                value={stampPageCount}
+                onChange={(e) => {
+                  const val = Math.max(1, Math.min(20, Math.floor(Number(e.target.value) || 1)));
+                  setStampPageCount(val);
+                }}
+                className="w-12 text-center font-mono font-bold text-neutral-900 bg-white border border-neutral-300 rounded px-1 py-0.5 focus:outline-none focus:border-[#1a7a3a]"
+              />
+            </label>
             <button
               type="button"
-              onClick={() => void downloadHighValueStampPdf(previewStamp)}
+              onClick={() => void downloadHighValueStampPdf(previewStamp, stampPageCount)}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-[#1a7a3a] bg-[#eef7f0] border border-[#1a7a3a] rounded cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
-              Download PDF
+              Download PDF ({stampPageCount} {stampPageCount === 1 ? 'Page' : 'Pages'})
             </button>
             <button
               type="button"
@@ -125,7 +140,7 @@ export function AdminHighValueChallansTab() {
             </button>
           </div>
         </div>
-        <HighValueStampDocument challan={previewStamp} />
+        <HighValueStampDocument challan={previewStamp} pageCount={stampPageCount} />
       </div>
     );
   }

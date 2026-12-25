@@ -520,6 +520,7 @@ export function VendorHighValueView({ vendor }: VendorHighValueViewProps) {
   const [loadingList, setLoadingList] = useState(true);
   const [activeChallan, setActiveChallan] = useState<HighValueChallan | null>(null);
   const [stampPreview, setStampPreview] = useState<HighValueChallan | null>(null);
+  const [stampPageCount, setStampPageCount] = useState<number>(1);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
 
   // Payment slip upload state (local OCR — zero API keys, hides all receiver details)
@@ -875,7 +876,7 @@ export function VendorHighValueView({ vendor }: VendorHighValueViewProps) {
   const handleDownloadStampPdf = async (ch: HighValueChallan) => {
     setDownloadingPdf(true);
     try {
-      await downloadHighValueStampPdf(ch);
+      await downloadHighValueStampPdf(ch, stampPageCount);
     } finally {
       setDownloadingPdf(false);
     }
@@ -898,6 +899,20 @@ export function VendorHighValueView({ vendor }: VendorHighValueViewProps) {
             <span className="font-mono text-xs font-bold text-[#1a7a3a] mr-1">
               {stampPreview.stampId}
             </span>
+            <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-700 bg-neutral-50 border border-neutral-300 rounded px-2.5 py-1.5">
+              <span>Pages:</span>
+              <input
+                type="number"
+                min={1}
+                max={20}
+                value={stampPageCount}
+                onChange={(e) => {
+                  const val = Math.max(1, Math.min(20, Math.floor(Number(e.target.value) || 1)));
+                  setStampPageCount(val);
+                }}
+                className="w-12 text-center font-mono font-bold text-neutral-900 bg-white border border-neutral-300 rounded px-1 py-0.5 focus:outline-none focus:border-[#1a7a3a]"
+              />
+            </label>
             <button
               type="button"
               disabled={downloadingPdf}
@@ -909,7 +924,9 @@ export function VendorHighValueView({ vendor }: VendorHighValueViewProps) {
               ) : (
                 <Download className="w-3.5 h-3.5" />
               )}
-              {downloadingPdf ? 'Generating PDF...' : 'Download PDF'}
+              {downloadingPdf
+                ? 'Generating PDF...'
+                : `Download PDF (${stampPageCount} ${stampPageCount === 1 ? 'Page' : 'Pages'})`}
             </button>
             <button
               type="button"
@@ -922,7 +939,7 @@ export function VendorHighValueView({ vendor }: VendorHighValueViewProps) {
           </div>
         </div>
 
-        <HighValueStampDocument challan={stampPreview} />
+        <HighValueStampDocument challan={stampPreview} pageCount={stampPageCount} />
       </div>
     );
   }
