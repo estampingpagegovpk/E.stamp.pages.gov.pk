@@ -207,6 +207,7 @@ async function initSchema(db: DbClient): Promise<void> {
         admin_note TEXT NOT NULL DEFAULT '',
         warning_message TEXT NOT NULL DEFAULT '',
         warning_at TEXT NOT NULL DEFAULT '',
+        high_value_enabled INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -338,6 +339,42 @@ async function initSchema(db: DbClient): Promise<void> {
         updated_at TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS high_value_challans (
+        id TEXT PRIMARY KEY,
+        psid TEXT NOT NULL,
+        vendor_uid TEXT NOT NULL,
+        vendor_name TEXT NOT NULL,
+        vendor_code TEXT NOT NULL,
+        vendor_phone TEXT NOT NULL,
+        vendor_cnic TEXT NOT NULL,
+        stamp_type TEXT NOT NULL,
+        head_of_account TEXT NOT NULL,
+        district TEXT NOT NULL,
+        tehsil TEXT NOT NULL,
+        denomination INTEGER NOT NULL,
+        amount_in_words TEXT NOT NULL,
+        purpose TEXT NOT NULL,
+        contract_amount INTEGER NOT NULL DEFAULT 0,
+        property_address TEXT NOT NULL DEFAULT '',
+        tendered_by TEXT NOT NULL,
+        agent_json TEXT NOT NULL DEFAULT '',
+        first_party_json TEXT NOT NULL,
+        second_party_json TEXT NOT NULL,
+        payment_method TEXT NOT NULL DEFAULT '',
+        transaction_id TEXT NOT NULL DEFAULT '',
+        sender_account TEXT NOT NULL DEFAULT '',
+        slip_image TEXT NOT NULL DEFAULT '',
+        slip_meta_json TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'unpaid',
+        stamp_id TEXT NOT NULL DEFAULT '',
+        issued_at TEXT NOT NULL DEFAULT '',
+        admin_note TEXT NOT NULL DEFAULT '',
+        printed_on_display TEXT NOT NULL,
+        valid_till_display TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
       ALTER TABLE vendors ADD COLUMN IF NOT EXISTS email TEXT NOT NULL DEFAULT '';
       ALTER TABLE vendors ADD COLUMN IF NOT EXISTS phone_norm TEXT NOT NULL DEFAULT '';
       ALTER TABLE vendors ADD COLUMN IF NOT EXISTS photo_image TEXT NOT NULL DEFAULT '';
@@ -346,6 +383,7 @@ async function initSchema(db: DbClient): Promise<void> {
       ALTER TABLE vendors ADD COLUMN IF NOT EXISTS admin_note TEXT NOT NULL DEFAULT '';
       ALTER TABLE vendors ADD COLUMN IF NOT EXISTS warning_message TEXT NOT NULL DEFAULT '';
       ALTER TABLE vendors ADD COLUMN IF NOT EXISTS warning_at TEXT NOT NULL DEFAULT '';
+      ALTER TABLE vendors ADD COLUMN IF NOT EXISTS high_value_enabled INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE stamps ADD COLUMN IF NOT EXISTS vendor_seq INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE challans ADD COLUMN IF NOT EXISTS rate_100 INTEGER NOT NULL DEFAULT 50;
       ALTER TABLE challans ADD COLUMN IF NOT EXISTS rate_200 INTEGER NOT NULL DEFAULT 100;
@@ -503,6 +541,42 @@ async function initSchema(db: DbClient): Promise<void> {
         qr_image TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS high_value_challans (
+        id TEXT PRIMARY KEY,
+        psid TEXT NOT NULL,
+        vendor_uid TEXT NOT NULL,
+        vendor_name TEXT NOT NULL,
+        vendor_code TEXT NOT NULL,
+        vendor_phone TEXT NOT NULL,
+        vendor_cnic TEXT NOT NULL,
+        stamp_type TEXT NOT NULL,
+        head_of_account TEXT NOT NULL,
+        district TEXT NOT NULL,
+        tehsil TEXT NOT NULL,
+        denomination INTEGER NOT NULL,
+        amount_in_words TEXT NOT NULL,
+        purpose TEXT NOT NULL,
+        contract_amount INTEGER NOT NULL DEFAULT 0,
+        property_address TEXT NOT NULL DEFAULT '',
+        tendered_by TEXT NOT NULL,
+        agent_json TEXT NOT NULL DEFAULT '',
+        first_party_json TEXT NOT NULL,
+        second_party_json TEXT NOT NULL,
+        payment_method TEXT NOT NULL DEFAULT '',
+        transaction_id TEXT NOT NULL DEFAULT '',
+        sender_account TEXT NOT NULL DEFAULT '',
+        slip_image TEXT NOT NULL DEFAULT '',
+        slip_meta_json TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'unpaid',
+        stamp_id TEXT NOT NULL DEFAULT '',
+        issued_at TEXT NOT NULL DEFAULT '',
+        admin_note TEXT NOT NULL DEFAULT '',
+        printed_on_display TEXT NOT NULL,
+        valid_till_display TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
     `);
 
     const challanCols = await db.queryAll<{ name: string }>('PRAGMA table_info(challans)');
@@ -551,12 +625,18 @@ async function initSchema(db: DbClient): Promise<void> {
     if (!vendorColNames.has('warning_at')) {
       await db.execute("ALTER TABLE vendors ADD COLUMN warning_at TEXT NOT NULL DEFAULT '';");
     }
+    if (!vendorColNames.has('high_value_enabled')) {
+      await db.execute('ALTER TABLE vendors ADD COLUMN high_value_enabled INTEGER NOT NULL DEFAULT 0;');
+    }
   }
 
   // Secondary indexes to keep queries fast as records grow
   await db.execute(`
     CREATE INDEX IF NOT EXISTS idx_challans_vendor_created ON challans (vendor_uid, created_at);
     CREATE INDEX IF NOT EXISTS idx_challans_status_created ON challans (status, created_at);
+    CREATE INDEX IF NOT EXISTS idx_hv_challans_vendor_created ON high_value_challans (vendor_uid, created_at);
+    CREATE INDEX IF NOT EXISTS idx_hv_challans_status_created ON high_value_challans (status, created_at);
+    CREATE INDEX IF NOT EXISTS idx_hv_challans_psid ON high_value_challans (psid);
     CREATE INDEX IF NOT EXISTS idx_stamps_vendor_created ON stamps (vendor_uid, created_at);
     CREATE INDEX IF NOT EXISTS idx_stamps_created ON stamps (created_at);
     CREATE INDEX IF NOT EXISTS idx_vendor_notif_uid_dismissed ON vendor_notifications (vendor_uid, dismissed);

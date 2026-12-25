@@ -8,6 +8,7 @@ import {
   CreditCard,
   Eye,
   Landmark,
+  Lock,
   Mail,
   PlusCircle,
   Printer,
@@ -21,6 +22,7 @@ import {
   ShieldCheck,
   Tag,
   Trash2,
+  Unlock,
   Upload,
   Users,
   Wallet,
@@ -41,10 +43,18 @@ import {
   VendorProfile,
 } from '../types';
 import { AdminAmountQrManager } from './AdminAmountQrManager';
+import { AdminHighValueChallansTab } from './AdminHighValueChallansTab';
 import { ChallanSlipDocument } from './ChallanSlipDocument';
 import { StampDocument } from './StampDocument';
 
-export type AdminSection = 'challans' | 'vendors' | 'stamps' | 'email' | 'settings' | 'rates';
+export type AdminSection =
+  | 'challans'
+  | 'hv-challans'
+  | 'vendors'
+  | 'stamps'
+  | 'email'
+  | 'settings'
+  | 'rates';
 
 interface AdminDashboardViewProps {
   section: AdminSection;
@@ -155,6 +165,7 @@ export function AdminDashboardView({
     type: 'ok' | 'warn';
     text: string;
   } | null>(null);
+  const [togglingHvUid, setTogglingHvUid] = useState('');
 
   // Settings form state
   const [portalName, setPortalName] = useState(config.portalName);
@@ -538,6 +549,35 @@ export function AdminDashboardView({
     });
     setVendorActionNotice({ type: 'ok', text: 'Warning cleared from Vendor ID.' });
     await loadOverview();
+  };
+
+  const handleToggleHighValue = async (v: VendorProfile) => {
+    const nextEnabled = !v.highValueEnabled;
+    setTogglingHvUid(v.uid);
+    setVendorActionNotice(null);
+    try {
+      const res = await apiFetch<{ ok: boolean; vendor: VendorProfile }>(
+        `/api/admin/vendors/${encodeURIComponent(v.uid)}/high-value`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ enabled: nextEnabled }),
+        },
+      );
+      setVendors((prev) => prev.map((item) => (item.uid === v.uid ? res.vendor : item)));
+      setVendorActionNotice({
+        type: 'ok',
+        text: nextEnabled
+          ? `High-Value Stamps (500+) unlocked for ${v.name} (${v.vendorCode}).`
+          : `High-Value Stamps (500+) locked for ${v.name} (${v.vendorCode}).`,
+      });
+    } catch (err) {
+      setVendorActionNotice({
+        type: 'warn',
+        text: err instanceof Error ? err.message : 'Failed to update High-Value access.',
+      });
+    } finally {
+      setTogglingHvUid('');
+    }
   };
 
   const handleConfirmDeleteVendor = async (e: React.FormEvent) => {
@@ -1308,6 +1348,9 @@ export function AdminDashboardView({
           </p>
         </div>
       </div>
+
+      {/* Section 1b: High-Value Stamp Challans (500+) */}
+      {section === 'hv-challans' && <AdminHighValueChallansTab />}
 
       {/* Section 1: Challan Approvals */}
       {section === 'challans' && (
@@ -2100,6 +2143,29 @@ export function AdminDashboardView({
                               KYC Photos
                             </button>
                           )}
+                          <button
+                            type="button"
+                            disabled={togglingHvUid === v.uid}
+                            onClick={() => void handleToggleHighValue(v)}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded border cursor-pointer disabled:opacity-50 ${
+                              v.highValueEnabled
+                                ? 'text-[#1a7a3a] bg-[#eef7f0] border-[#1a7a3a] hover:bg-[#dff0e3]'
+                                : 'text-neutral-700 bg-white border-neutral-300 hover:bg-neutral-100'
+                            }`}
+                            title="Unlock or lock High-Value Stamps (Rs 500, 1000, 1200, 3000+) for this vendor"
+                          >
+                            {v.highValueEnabled ? (
+                              <>
+                                <Unlock className="w-3 h-3" />
+                                Big Stamps: ON
+                              </>
+                            ) : (
+                              <>
+                                <Lock className="w-3 h-3" />
+                                Unlock Big Stamps
+                              </>
+                            )}
+                          </button>
                           <button
                             type="button"
                             onClick={() => openVendorEdit(v)}

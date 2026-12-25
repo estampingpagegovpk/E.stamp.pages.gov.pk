@@ -15,6 +15,7 @@ import {
   verifySlipRecipient,
   type ExpectedRecipientHints,
 } from './slipReader.ts';
+import { registerHighValueRoutes } from './highValueRoutes.ts';
 import {
   countActiveEmailSenders,
   createAndSendPasswordResetOtp,
@@ -941,6 +942,7 @@ async function buildApiApp(): Promise<express.Express> {
       adminNote: String(row.admin_note || ''),
       warningMessage: String(row.warning_message || ''),
       warningAt: String(row.warning_at || ''),
+      highValueEnabled: Boolean(Number(row.high_value_enabled)),
       ...(includeDocs
         ? {
             photoImage: String(row.photo_image || ''),
@@ -2902,11 +2904,66 @@ async function buildApiApp(): Promise<express.Express> {
       const row = await db.queryOne<Record<string, unknown>>('SELECT * FROM stamps WHERE id = ?', [
         cleanId,
       ]);
-      if (!row) {
+      if (row) {
+        res.json({ stamp: mapStampRow(row) });
+        return;
+      }
+
+      const hvRow = await db.queryOne<Record<string, unknown>>(
+        "SELECT * FROM high_value_challans WHERE UPPER(stamp_id) = ? AND status = 'issued' LIMIT 1",
+        [cleanId],
+      );
+      if (!hvRow) {
         res.status(404).json({ error: 'No E-Stamp record found.' });
         return;
       }
-      res.json({ stamp: mapStampRow(row) });
+
+      const safeParse = (raw: unknown) => {
+        try {
+          return raw && typeof raw === 'string' ? (JSON.parse(raw) as Record<string, unknown>) : {};
+        } catch {
+          return {};
+        }
+      };
+      const firstParty = safeParse(hvRow.first_party_json);
+      const secondParty = safeParse(hvRow.second_party_json);
+      const issuedDate = hvRow.issued_at ? new Date(String(hvRow.issued_at)) : new Date();
+      const pkt = new Date(issuedDate.getTime() + 5 * 60 * 60 * 1000);
+      const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      const pad = (n: number) => String(n).padStart(2, '0');
+      let hrs = pkt.getUTCHours();
+      const ampm = hrs >= 12 ? 'PM' : 'AM';
+      hrs %= 12;
+      if (hrs === 0) hrs = 12;
+      const issueDisplay = `${pad(pkt.getUTCDate())}-${months[pkt.getUTCMonth()]}-${pkt.getUTCFullYear()}, ${pad(hrs)}:${pad(pkt.getUTCMinutes())}:${pad(pkt.getUTCSeconds())} ${ampm}`;
+      const validPkt = new Date(pkt.getTime() + 7 * 24 * 60 * 60 * 1000);
+      const validityDisplay = `${pad(validPkt.getUTCDate())}-${months[validPkt.getUTCMonth()]}-${validPkt.getUTCFullYear()}`;
+
+      res.json({
+        stamp: {
+          id: String(hvRow.stamp_id || cleanId),
+          serialNo: 0,
+          vendorUid: String(hvRow.vendor_uid || ''),
+          vendorInformation: `${String(hvRow.vendor_name || '')} | ${String(hvRow.vendor_code || '')} | ${String(hvRow.tehsil || '')}, ${String(hvRow.district || '')}`,
+          type: String(hvRow.stamp_type || 'Non-Judicial'),
+          amount: Number(hvRow.denomination) || 0,
+          amountInWords: String(hvRow.amount_in_words || ''),
+          description: String(hvRow.purpose || ''),
+          applicantName: String(firstParty.name || ''),
+          applicantCnic: String(firstParty.cnic || ''),
+          relationType: String(firstParty.relationType || 'S/O'),
+          relationName: String(firstParty.relationName || ''),
+          applicantContact: String(firstParty.phone || ''),
+          applicantEmail: String(firstParty.email || ''),
+          agent: String(hvRow.tendered_by || 'Self'),
+          address: String(firstParty.address || ''),
+          reason: `in the favour of ${String(secondParty.name || '')} [${String(secondParty.cnic || '')}]`,
+          issueDateDisplay: issueDisplay,
+          validityDateDisplay: validityDisplay,
+          status: 'valid',
+          createdAt: String(hvRow.issued_at || hvRow.created_at || ''),
+        },
+      });
     }),
   );
 
@@ -4155,6 +4212,38 @@ async function buildApiApp(): Promise<express.Express> {
       });
     }),
   );
+
+  registerHighValueRoutes(app, {
+    db,
+    wrap,
+    requireAuth,
+    requireAdmin,
+    getPortalConfig,
+    validateSlipImage,
+    formatCnicDisplay,
+    mapVendorRow,
+    extractExpectedRecipientHints: (cfg) => extractExpectedRecipientHints(cfg as typeof DEFAULT_CONFIG),
+    generateQrForAmount: async (amount, cfg) => {
+      const basePayload = String(cfg.baseQrPayload || '').trim();
+      if (basePayload) {
+        try {
+          const built = buildEmvQrWithAmount(basePayload, Math.floor(amount), {
+            setDynamic: cfg.baseQrDynamic !== false,
+            decimalPlaces: Number(cfg.baseQrDecimals) === 2 ? 2 : 0,
+          });
+          return await QRCode.toDataURL(built.payload, {
+            width: 300,
+            margin: 1,
+            errorCorrectionLevel: 'M',
+            color: { dark: '#000000', light: '#ffffff' },
+          });
+        } catch {
+          // fallback below
+        }
+      }
+      return String(cfg.paymentQrImage || '');
+    },
+  });
 
   // Express error middleware for /api routes
   app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction) => {

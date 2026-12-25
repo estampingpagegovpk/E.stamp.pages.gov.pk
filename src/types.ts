@@ -27,6 +27,7 @@ export interface VendorProfile {
   photoImage?: string;
   cnicFrontImage?: string;
   cnicBackImage?: string;
+  highValueEnabled?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -175,6 +176,63 @@ export interface StampRecord {
   status: 'valid' | 'cancelled';
   createdAt: string;
 }
+
+export interface HighValueParty {
+  name: string;
+  relationType: 'S/O' | 'D/O' | 'W/O' | 'F/O' | 'Guardian' | 'Representative From';
+  relationName: string;
+  cnic: string;
+  phone: string;
+  email: string;
+  address: string;
+  verifiedAt?: string;
+}
+
+export interface HighValueAgent {
+  name: string;
+  fatherName: string;
+  cnic: string;
+  phone: string;
+}
+
+export interface HighValueChallan {
+  id: string;
+  psid: string;
+  vendorUid: string;
+  vendorName: string;
+  vendorCode: string;
+  vendorPhone: string;
+  vendorCnic: string;
+  stampType: 'Non-Judicial' | 'Judicial';
+  headOfAccount: string;
+  district: string;
+  tehsil: string;
+  denomination: number;
+  amountInWords: string;
+  purpose: string;
+  contractAmount: number;
+  propertyAddress: string;
+  tenderedBy: 'Self' | 'Agent';
+  agent: HighValueAgent | null;
+  firstParty: HighValueParty;
+  secondParty: HighValueParty;
+  paymentMethod: string;
+  transactionId: string;
+  senderAccount: string;
+  slipImage: string;
+  slipDetails?: SlipExtractedDetails | null;
+  status: 'unpaid' | 'pending' | 'approved' | 'rejected' | 'cancelled' | 'issued';
+  stampId: string;
+  issuedAt: string;
+  adminNote: string;
+  printedOnDisplay: string;
+  validTillDisplay: string;
+  paymentQrForAmount?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export const HIGH_VALUE_DENOMINATIONS = [500, 1000, 1200, 3000] as const;
 
 export const ALLOWED_DENOMINATIONS = [100, 200, 300] as const;
 

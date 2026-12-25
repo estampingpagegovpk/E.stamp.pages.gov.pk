@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpRight,
+  Banknote,
   BarChart3,
   BellRing,
   FileCheck2,
@@ -27,6 +28,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { IssueStampView } from './components/IssueStampView';
 import { PublicQrVerifyPage } from './components/PublicQrVerifyPage';
 import { VendorChallanView } from './components/VendorChallanView';
+import { VendorHighValueView } from './components/VendorHighValueView';
 import { VendorHistoryView } from './components/VendorHistoryView';
 import { VendorProfileView } from './components/VendorProfileView';
 import { VerifyStampView } from './components/VerifyStampView';
@@ -35,11 +37,13 @@ type PageId =
   | 'home'
   | 'challan-create'
   | 'challan-track'
+  | 'big-stamps'
   | 'issue'
   | 'reports'
   | 'verify'
   | 'profile'
   | 'admin-challans'
+  | 'admin-hv-challans'
   | 'admin-vendors'
   | 'admin-stamps'
   | 'admin-email'
@@ -324,11 +328,13 @@ function PortalApp() {
     home: '',
     'challan-create': 'Generate Challan 32-A (Private ID)',
     'challan-track': 'Track & Re-print Challan 32-A',
+    'big-stamps': 'High-Value Stamp Challans (500+)',
     issue: 'Generate E-Stamp',
     reports: 'Reports & Issued Register',
     verify: 'Verify / Re-print Issued E-Stamp',
     profile: 'Private ID Profile & Password',
     'admin-challans': 'Challan Approvals & Slips',
+    'admin-hv-challans': 'High-Value Challans (500+)',
     'admin-vendors': 'Vendor Management & Stock',
     'admin-stamps': 'All Issued E-Stamps',
     'admin-email': 'Gmail Rotation & Email Alerts',
@@ -337,7 +343,9 @@ function PortalApp() {
   };
 
   const adminSection: AdminSection =
-    page === 'admin-vendors'
+    page === 'admin-hv-challans'
+      ? 'hv-challans'
+      : page === 'admin-vendors'
       ? 'vendors'
       : page === 'admin-stamps'
       ? 'stamps'
@@ -681,6 +689,15 @@ function PortalApp() {
                   description="View Private Vendor ID details, update mobile number, office location, or password"
                   onClick={() => navigate('profile')}
                 />
+                {Boolean(vendor.highValueEnabled) && (
+                  <PortalTile
+                    colorClass="bg-[#145c2c]"
+                    icon={<Banknote className="w-9 h-9" />}
+                    title="High-Value Stamps (500+)"
+                    description="Generate Rs 500, 1000, 1200 & 3000+ Challan 32-A with Party OTP verification and issue stamps"
+                    onClick={() => navigate('big-stamps')}
+                  />
+                )}
               </div>
             </div>
           ) : page === 'challan-create' ? (
@@ -697,6 +714,8 @@ function PortalApp() {
               lang="en"
               initialMode="track"
             />
+          ) : page === 'big-stamps' && vendor.highValueEnabled ? (
+            <VendorHighValueView vendor={vendor} />
           ) : page === 'issue' ? (
             <IssueStampView
               vendor={vendor}
@@ -792,6 +811,13 @@ function PortalApp() {
                   title="Verify/Re-print Issued E-Stamp"
                   description="Verify or Re-print existing Issued E-Stamp"
                   onClick={() => navigate('verify')}
+                />
+                <PortalTile
+                  colorClass="bg-[#145c2c]"
+                  icon={<Banknote className="w-9 h-9" />}
+                  title="High-Value Challans (500+)"
+                  description="Review Rs 500, 1000, 1200 & 3000+ payment proofs and mark Paid for unlocked vendors"
+                  onClick={() => navigate('admin-hv-challans')}
                 />
               </div>
             </div>

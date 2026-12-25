@@ -1,0 +1,214 @@
+import { useEffect, useState } from 'react';
+import QRCode from 'qrcode';
+import { HighValueChallan } from '../types';
+import { getStampVerificationUrl, STAMP_URDU_NOTE } from '../utils/stampPdf';
+
+interface HighValueStampDocumentProps {
+  challan: HighValueChallan;
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+export function formatHvIssueDate(isoOrDisplay?: string): string {
+  const d = isoOrDisplay ? new Date(isoOrDisplay) : new Date();
+  if (Number.isNaN(d.getTime())) return isoOrDisplay || '';
+  const pkt = new Date(d.getTime() + 5 * 60 * 60 * 1000);
+  const dd = String(pkt.getUTCDate()).padStart(2, '0');
+  const mon = MONTHS[pkt.getUTCMonth()];
+  const yyyy = pkt.getUTCFullYear();
+  let hours = pkt.getUTCHours();
+  const minutes = String(pkt.getUTCMinutes()).padStart(2, '0');
+  const seconds = String(pkt.getUTCSeconds()).padStart(2, '0');
+  const ampm = hours >= 12 ? 'PM' : 'AM';
+  hours %= 12;
+  if (hours === 0) hours = 12;
+  return `${dd}-${mon}-${yyyy}, ${String(hours).padStart(2, '0')}:${minutes}:${seconds} ${ampm}`;
+}
+
+export function formatHvValidityDate(isoOrDisplay?: string, addDays = 7): string {
+  const d = isoOrDisplay ? new Date(isoOrDisplay) : new Date();
+  if (Number.isNaN(d.getTime())) return '';
+  const pkt = new Date(d.getTime() + 5 * 60 * 60 * 1000 + addDays * 24 * 60 * 60 * 1000);
+  const dd = String(pkt.getUTCDate()).padStart(2, '0');
+  const mon = MONTHS[pkt.getUTCMonth()];
+  const yyyy = pkt.getUTCFullYear();
+  return `${dd}-${mon}-${yyyy}`;
+}
+
+function PrivateIdSeal({ className = '', muted = false }: { className?: string; muted?: boolean }) {
+  const stroke = muted ? '#d6d6d6' : '#111111';
+  const accent = muted ? '#e2e2e2' : '#2a2a2a';
+  return (
+    <svg
+      viewBox="0 0 180 180"
+      className={className}
+      aria-label={muted ? undefined : 'Private Vendor ID Seal'}
+      aria-hidden={muted ? true : undefined}
+    >
+      {/* Outer decorative double rings */}
+      <circle cx="90" cy="90" r="82" fill="none" stroke={stroke} strokeWidth="2.4" />
+      <circle cx="90" cy="90" r="74" fill="none" stroke={accent} strokeWidth="1.2" strokeDasharray="3 3" />
+      <circle cx="90" cy="90" r="64" fill="none" stroke={stroke} strokeWidth="1.8" />
+      {/* Inner subtle horizontal bands inspired by formal stamp seal rhythm */}
+      <path d="M36 96 Q62 84 90 96 T144 96" fill="none" stroke={stroke} strokeWidth="2.2" />
+      <path d="M40 107 Q65 95 90 107 T140 107" fill="none" stroke={accent} strokeWidth="1.6" />
+      <path d="M48 118 Q69 109 90 118 T132 118" fill="none" stroke={accent} strokeWidth="1.2" />
+      {/* Top star diamond mark */}
+      <polygon
+        points="90,34 94,45 106,45 96,52 100,63 90,56 80,63 84,52 74,45 86,45"
+        fill={stroke}
+      />
+      {/* Monogram */}
+      <text
+        x="90"
+        y="83"
+        textAnchor="middle"
+        fontSize="16"
+        fontWeight="800"
+        letterSpacing="2.5"
+        fill={stroke}
+        fontFamily="Arial, sans-serif"
+      >
+        E-STAMP
+      </text>
+      <text
+        x="90"
+        y="138"
+        textAnchor="middle"
+        fontSize="10.5"
+        fontWeight="700"
+        letterSpacing="1.6"
+        fill={accent}
+        fontFamily="Arial, sans-serif"
+      >
+        PRIVATE ID
+      </text>
+      {/* Subtle bottom ribbon ticks */}
+      <path d="M58 152 L90 162 L122 152" fill="none" stroke={stroke} strokeWidth="1.6" />
+    </svg>
+  );
+}
+
+export function HighValueStampDocument({ challan }: HighValueStampDocumentProps) {
+  const [qrDataUrl, setQrDataUrl] = useState('');
+  const stampId = challan.stampId || challan.id;
+  const verificationUrl = getStampVerificationUrl(stampId);
+
+  useEffect(() => {
+    let active = true;
+    QRCode.toDataURL(verificationUrl, {
+      width: 240,
+      margin: 0,
+      errorCorrectionLevel: 'M',
+      color: { dark: '#000000', light: '#ffffff' },
+    })
+      .then((url) => {
+        if (active) setQrDataUrl(url);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [verificationUrl]);
+
+  const issueDisplay = formatHvIssueDate(challan.issuedAt || challan.createdAt);
+  const validityDisplay = formatHvValidityDate(challan.issuedAt || challan.createdAt, 7);
+
+  const detailRows: Array<[string, string]> = [
+    ['Purpose', challan.purpose],
+    ['Applicant', `${challan.firstParty.name} [${challan.firstParty.cnic}]`],
+    [challan.firstParty.relationType, challan.firstParty.relationName],
+    ['Address', challan.firstParty.address],
+    ['Issue Date', issueDisplay],
+    ['Delisted On/Validity', validityDisplay],
+    ['Paid Through Challan', challan.id],
+    ['Reason', `in the favour of ${challan.secondParty.name} [${challan.secondParty.cnic}]`],
+  ];
+
+  return (
+    <div className="print-only-sheet relative bg-white text-black w-full max-w-[760px] mx-auto border border-neutral-300 shadow-xs px-8 sm:px-11 py-8 min-h-[1040px] flex flex-col justify-between print:border-none print:shadow-none print:max-w-none print:w-[210mm] print:min-h-[296mm] print:px-[14mm] print:py-[12mm]">
+      {/* Upper Official-Style Structured Section */}
+      <div>
+        {/* Centered Header */}
+        <div className="text-center mb-5">
+          <h1 className="text-[22px] print:text-[18pt] font-extrabold tracking-[0.03em] leading-[1.18] text-black">
+            E-STAMP
+          </h1>
+          <p className="text-[16px] print:text-[13pt] font-extrabold tracking-[0.02em] leading-[1.2] text-black mt-0.5">
+            (PRIVATE VENDOR ID)
+          </p>
+        </div>
+
+        {/* Seal Left + Stacked Stamp Summary Right */}
+        <div className="flex items-start gap-8 sm:gap-12 mb-5">
+          <div className="w-[122px] h-[122px] print:w-[32mm] print:h-[32mm] shrink-0 flex items-center justify-center">
+            <PrivateIdSeal className="w-full h-full" />
+          </div>
+
+          <div className="pt-2 space-y-2 text-[12px] print:text-[9.8pt] leading-[1.35] text-black font-normal">
+            <p className="font-semibold tracking-tight tabular-nums">{stampId}</p>
+            <p className="tabular-nums">PSID-{challan.psid}</p>
+            <p className="tabular-nums">Rs {challan.denomination.toLocaleString()}/-</p>
+            <p>{challan.amountInWords}</p>
+          </div>
+        </div>
+
+        {/* Colon-Aligned Details Table (No Divider Lines) */}
+        <div className="space-y-[4px] text-[11.5px] print:text-[9.3pt] leading-[1.42] text-black mt-3">
+          {detailRows.map(([label, value]) => (
+            <div
+              key={label}
+              className="grid grid-cols-[155px_12px_1fr] print:grid-cols-[44mm_4mm_1fr] items-start"
+            >
+              <span className="text-black font-normal">{label}</span>
+              <span className="text-black text-center">:</span>
+              <span className="text-black break-words">{value || '—'}</span>
+            </div>
+          ))}
+        </div>
+
+        {/* Bordered White Urdu Note Box */}
+        <div className="mt-5 border-[1.4px] border-black bg-white px-4 py-3 text-right">
+          <p
+            dir="rtl"
+            lang="ur"
+            className="font-urdu text-[11.5px] print:text-[9.5pt] leading-[1.9] text-black"
+          >
+            {STAMP_URDU_NOTE}
+          </p>
+        </div>
+
+        {/* Divider Line with Centered Label */}
+        <div className="mt-6 flex items-center gap-3">
+          <div className="flex-1 h-[1px] bg-neutral-400" />
+          <span className="text-[8.5px] print:text-[7pt] font-semibold text-neutral-700 whitespace-nowrap tracking-wide">
+            Please Write Below This Line
+          </span>
+          <div className="flex-1 h-[1px] bg-neutral-400" />
+        </div>
+      </div>
+
+      {/* Lower Blank Writing Area with Faint Centered Watermark + Bottom-Right QR */}
+      <div className="relative flex-1 min-h-[420px] print:min-h-[120mm] flex items-center justify-center">
+        <PrivateIdSeal
+          muted
+          className="w-[340px] h-[340px] print:w-[110mm] print:h-[110mm] opacity-55 pointer-events-none select-none"
+        />
+
+        <div className="absolute bottom-0 right-0 flex flex-col items-center">
+          {qrDataUrl ? (
+            <img
+              src={qrDataUrl}
+              alt={`Verification QR for ${stampId}`}
+              className="w-[84px] h-[84px] print:w-[22mm] print:h-[22mm] object-contain"
+            />
+          ) : (
+            <div className="w-[84px] h-[84px] border border-neutral-300 flex items-center justify-center text-[9px] text-neutral-400">
+              QR
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
