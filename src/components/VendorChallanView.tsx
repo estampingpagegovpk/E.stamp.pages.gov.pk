@@ -283,7 +283,7 @@ export function VendorChallanView({
           } else {
             setSlipDetails(extracted);
             setParseSlipError(
-              'Slip text was unclear. Please check or fill Amount, Sender Name, and Payment Method below.',
+              'Slip text was unclear. Please check or fill Amount, Sender Name, Bank / Payment Method, and Transaction ID above.',
             );
             setShowManualFallback(true);
           }
@@ -322,7 +322,7 @@ export function VendorChallanView({
 
     if (slipDetails?.recipientCheck === 'mismatch' && !transactionId.trim()) {
       setPayError(
-        'Payment slip is not valid — receiver details do not match the payment QR code. Upload a valid slip or enter the Transaction ID manually below.',
+        'Payment slip is not valid. Please upload the correct slip or enter the Transaction ID manually.',
       );
       setShowManualFallback(true);
       return;
@@ -787,10 +787,6 @@ export function VendorChallanView({
                             <p className="font-extrabold text-red-800">
                               Payment slip is not valid
                             </p>
-                            <p className="text-[11px] text-red-800/90">
-                              {slipDetails.recipientCheckMessage ||
-                                'The receiver details on this slip do not match the payment QR code shown above.'}
-                            </p>
                             <p className="text-[11px] text-red-900 font-semibold pt-0.5">
                               Please upload the correct payment slip, or enter the transaction details manually below.
                             </p>
@@ -817,12 +813,6 @@ export function VendorChallanView({
                               >
                                 Auto-Filled Slip Details
                               </span>
-                              {slipDetails?.recipientCheck === 'matched' && (
-                                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-[#1a7a3a] bg-white border border-[#b7d9bf] px-1.5 py-0.5 rounded">
-                                  <CheckCircle2 className="w-3 h-3" />
-                                  Receiver Verified
-                                </span>
-                              )}
                               {slipDetails?.recipientCheck === 'mismatch' && (
                                 <span className="inline-flex items-center gap-1 text-[10px] font-bold text-red-800 bg-red-100 border border-red-300 px-1.5 py-0.5 rounded">
                                   <XCircle className="w-3 h-3" />
@@ -850,7 +840,7 @@ export function VendorChallanView({
                             })()}
                           </div>
 
-                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                             <div>
                               <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
                                 Amount (PKR)
@@ -879,7 +869,7 @@ export function VendorChallanView({
                             </div>
                             <div>
                               <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
-                                Payment Method
+                                Bank / Payment Method
                               </label>
                               <input
                                 type="text"
@@ -889,57 +879,28 @@ export function VendorChallanView({
                                 className="w-full px-2.5 py-1.5 text-xs bg-white border border-neutral-300 rounded focus:outline-none focus:border-[#1a7a3a]"
                               />
                             </div>
+                            <div>
+                              <label className="block text-[11px] font-semibold text-neutral-700 mb-1">
+                                Transaction ID / Ref
+                              </label>
+                              <input
+                                type="text"
+                                value={transactionId}
+                                onChange={(e) => setTransactionId(e.target.value)}
+                                placeholder="Auto-detected TID / Ref"
+                                className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-neutral-300 rounded focus:outline-none focus:border-[#1a7a3a]"
+                              />
+                            </div>
                           </div>
 
-                          {slipDetails &&
-                            (slipDetails.transactionId ||
-                              slipDetails.senderNumber ||
-                              slipDetails.recipientName ||
-                              slipDetails.recipientAccount ||
-                              slipDetails.paymentDateTime) && (
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-0.5 text-[10.5px] pt-1 border-t border-black/10">
-                                {slipDetails.transactionId && (
-                                  <p>
-                                    <span className="text-neutral-500">TID / Ref: </span>
-                                    <strong className="font-mono text-neutral-900">
-                                      {slipDetails.transactionId}
-                                    </strong>
-                                  </p>
-                                )}
-                                {slipDetails.senderNumber && (
-                                  <p>
-                                    <span className="text-neutral-500">From No.: </span>
-                                    <strong className="font-mono text-neutral-900">
-                                      {slipDetails.senderNumber}
-                                    </strong>
-                                  </p>
-                                )}
-                                {slipDetails.recipientName && (
-                                  <p>
-                                    <span className="text-neutral-500">To Name: </span>
-                                    <strong className="text-neutral-900">
-                                      {slipDetails.recipientName}
-                                    </strong>
-                                  </p>
-                                )}
-                                {slipDetails.recipientAccount && (
-                                  <p>
-                                    <span className="text-neutral-500">To Account: </span>
-                                    <strong className="font-mono text-neutral-900">
-                                      {slipDetails.recipientAccount}
-                                    </strong>
-                                  </p>
-                                )}
-                                {slipDetails.paymentDateTime && (
-                                  <p>
-                                    <span className="text-neutral-500">Date / Time: </span>
-                                    <strong className="text-neutral-900">
-                                      {slipDetails.paymentDateTime}
-                                    </strong>
-                                  </p>
-                                )}
-                              </div>
-                            )}
+                          {slipDetails?.senderNumber && (
+                            <p className="text-[10.5px] pt-1 border-t border-black/10">
+                              <span className="text-neutral-500">Sender No.: </span>
+                              <strong className="font-mono text-neutral-900">
+                                {slipDetails.senderNumber}
+                              </strong>
+                            </p>
+                          )}
                         </div>
                       )}
 
@@ -952,10 +913,10 @@ export function VendorChallanView({
                     </div>
                   )}
 
-                  {showManualFallback && (
+                  {showManualFallback && !slipImage && (
                     <div className="p-3.5 bg-neutral-50 border border-neutral-300 rounded space-y-2.5">
                       <p className="text-[11px] font-bold text-neutral-800">
-                        Transaction Reference (Optional manual backup)
+                        Transaction Reference (Manual Entry)
                       </p>
                       <input
                         type="text"
