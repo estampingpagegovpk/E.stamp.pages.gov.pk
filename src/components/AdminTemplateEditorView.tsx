@@ -114,6 +114,7 @@ const SAMPLE_HIGH_CHALLAN: HighValueChallan = {
   contractAmount: 240000,
   propertyAddress: 'Sample Property, Multan',
   tenderedBy: 'Self',
+  dutyPaidBy: 'First Party',
   agent: null,
   firstParty: {
     name: 'MUHAMMAD ALI',

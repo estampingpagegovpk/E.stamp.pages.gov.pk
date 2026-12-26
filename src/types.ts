@@ -406,6 +406,7 @@ export interface HighValueChallan {
   contractAmount: number;
   propertyAddress: string;
   tenderedBy: 'Self' | 'Agent';
+  dutyPaidBy?: 'First Party' | 'Second Party';
   agent: HighValueAgent | null;
   firstParty: HighValueParty;
   secondParty: HighValueParty;

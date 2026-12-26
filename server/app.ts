@@ -3131,6 +3131,21 @@ async function buildApiApp(): Promise<express.Express> {
         address: String(secondParty.address || ''),
       };
 
+      const rawAgent = safeParse(hvRow.agent_json);
+      const safeAgent =
+        String(hvRow.tendered_by || 'Self') === 'Agent' && rawAgent.name
+          ? {
+              name: String(rawAgent.name || ''),
+              fatherName: String(rawAgent.fatherName || ''),
+              cnic: String(rawAgent.cnic || ''),
+              phone: '',
+            }
+          : null;
+      const dutyPaidBySafe: 'First Party' | 'Second Party' =
+        String(hvRow.duty_paid_by || 'First Party') === 'Second Party'
+          ? 'Second Party'
+          : 'First Party';
+
       res.json({
         stamp: {
           id: stampIdOut,
@@ -3175,7 +3190,8 @@ async function buildApiApp(): Promise<express.Express> {
             contractAmount: 0,
             propertyAddress: String(hvRow.property_address || ''),
             tenderedBy: String(hvRow.tendered_by || 'Self') === 'Agent' ? 'Agent' : 'Self',
-            agent: null,
+            dutyPaidBy: dutyPaidBySafe,
+            agent: safeAgent,
             firstParty: firstPartySafe,
             secondParty: secondPartySafe,
             paymentMethod: '',

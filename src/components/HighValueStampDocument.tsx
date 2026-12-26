@@ -45,6 +45,37 @@ export function formatHvValidityDate(isoOrDisplay?: string, addDays = 7): string
   return `${dd}-${mon}-${yyyy}`;
 }
 
+export function getHighValueStampRows(
+  challan: HighValueChallan,
+  issueDisplay: string,
+): Array<[string, string]> {
+  const firstPartyText = challan.firstParty.cnic
+    ? `${challan.firstParty.name} [${challan.firstParty.cnic}]`
+    : challan.firstParty.name;
+  const secondPartyText = challan.secondParty.cnic
+    ? `${challan.secondParty.name} [${challan.secondParty.cnic}]`
+    : challan.secondParty.name;
+  const recipientText =
+    challan.tenderedBy === 'Agent' && challan.agent?.name
+      ? challan.agent.cnic
+        ? `${challan.agent.name} [${challan.agent.cnic}]`
+        : challan.agent.name
+      : secondPartyText;
+  const dutyPaidByText =
+    challan.dutyPaidBy === 'Second Party' ? secondPartyText : firstPartyText;
+
+  return [
+    ['Deed Name', challan.purpose],
+    ['First Party', firstPartyText],
+    ['Second Party', secondPartyText],
+    ['Recipient', recipientText],
+    ['Issue Date', issueDisplay],
+    ['Stamp Duty Paid By', dutyPaidByText],
+    ['Paid Through Challan', challan.id],
+    ['PSID', challan.psid],
+  ];
+}
+
 function PrivateIdSeal({ className = '', muted = false }: { className?: string; muted?: boolean }) {
   const stroke = muted ? '#9e9e9e' : '#111111';
   const accent = muted ? '#b8b8b8' : '#2a2a2a';
@@ -135,18 +166,7 @@ export function HighValueStampDocument({
   }, [verificationUrl]);
 
   const issueDisplay = formatHvIssueDate(challan.issuedAt || challan.createdAt);
-  const validityDisplay = formatHvValidityDate(challan.issuedAt || challan.createdAt, 7);
-
-  const detailRows: Array<[string, string]> = [
-    ['Purpose', challan.purpose],
-    ['Applicant', `${challan.firstParty.name} [${challan.firstParty.cnic}]`],
-    [challan.firstParty.relationType, challan.firstParty.relationName],
-    ['Address', challan.firstParty.address],
-    ['Issue Date', issueDisplay],
-    ['Delisted On/Validity', validityDisplay],
-    ['Paid Through Challan', challan.id],
-    ['Reason', `in the favour of ${challan.secondParty.name}`],
-  ];
+  const detailRows = getHighValueStampRows(challan, issueDisplay);
 
   const sHeading = getElementScale(tpl, 'heading');
   const sSummary = getElementScale(tpl, 'summary');

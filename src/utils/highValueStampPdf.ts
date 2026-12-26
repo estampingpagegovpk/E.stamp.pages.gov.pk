@@ -8,7 +8,7 @@ import {
   HighValueChallan,
   StampTemplateConfig,
 } from '../types';
-import { formatHvIssueDate, formatHvValidityDate } from '../components/HighValueStampDocument';
+import { formatHvIssueDate, getHighValueStampRows } from '../components/HighValueStampDocument';
 import {
   fitImageInSquareMm,
   getStampVerificationUrl,
@@ -264,19 +264,9 @@ export async function downloadHighValueStampPdf(
         : pageW - marginX - (logoPos === 'right' ? marginX + 2 : marginX + 48),
   });
 
-  // Colon-aligned details (fixed anchor + independent drag offset & exact 525512.pdf order!)
+  // Colon-aligned details (shared with HighValueStampDocument!)
   const issueDisplay = formatHvIssueDate(challan.issuedAt || challan.createdAt);
-  const validityDisplay = formatHvValidityDate(challan.issuedAt || challan.createdAt, 7);
-  const rows: Array<[string, string]> = [
-    ['Purpose', challan.purpose],
-    ['Applicant', `${challan.firstParty.name} [${challan.firstParty.cnic}]`],
-    [challan.firstParty.relationType, challan.firstParty.relationName],
-    ['Address', challan.firstParty.address],
-    ['Issue Date', issueDisplay],
-    ['Delisted On/Validity', validityDisplay],
-    ['Paid Through Challan', challan.id],
-    ['Reason', `in the favour of ${challan.secondParty.name}`],
-  ];
+  const rows = getHighValueStampRows(challan, issueDisplay);
 
   const detailsBaseY = logoPos === 'center' ? 101 : 72;
   let y = detailsBaseY;

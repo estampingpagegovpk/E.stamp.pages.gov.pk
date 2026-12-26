@@ -514,6 +514,7 @@ export function VendorHighValueView({
   const [contractAmount, setContractAmount] = useState('');
   const [propertyAddress, setPropertyAddress] = useState('');
   const [tenderedBy, setTenderedBy] = useState<'Self' | 'Agent'>('Self');
+  const [dutyPaidBy, setDutyPaidBy] = useState<'First Party' | 'Second Party'>('First Party');
   const [agent, setAgent] = useState<HighValueAgent>(EMPTY_AGENT);
 
   const [firstParty, setFirstParty] = useState<HighValueParty>(EMPTY_PARTY);
@@ -698,6 +699,7 @@ export function VendorHighValueView({
           contractAmount: contractAmount ? Math.floor(Number(contractAmount) || 0) : 0,
           propertyAddress: propertyAddress.trim(),
           tenderedBy,
+          dutyPaidBy,
           agent: tenderedBy === 'Agent' ? agent : null,
           firstParty,
           firstPartyToken,
@@ -712,6 +714,7 @@ export function VendorHighValueView({
       setSecondParty(EMPTY_PARTY);
       setSecondPartyToken('');
       setAgent(EMPTY_AGENT);
+      setDutyPaidBy('First Party');
       setContractAmount('');
       setPropertyAddress('');
       openChallan(res.challan);
@@ -1443,6 +1446,42 @@ export function VendorHighValueView({
                         {tb}
                       </label>
                     ))}
+                  </div>
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block font-bold text-neutral-800 mb-1.5">
+                    Stamp Duty Paid By *
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    {(['First Party', 'Second Party'] as const).map((payer) => {
+                      const partyName =
+                        payer === 'First Party' ? firstParty.name.trim() : secondParty.name.trim();
+                      return (
+                        <label
+                          key={payer}
+                          className={`flex-1 min-w-[160px] flex items-center justify-center gap-2 px-3 py-2 border rounded cursor-pointer font-bold ${
+                            dutyPaidBy === payer
+                              ? 'bg-[#eef7f0] border-[#1a7a3a] text-[#145c2c]'
+                              : 'bg-white border-neutral-300 text-neutral-700'
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name="hvDutyPaidBy"
+                            checked={dutyPaidBy === payer}
+                            onChange={() => setDutyPaidBy(payer)}
+                            className="accent-[#1a7a3a]"
+                          />
+                          <span>{payer}</span>
+                          {partyName && (
+                            <span className="text-[10.5px] font-normal opacity-80 truncate max-w-[140px]">
+                              ({partyName})
+                            </span>
+                          )}
+                        </label>
+                      );
+                    })}
                   </div>
                 </div>
               </div>

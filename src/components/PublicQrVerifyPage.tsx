@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { CheckCircle2, ShieldAlert, XCircle } from 'lucide-react';
 import { apiFetch } from '../api';
 import { StampRecord } from '../types';
+import { getHighValueStampRows } from './HighValueStampDocument';
 
 interface PublicQrVerifyPageProps {
   stampId: string;
@@ -129,69 +130,85 @@ export function PublicQrVerifyPage({ stampId }: PublicQrVerifyPageProps) {
                   Rs {stamp.amount.toLocaleString()}/- ({stamp.amountInWords})
                 </span>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr] px-6 py-3">
-                <span className="text-xs font-semibold text-neutral-500">
-                  {stamp.isHighValue ? 'Purpose' : 'Description'}
-                </span>
-                <span className="text-neutral-900">{stamp.description}</span>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr] px-6 py-3">
-                <span className="text-xs font-semibold text-neutral-500">Applicant</span>
-                <span className="font-medium text-neutral-900">
-                  {stamp.applicantName} [{stamp.applicantCnic}]
-                </span>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr] px-6 py-3">
-                <span className="text-xs font-semibold text-neutral-500">
-                  {stamp.relationType}
-                </span>
-                <span className="text-neutral-900">{stamp.relationName}</span>
-              </div>
-              {stamp.applicantContact && (
-                <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr] px-6 py-3">
-                  <span className="text-xs font-semibold text-neutral-500">Contact Number</span>
-                  <span className="font-mono text-neutral-900">{stamp.applicantContact}</span>
-                </div>
-              )}
-              {!stamp.isHighValue && (
-                <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr] px-6 py-3">
-                  <span className="text-xs font-semibold text-neutral-500">Agent</span>
-                  <span className="text-neutral-900">{stamp.agent}</span>
-                </div>
-              )}
-              <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr] px-6 py-3">
-                <span className="text-xs font-semibold text-neutral-500">Address</span>
-                <span className="text-neutral-900">{stamp.address}</span>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr] px-6 py-3">
-                <span className="text-xs font-semibold text-neutral-500">Issue Date</span>
-                <span className="text-neutral-900 tabular-nums">{stamp.issueDateDisplay}</span>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr] px-6 py-3">
-                <span className="text-xs font-semibold text-neutral-500">
-                  Delisted On / Validity
-                </span>
-                <span className="text-neutral-900 tabular-nums">{stamp.validityDateDisplay}</span>
-              </div>
-              {stamp.paidThroughChallan && (
-                <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr] px-6 py-3">
-                  <span className="text-xs font-semibold text-neutral-500">
-                    Paid Through Challan
-                  </span>
-                  <span className="font-mono text-neutral-900">{stamp.paidThroughChallan}</span>
-                </div>
-              )}
-              <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr] px-6 py-3">
-                <span className="text-xs font-semibold text-neutral-500">Reason</span>
-                <span className="text-neutral-900">{stamp.reason}</span>
-              </div>
-              {!stamp.isHighValue && (
-                <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr] px-6 py-3">
-                  <span className="text-xs font-semibold text-neutral-500">
-                    Vendor Information
-                  </span>
-                  <span className="text-neutral-900">{stamp.vendorInformation}</span>
-                </div>
+              {stamp.isHighValue && stamp.highValueChallan ? (
+                getHighValueStampRows(stamp.highValueChallan, stamp.issueDateDisplay).map(
+                  ([label, value]) => (
+                    <div
+                      key={label}
+                      className="grid grid-cols-1 sm:grid-cols-[200px_1fr] px-6 py-3"
+                    >
+                      <span className="text-xs font-semibold text-neutral-500">{label}</span>
+                      <span
+                        className={`text-neutral-900 break-words ${
+                          label === 'Paid Through Challan' || label === 'PSID'
+                            ? 'font-mono tabular-nums'
+                            : label === 'First Party' || label === 'Second Party'
+                            ? 'font-medium'
+                            : ''
+                        }`}
+                      >
+                        {value || '—'}
+                      </span>
+                    </div>
+                  ),
+                )
+              ) : (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr] px-6 py-3">
+                    <span className="text-xs font-semibold text-neutral-500">Description</span>
+                    <span className="text-neutral-900">{stamp.description}</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr] px-6 py-3">
+                    <span className="text-xs font-semibold text-neutral-500">Applicant</span>
+                    <span className="font-medium text-neutral-900">
+                      {stamp.applicantName} [{stamp.applicantCnic}]
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr] px-6 py-3">
+                    <span className="text-xs font-semibold text-neutral-500">
+                      {stamp.relationType}
+                    </span>
+                    <span className="text-neutral-900">{stamp.relationName}</span>
+                  </div>
+                  {stamp.applicantContact && (
+                    <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr] px-6 py-3">
+                      <span className="text-xs font-semibold text-neutral-500">
+                        Contact Number
+                      </span>
+                      <span className="font-mono text-neutral-900">{stamp.applicantContact}</span>
+                    </div>
+                  )}
+                  <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr] px-6 py-3">
+                    <span className="text-xs font-semibold text-neutral-500">Agent</span>
+                    <span className="text-neutral-900">{stamp.agent}</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr] px-6 py-3">
+                    <span className="text-xs font-semibold text-neutral-500">Address</span>
+                    <span className="text-neutral-900">{stamp.address}</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr] px-6 py-3">
+                    <span className="text-xs font-semibold text-neutral-500">Issue Date</span>
+                    <span className="text-neutral-900 tabular-nums">{stamp.issueDateDisplay}</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr] px-6 py-3">
+                    <span className="text-xs font-semibold text-neutral-500">
+                      Delisted On / Validity
+                    </span>
+                    <span className="text-neutral-900 tabular-nums">
+                      {stamp.validityDateDisplay}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr] px-6 py-3">
+                    <span className="text-xs font-semibold text-neutral-500">Reason</span>
+                    <span className="text-neutral-900">{stamp.reason}</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr] px-6 py-3">
+                    <span className="text-xs font-semibold text-neutral-500">
+                      Vendor Information
+                    </span>
+                    <span className="text-neutral-900">{stamp.vendorInformation}</span>
+                  </div>
+                </>
               )}
             </div>
           </div>

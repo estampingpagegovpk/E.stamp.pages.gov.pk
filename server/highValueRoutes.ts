@@ -180,6 +180,10 @@ function mapHvChallanRow(row: Record<string, unknown>) {
     contractAmount: Number(row.contract_amount) || 0,
     propertyAddress: String(row.property_address || ''),
     tenderedBy: String(row.tendered_by) === 'Agent' ? ('Agent' as const) : ('Self' as const),
+    dutyPaidBy:
+      String(row.duty_paid_by) === 'Second Party'
+        ? ('Second Party' as const)
+        : ('First Party' as const),
     agent: safeJsonParse(row.agent_json, null),
     firstParty: safeJsonParse(row.first_party_json, {
       name: '',
@@ -712,6 +716,8 @@ export function registerHighValueRoutes(app: Express, deps: HighValueRouteDeps):
       const contractAmount = Math.max(0, Math.floor(Number(req.body?.contractAmount) || 0));
       const propertyAddress = String(req.body?.propertyAddress || '').trim().slice(0, 200);
       const tenderedBy: 'Self' | 'Agent' = req.body?.tenderedBy === 'Agent' ? 'Agent' : 'Self';
+      const dutyPaidBy: 'First Party' | 'Second Party' =
+        req.body?.dutyPaidBy === 'Second Party' ? 'Second Party' : 'First Party';
 
       if (district.length < 2) {
         res.status(400).json({ error: 'District is required.' });
@@ -795,14 +801,14 @@ export function registerHighValueRoutes(app: Express, deps: HighValueRouteDeps):
         `INSERT INTO high_value_challans (
           id, psid, vendor_uid, vendor_name, vendor_code, vendor_phone, vendor_cnic,
           stamp_type, head_of_account, district, tehsil, denomination, amount_in_words,
-          purpose, contract_amount, property_address, tendered_by, agent_json,
+          purpose, contract_amount, property_address, tendered_by, duty_paid_by, agent_json,
           first_party_json, second_party_json, payment_method, transaction_id,
           sender_account, slip_image, slip_meta_json, status, stamp_id, issued_at,
           admin_note, printed_on_display, valid_till_display, created_at, updated_at
         ) VALUES (
           ?, ?, ?, ?, ?, ?, ?,
           ?, ?, ?, ?, ?, ?,
-          ?, ?, ?, ?, ?,
+          ?, ?, ?, ?, ?, ?,
           ?, ?, '', '',
           '', '', '', 'unpaid', '', '',
           '', ?, ?, ?, ?
@@ -825,6 +831,7 @@ export function registerHighValueRoutes(app: Express, deps: HighValueRouteDeps):
           contractAmount,
           propertyAddress,
           tenderedBy,
+          dutyPaidBy,
           agentObj ? JSON.stringify(agentObj) : '',
           JSON.stringify(firstParty),
           JSON.stringify(secondParty),

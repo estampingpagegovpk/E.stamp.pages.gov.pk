@@ -357,6 +357,7 @@ async function initSchema(db: DbClient): Promise<void> {
         contract_amount INTEGER NOT NULL DEFAULT 0,
         property_address TEXT NOT NULL DEFAULT '',
         tendered_by TEXT NOT NULL,
+        duty_paid_by TEXT NOT NULL DEFAULT 'First Party',
         agent_json TEXT NOT NULL DEFAULT '',
         first_party_json TEXT NOT NULL,
         second_party_json TEXT NOT NULL,
@@ -389,6 +390,7 @@ async function initSchema(db: DbClient): Promise<void> {
       ALTER TABLE challans ADD COLUMN IF NOT EXISTS rate_200 INTEGER NOT NULL DEFAULT 100;
       ALTER TABLE challans ADD COLUMN IF NOT EXISTS rate_300 INTEGER NOT NULL DEFAULT 150;
       ALTER TABLE challans ADD COLUMN IF NOT EXISTS slip_meta_json TEXT NOT NULL DEFAULT '';
+      ALTER TABLE high_value_challans ADD COLUMN IF NOT EXISTS duty_paid_by TEXT NOT NULL DEFAULT 'First Party';
     `);
   } else {
     await db.execute(`
@@ -560,6 +562,7 @@ async function initSchema(db: DbClient): Promise<void> {
         contract_amount INTEGER NOT NULL DEFAULT 0,
         property_address TEXT NOT NULL DEFAULT '',
         tendered_by TEXT NOT NULL,
+        duty_paid_by TEXT NOT NULL DEFAULT 'First Party',
         agent_json TEXT NOT NULL DEFAULT '',
         first_party_json TEXT NOT NULL,
         second_party_json TEXT NOT NULL,
@@ -627,6 +630,13 @@ async function initSchema(db: DbClient): Promise<void> {
     }
     if (!vendorColNames.has('high_value_enabled')) {
       await db.execute('ALTER TABLE vendors ADD COLUMN high_value_enabled INTEGER NOT NULL DEFAULT 0;');
+    }
+
+    const hvCols = await db.queryAll<{ name: string }>('PRAGMA table_info(high_value_challans)');
+    if (!hvCols.some((c) => c.name === 'duty_paid_by')) {
+      await db.execute(
+        "ALTER TABLE high_value_challans ADD COLUMN duty_paid_by TEXT NOT NULL DEFAULT 'First Party';",
+      );
     }
   }
 
