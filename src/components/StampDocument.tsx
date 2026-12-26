@@ -1,14 +1,23 @@
 import { useEffect, useRef, useState } from 'react';
 import JsBarcode from 'jsbarcode';
 import QRCode from 'qrcode';
-import { StampRecord } from '../types';
-import { getStampVerificationUrl, STAMP_URDU_NOTE } from '../utils/stampPdf';
+import {
+  DEFAULT_LOW_STAMP_TEMPLATE,
+  StampRecord,
+  StampTemplateConfig,
+} from '../types';
+import { getStampVerificationUrl } from '../utils/stampPdf';
 
 interface StampDocumentProps {
   stamp: StampRecord;
+  template?: StampTemplateConfig;
 }
 
-export function StampDocument({ stamp }: StampDocumentProps) {
+export function StampDocument({ stamp, template }: StampDocumentProps) {
+  const tpl: StampTemplateConfig = {
+    ...DEFAULT_LOW_STAMP_TEMPLATE,
+    ...(template || {}),
+  };
   const barcodeRef = useRef<SVGSVGElement | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
 
@@ -73,8 +82,49 @@ export function StampDocument({ stamp }: StampDocumentProps) {
     ['Vendor Information :', stamp.vendorInformation],
   ];
 
+  const qrBlock = (
+    <div className="flex flex-col items-center shrink-0 w-[132px] print:w-[36mm]">
+      {qrDataUrl ? (
+        <img
+          src={qrDataUrl}
+          alt={`QR Code for ${stamp.id}`}
+          className="w-[78px] h-[78px] print:w-[21.5mm] print:h-[21.5mm] object-contain"
+        />
+      ) : (
+        <div className="w-[78px] h-[78px] bg-neutral-100 flex items-center justify-center text-[10px] text-neutral-500">
+          QR
+        </div>
+      )}
+      {tpl.qrCaption && (
+        <span className="text-[10px] print:text-[8.2pt] text-neutral-800 mt-1.5 text-center leading-tight whitespace-nowrap">
+          {tpl.qrCaption}
+        </span>
+      )}
+    </div>
+  );
+
+  const isTopQr = tpl.qrPosition === 'top-right' || tpl.qrPosition === 'top-left';
+  const isLeftQr = tpl.qrPosition === 'top-left' || tpl.qrPosition === 'bottom-left';
+  const wmImage = tpl.watermarkImage || tpl.logoImage;
+  const wmOpacity = Math.max(0, Math.min(1, (tpl.watermarkOpacity ?? 15) / 100));
+
   return (
-    <div className="print-only-sheet stamp-print-sheet relative bg-white text-black w-full max-w-[700px] mx-auto border border-neutral-300 shadow-xs px-7 sm:px-10 py-6 sm:py-7">
+    <div className="print-only-sheet stamp-print-sheet relative bg-white text-black w-full max-w-[700px] mx-auto border border-neutral-300 shadow-xs px-7 sm:px-10 py-6 sm:py-7 overflow-hidden">
+      {/* Optional Custom Watermark */}
+      {tpl.showWatermark && wmImage && (
+        <div
+          className="pointer-events-none absolute inset-0 flex items-center justify-center z-0"
+          style={{ opacity: wmOpacity }}
+        >
+          <img
+            src={wmImage}
+            alt=""
+            aria-hidden="true"
+            className="w-[260px] h-[260px] print:w-[88mm] print:h-[88mm] object-contain select-none"
+          />
+        </div>
+      )}
+
       {stamp.status === 'cancelled' && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center z-20">
           <div className="border-4 border-red-600/80 text-red-600/80 font-bold text-2xl sm:text-3xl tracking-widest px-5 py-1.5 -rotate-12 uppercase bg-white/85">
@@ -83,16 +133,34 @@ export function StampDocument({ stamp }: StampDocumentProps) {
         </div>
       )}
 
-      <div>
-        {/* Centered Bold Underlined Heading */}
-        <div className="text-center mb-4">
-          <h1 className="inline-block text-[20px] print:text-[18pt] font-extrabold tracking-[0.04em] text-black leading-tight border-b-[2px] border-black pb-[1px]">
-            E-STAMP
-          </h1>
+      <div className="relative z-10">
+        {/* Centered Bold Underlined Heading + Optional Custom Logo */}
+        <div className="relative flex items-center justify-center mb-4 min-h-[42px]">
+          {tpl.logoImage && (
+            <img
+              src={tpl.logoImage}
+              alt="Custom logo"
+              className="absolute left-0 top-0 h-[44px] w-[44px] print:h-[14mm] print:w-[14mm] object-contain"
+            />
+          )}
+          <div className="text-center">
+            <h1 className="inline-block text-[20px] print:text-[18pt] font-extrabold tracking-[0.04em] text-black leading-tight border-b-[2px] border-black pb-[1px]">
+              {tpl.heading || 'E-STAMP'}
+            </h1>
+            {tpl.subHeading && (
+              <p className="text-[11px] print:text-[9.5pt] font-bold text-black mt-0.5">
+                {tpl.subHeading}
+              </p>
+            )}
+          </div>
         </div>
 
-        {/* Identity Band: Barcode + Bold Summary Left, QR Right (No Divider Lines) */}
-        <div className="flex flex-row items-start justify-between gap-4">
+        {/* Identity Band: Barcode + Bold Summary, plus QR when positioned Top */}
+        <div
+          className={`flex items-start justify-between gap-4 ${
+            isTopQr && isLeftQr ? 'flex-row-reverse' : 'flex-row'
+          }`}
+        >
           <div className="flex-1 min-w-0">
             <div className="overflow-hidden mb-3">
               <svg ref={barcodeRef} className="max-w-[215px] h-[28px]" />
@@ -113,22 +181,7 @@ export function StampDocument({ stamp }: StampDocumentProps) {
             </div>
           </div>
 
-          <div className="flex flex-col items-center shrink-0 w-[132px] print:w-[36mm]">
-            {qrDataUrl ? (
-              <img
-                src={qrDataUrl}
-                alt={`QR Code for ${stamp.id}`}
-                className="w-[78px] h-[78px] print:w-[21.5mm] print:h-[21.5mm] object-contain"
-              />
-            ) : (
-              <div className="w-[78px] h-[78px] bg-neutral-100 flex items-center justify-center text-[10px] text-neutral-500">
-                QR
-              </div>
-            )}
-            <span className="text-[10px] print:text-[8.2pt] text-neutral-800 mt-1.5 text-center leading-tight whitespace-nowrap">
-              Scan for online verification
-            </span>
-          </div>
+          {isTopQr && qrBlock}
         </div>
 
         {/* Aligned Details List (Same Column Grid, No Divider Lines) */}
@@ -144,19 +197,28 @@ export function StampDocument({ stamp }: StampDocumentProps) {
           ))}
         </div>
 
-        {/* Bordered Rectangular Urdu Note Box (Top-Right Single Line Inside White Box) */}
-        <div className="mt-5 border-[1.5px] border-black bg-white px-3 pt-1.5 pb-6 text-right">
+        {/* Bordered Rectangular Urdu Note Box */}
+        <div className="mt-5 border-[1.5px] border-black bg-white/95 px-3 pt-1.5 pb-6 text-right">
           <p
             dir="rtl"
             lang="ur"
             className="font-urdu text-[10.5px] print:text-[9pt] leading-[1.8] text-black"
           >
-            {STAMP_URDU_NOTE}
+            {tpl.urduNote || DEFAULT_LOW_STAMP_TEMPLATE.urduNote}
           </p>
         </div>
+
+        {/* Bottom QR Code when positioned bottom-left or bottom-right */}
+        {!isTopQr && (
+          <div
+            className={`mt-6 flex ${isLeftQr ? 'justify-start' : 'justify-end'}`}
+          >
+            {qrBlock}
+          </div>
+        )}
       </div>
 
-      <div className="no-print pt-6 mt-6 text-center text-[11px] text-neutral-400 border-t border-dashed border-neutral-200">
+      <div className="no-print relative z-10 pt-6 mt-6 text-center text-[11px] text-neutral-400 border-t border-dashed border-neutral-200">
         A4 Blank Area Below — Lower sheet prints &amp; downloads completely blank for writing
       </div>
     </div>

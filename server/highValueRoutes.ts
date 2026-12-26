@@ -154,7 +154,12 @@ function safeJsonParse<T>(raw: unknown, fallback: T): T {
   }
 }
 
+const HIGH_VALUE_SERVICE_FEE = 15;
+
 function mapHvChallanRow(row: Record<string, unknown>) {
+  const denomination = Number(row.denomination) || 0;
+  const serviceFee = HIGH_VALUE_SERVICE_FEE;
+  const totalPayable = denomination > 0 ? denomination + serviceFee : 0;
   return {
     id: String(row.id),
     psid: String(row.psid || ''),
@@ -167,7 +172,9 @@ function mapHvChallanRow(row: Record<string, unknown>) {
     headOfAccount: String(row.head_of_account || 'B02701 (N.J.)'),
     district: String(row.district || ''),
     tehsil: String(row.tehsil || ''),
-    denomination: Number(row.denomination) || 0,
+    denomination,
+    serviceFee,
+    totalPayable,
     amountInWords: String(row.amount_in_words || ''),
     purpose: String(row.purpose || ''),
     contractAmount: Number(row.contract_amount) || 0,
@@ -299,7 +306,7 @@ export function registerHighValueRoutes(app: Express, deps: HighValueRouteDeps):
   async function attachHvQrs(rows: Record<string, unknown>[], cfg: Record<string, unknown>) {
     const mapped = rows.map(mapHvChallanRow);
     const uniqueAmounts = Array.from(
-      new Set(mapped.map((c) => Math.floor(c.denomination)).filter((a) => a > 0)),
+      new Set(mapped.map((c) => Math.floor(c.totalPayable)).filter((a) => a > 0)),
     );
     const qrCache = new Map<number, string>();
     for (const amt of uniqueAmounts) {
@@ -311,7 +318,7 @@ export function registerHighValueRoutes(app: Express, deps: HighValueRouteDeps):
     }
     return mapped.map((c) => ({
       ...c,
-      paymentQrForAmount: qrCache.get(Math.floor(c.denomination)) || '',
+      paymentQrForAmount: qrCache.get(Math.floor(c.totalPayable)) || '',
     }));
   }
 
@@ -389,11 +396,43 @@ export function registerHighValueRoutes(app: Express, deps: HighValueRouteDeps):
   app.get(
     '/api/admin/high-value-challans',
     requireAdmin,
-    wrap(async (_req, res) => {
-      const rows = await db.queryAll<Record<string, unknown>>(
-        'SELECT * FROM high_value_challans ORDER BY created_at DESC LIMIT 300',
+    wrap(async (req, res) => {
+      const limit = Math.max(1, Math.min(100, Math.floor(Number(req.query.limit) || 25)));
+      const offset = Math.max(0, Math.floor(Number(req.query.offset) || 0));
+      const status = String(req.query.status || '').trim().toLowerCase();
+      const q = String(req.query.q || '').trim().toLowerCase();
+
+      const where: string[] = [];
+      const params: unknown[] = [];
+      if (['unpaid', 'pending', 'approved', 'issued', 'rejected'].includes(status)) {
+        where.push('status = ?');
+        params.push(status);
+      }
+      if (q) {
+        const like = `%${q}%`;
+        where.push(
+          '(LOWER(id) LIKE ? OR LOWER(psid) LIKE ? OR LOWER(COALESCE(stamp_id, \'\')) LIKE ? OR LOWER(vendor_name) LIKE ? OR LOWER(vendor_code) LIKE ? OR LOWER(first_party_json) LIKE ? OR LOWER(second_party_json) LIKE ?)',
+        );
+        params.push(like, like, like, like, like, like, like);
+      }
+
+      const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+      const countRow = await db.queryOne<{ cnt: number | string }>(
+        `SELECT COUNT(*) AS cnt FROM high_value_challans ${whereSql}`,
+        params,
       );
-      res.json({ challans: rows.map(mapHvChallanRow) });
+      const total = Number(countRow?.cnt) || 0;
+      const rows = await db.queryAll<Record<string, unknown>>(
+        `SELECT * FROM high_value_challans ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+        [...params, limit, offset],
+      );
+      const nextOffset = offset + rows.length;
+      res.json({
+        challans: rows.map(mapHvChallanRow),
+        total,
+        hasMore: nextOffset < total,
+        nextOffset,
+      });
     }),
   );
 
@@ -577,12 +616,43 @@ export function registerHighValueRoutes(app: Express, deps: HighValueRouteDeps):
         res.status(403).json({ error: 'High-value stamp access is not unlocked for your ID.' });
         return;
       }
+      const limit = Math.max(1, Math.min(100, Math.floor(Number(req.query.limit) || 25)));
+      const offset = Math.max(0, Math.floor(Number(req.query.offset) || 0));
+      const q = String(req.query.q || '').trim().toLowerCase();
+      const status = String(req.query.status || '').trim().toLowerCase();
+
+      const where: string[] = ['vendor_uid = ?'];
+      const params: unknown[] = [req.session.uid];
+      if (['unpaid', 'pending', 'approved', 'issued', 'rejected'].includes(status)) {
+        where.push('status = ?');
+        params.push(status);
+      }
+      if (q) {
+        const like = `%${q}%`;
+        where.push(
+          '(LOWER(id) LIKE ? OR LOWER(psid) LIKE ? OR LOWER(COALESCE(stamp_id, \'\')) LIKE ? OR LOWER(first_party_json) LIKE ? OR LOWER(second_party_json) LIKE ?)',
+        );
+        params.push(like, like, like, like, like);
+      }
+
+      const whereSql = `WHERE ${where.join(' AND ')}`;
+      const countRow = await db.queryOne<{ cnt: number | string }>(
+        `SELECT COUNT(*) AS cnt FROM high_value_challans ${whereSql}`,
+        params,
+      );
+      const total = Number(countRow?.cnt) || 0;
       const rows = await db.queryAll<Record<string, unknown>>(
-        'SELECT * FROM high_value_challans WHERE vendor_uid = ? ORDER BY created_at DESC LIMIT 200',
-        [req.session.uid],
+        `SELECT * FROM high_value_challans ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+        [...params, limit, offset],
       );
       const cfg = await getPortalConfig();
-      res.json({ challans: await attachHvQrs(rows, cfg) });
+      const nextOffset = offset + rows.length;
+      res.json({
+        challans: await attachHvQrs(rows, cfg),
+        total,
+        hasMore: nextOffset < total,
+        nextOffset,
+      });
     }),
   );
 

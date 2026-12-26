@@ -18,6 +18,7 @@ import {
   formatCnicInput,
   PURPOSE_OPTIONS,
   StampRecord,
+  StampTemplateConfig,
   VendorProfile,
 } from '../types';
 import { downloadStampPdf } from '../utils/stampPdf';
@@ -27,6 +28,8 @@ import { StampIssuedSummaryView } from './StampIssuedSummaryView';
 interface IssueStampViewProps {
   vendor: VendorProfile;
   emailOtpRequired?: boolean;
+  stampTemplate?: StampTemplateConfig;
+  onDirtyChange?: (dirty: boolean) => void;
   onVendorUpdated: (v: VendorProfile) => void;
   onGoToChallan: () => void;
 }
@@ -36,6 +39,8 @@ type IssueStep = 1 | 2 | 3;
 export function IssueStampView({
   vendor,
   emailOtpRequired = false,
+  stampTemplate,
+  onDirtyChange,
   onVendorUpdated,
 }: IssueStampViewProps) {
   const [step, setStep] = useState<IssueStep>(1);
@@ -83,6 +88,39 @@ export function IssueStampView({
     const id = setTimeout(() => setOtpCooldown((c) => Math.max(0, c - 1)), 1000);
     return () => clearTimeout(id);
   }, [otpCooldown]);
+
+  const isFormDirty =
+    !issuedStamp &&
+    (step > 1 ||
+      Boolean(
+        applicantName.trim() ||
+          applicantCnic.trim() ||
+          relationName.trim() ||
+          applicantContact.trim() ||
+          applicantEmail.trim() ||
+          address.trim() ||
+          reason.trim() ||
+          customPurpose.trim() ||
+          agentName.trim() ||
+          agentCnic.trim() ||
+          agentPhone.trim() ||
+          allocatedSerial,
+      ));
+
+  useEffect(() => {
+    onDirtyChange?.(isFormDirty);
+    return () => onDirtyChange?.(false);
+  }, [isFormDirty, onDirtyChange]);
+
+  useEffect(() => {
+    if (!isFormDirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [isFormDirty]);
 
   const handlePurposeChange = (val: string) => {
     setPurposeChoice(val);
@@ -301,7 +339,7 @@ export function IssueStampView({
     if (!issuedStamp || downloadingPdf) return;
     setDownloadingPdf(true);
     try {
-      await downloadStampPdf(issuedStamp);
+      await downloadStampPdf(issuedStamp, stampTemplate);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not generate PDF.');
     } finally {
@@ -397,7 +435,7 @@ export function IssueStampView({
             </button>
           </div>
         </div>
-        <StampDocument stamp={issuedStamp} />
+        <StampDocument stamp={issuedStamp} template={stampTemplate} />
       </div>
     );
   }

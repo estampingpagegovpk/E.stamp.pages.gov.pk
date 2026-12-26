@@ -24,6 +24,7 @@ import {
   createAndSendStampOtp,
   hasAnyConfiguredEmailSender,
   listEmailLogs,
+  listEmailLogsPaged,
   listSafeSenders,
   notifyApplicationSubmitted,
   notifyChallanApproved,
@@ -78,6 +79,34 @@ const DEFAULT_CONFIG = {
   rate200: 100,
   rate300: 150,
   ratesUpdatedAt: '',
+  lowStampTemplate: {
+    heading: 'E-STAMP',
+    subHeading: '',
+    urduNote:
+      'نوٹ : یہ ایک پرائیویٹ آئی ڈی ہے۔ تاریخ اجرا سے سات دنوں تک قابل استعمال اور تصدیق کیو آر کوڈ سے ممکن ہے۔',
+    qrPosition: 'top-right' as 'top-right' | 'top-left' | 'bottom-right' | 'bottom-left',
+    qrCaption: 'Scan for online verification',
+    logoImage: '',
+    watermarkImage: '',
+    showWatermark: false,
+    watermarkOpacity: 15,
+    dividerText: '',
+    showPageNumbers: false,
+  },
+  highStampTemplate: {
+    heading: 'E-STAMP',
+    subHeading: '(PRIVATE VENDOR ID)',
+    urduNote:
+      'نوٹ : یہ ایک پرائیویٹ آئی ڈی ہے۔ تاریخ اجرا سے سات دنوں تک قابل استعمال اور تصدیق کیو آر کوڈ سے ممکن ہے۔',
+    qrPosition: 'bottom-right' as 'top-right' | 'top-left' | 'bottom-right' | 'bottom-left',
+    qrCaption: '',
+    logoImage: '',
+    watermarkImage: '',
+    showWatermark: true,
+    watermarkOpacity: 18,
+    dividerText: 'Please Write Below This Line',
+    showPageNumbers: true,
+  },
 };
 
 function validateHttpsCheckoutUrl(raw: unknown): string {
@@ -2143,15 +2172,55 @@ async function buildApiApp(): Promise<express.Express> {
         res.status(403).json({ error: 'Vendor access required.' });
         return;
       }
-      const [rows, cfg] = await Promise.all([
+      const limit = Math.max(1, Math.min(100, Math.floor(Number(req.query.limit) || 25)));
+      const offset = Math.max(0, Math.floor(Number(req.query.offset) || 0));
+      const status = String(req.query.status || '').trim().toLowerCase();
+      const q = String(req.query.q || '').trim().toLowerCase();
+      const from = String(req.query.from || '').trim();
+      const to = String(req.query.to || '').trim();
+
+      const where: string[] = ['vendor_uid = ?'];
+      const params: unknown[] = [req.session.uid];
+      if (['unpaid', 'pending', 'approved', 'rejected', 'cancelled'].includes(status)) {
+        where.push('status = ?');
+        params.push(status);
+      }
+      if (q) {
+        const like = `%${q}%`;
+        where.push('(LOWER(id) LIKE ? OR LOWER(COALESCE(transaction_id, \'\')) LIKE ?)');
+        params.push(like, like);
+      }
+      if (/^\d{4}-\d{2}-\d{2}$/.test(from)) {
+        const d = new Date(`${from}T00:00:00.000+05:00`);
+        if (!Number.isNaN(d.getTime())) {
+          where.push('created_at >= ?');
+          params.push(d.toISOString());
+        }
+      }
+      if (/^\d{4}-\d{2}-\d{2}$/.test(to)) {
+        const d = new Date(`${to}T23:59:59.999+05:00`);
+        if (!Number.isNaN(d.getTime())) {
+          where.push('created_at <= ?');
+          params.push(d.toISOString());
+        }
+      }
+
+      const whereSql = `WHERE ${where.join(' AND ')}`;
+      const [countRow, rows, cfg] = await Promise.all([
+        db.queryOne<{ cnt: number | string }>(
+          `SELECT COUNT(*) AS cnt FROM challans ${whereSql}`,
+          params,
+        ),
         db.queryAll<Record<string, unknown>>(
-          'SELECT * FROM challans WHERE vendor_uid = ? ORDER BY created_at DESC LIMIT 100',
-          [req.session.uid],
+          `SELECT * FROM challans ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+          [...params, limit, offset],
         ),
         getPortalConfig(),
       ]);
+      const total = Number(countRow?.cnt) || 0;
       const mapped = await attachAmountQrs(rows.map(mapChallanRow), cfg);
-      res.json({ challans: mapped });
+      const nextOffset = offset + mapped.length;
+      res.json({ challans: mapped, total, hasMore: nextOffset < total, nextOffset });
     }),
   );
 
@@ -2480,16 +2549,76 @@ async function buildApiApp(): Promise<express.Express> {
         res.status(403).json({ error: 'Vendor access required.' });
         return;
       }
-      const vendorRow = await db.queryOne<Record<string, unknown>>(
-        'SELECT * FROM vendors WHERE uid = ?',
-        [req.session.uid],
-      );
-      const rows = await db.queryAll<Record<string, unknown>>(
-        'SELECT * FROM stamps WHERE vendor_uid = ? ORDER BY created_at DESC LIMIT 1000',
-        [req.session.uid],
-      );
+      const limit = Math.max(1, Math.min(100, Math.floor(Number(req.query.limit) || 25)));
+      const offset = Math.max(0, Math.floor(Number(req.query.offset) || 0));
+      const amount = Number(req.query.amount || 0);
+      const q = String(req.query.q || '').trim().toLowerCase();
+      const cnic = String(req.query.cnic || '').replace(/\D/g, '');
+      const from = String(req.query.from || '').trim();
+      const to = String(req.query.to || '').trim();
+
+      const where: string[] = ['vendor_uid = ?'];
+      const params: unknown[] = [req.session.uid];
+      if (amount === 100 || amount === 200 || amount === 300) {
+        where.push('amount = ?');
+        params.push(amount);
+      }
+      if (cnic) {
+        where.push("REPLACE(applicant_cnic, '-', '') LIKE ?");
+        params.push(`%${cnic}%`);
+      }
+      if (q) {
+        const cleanedSerial = q.replace(/^#/, '');
+        const serialNum = /^\d+$/.test(cleanedSerial) ? Number(cleanedSerial) : -1;
+        const like = `%${q}%`;
+        if (serialNum > 0) {
+          where.push(
+            '(serial_no = ? OR LOWER(id) LIKE ? OR LOWER(applicant_name) LIKE ? OR LOWER(COALESCE(applicant_contact, \'\')) LIKE ? OR LOWER(description) LIKE ? OR LOWER(reason) LIKE ?)',
+          );
+          params.push(serialNum, like, like, like, like, like);
+        } else {
+          where.push(
+            '(LOWER(id) LIKE ? OR LOWER(applicant_name) LIKE ? OR LOWER(COALESCE(applicant_contact, \'\')) LIKE ? OR LOWER(description) LIKE ? OR LOWER(reason) LIKE ?)',
+          );
+          params.push(like, like, like, like, like);
+        }
+      }
+      if (/^\d{4}-\d{2}-\d{2}$/.test(from)) {
+        const d = new Date(`${from}T00:00:00.000+05:00`);
+        if (!Number.isNaN(d.getTime())) {
+          where.push('created_at >= ?');
+          params.push(d.toISOString());
+        }
+      }
+      if (/^\d{4}-\d{2}-\d{2}$/.test(to)) {
+        const d = new Date(`${to}T23:59:59.999+05:00`);
+        if (!Number.isNaN(d.getTime())) {
+          where.push('created_at <= ?');
+          params.push(d.toISOString());
+        }
+      }
+
+      const whereSql = `WHERE ${where.join(' AND ')}`;
+      const [vendorRow, countRow, rows] = await Promise.all([
+        db.queryOne<Record<string, unknown>>('SELECT * FROM vendors WHERE uid = ?', [
+          req.session.uid,
+        ]),
+        db.queryOne<{ cnt: number | string }>(
+          `SELECT COUNT(*) AS cnt FROM stamps ${whereSql}`,
+          params,
+        ),
+        db.queryAll<Record<string, unknown>>(
+          `SELECT * FROM stamps ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+          [...params, limit, offset],
+        ),
+      ]);
+      const total = Number(countRow?.cnt) || 0;
+      const nextOffset = offset + rows.length;
       res.json({
         stamps: rows.map(mapStampRow),
+        total,
+        hasMore: nextOffset < total,
+        nextOffset,
         vendor: vendorRow ? await mapVendorRow(vendorRow) : null,
       });
     }),
@@ -2972,21 +3101,224 @@ async function buildApiApp(): Promise<express.Express> {
     '/api/admin/overview',
     requireAdmin,
     wrap(async (_req, res) => {
-      const [challanRows, vendorRows, stampRows, cfg] = await Promise.all([
+      const [
+        challanRows,
+        vendorRows,
+        stampRows,
+        cfg,
+        challanCountRow,
+        pendingChallanRow,
+        vendorCountRow,
+        pendingVendorRow,
+        activeVendorRow,
+        stampCountRow,
+      ] = await Promise.all([
         db.queryAll<Record<string, unknown>>(
-          "SELECT * FROM challans WHERE status NOT IN ('unpaid', 'cancelled') ORDER BY created_at DESC LIMIT 1000",
+          "SELECT * FROM challans WHERE status NOT IN ('unpaid', 'cancelled') ORDER BY created_at DESC LIMIT 25",
         ),
-        db.queryAll<Record<string, unknown>>('SELECT * FROM vendors ORDER BY created_at DESC LIMIT 1000'),
-        db.queryAll<Record<string, unknown>>('SELECT * FROM stamps ORDER BY created_at DESC LIMIT 1000'),
+        db.queryAll<Record<string, unknown>>('SELECT * FROM vendors ORDER BY created_at DESC LIMIT 25'),
+        db.queryAll<Record<string, unknown>>('SELECT * FROM stamps ORDER BY created_at DESC LIMIT 25'),
         getPortalConfig(),
+        db.queryOne<{ cnt: number | string }>(
+          "SELECT COUNT(*) AS cnt FROM challans WHERE status NOT IN ('unpaid', 'cancelled')",
+        ),
+        db.queryOne<{ cnt: number | string }>(
+          "SELECT COUNT(*) AS cnt FROM challans WHERE status = 'pending'",
+        ),
+        db.queryOne<{ cnt: number | string }>('SELECT COUNT(*) AS cnt FROM vendors'),
+        db.queryOne<{ cnt: number | string }>(
+          "SELECT COUNT(*) AS cnt FROM vendors WHERE status = 'pending'",
+        ),
+        db.queryOne<{ cnt: number | string }>(
+          "SELECT COUNT(*) AS cnt FROM vendors WHERE status = 'active'",
+        ),
+        db.queryOne<{ cnt: number | string }>('SELECT COUNT(*) AS cnt FROM stamps'),
       ]);
       const vendors = await mapVendorRows(vendorRows, true);
+      const challansTotal = Number(challanCountRow?.cnt) || 0;
+      const vendorsTotal = Number(vendorCountRow?.cnt) || 0;
+      const stampsTotal = Number(stampCountRow?.cnt) || 0;
       res.json({
         challans: challanRows.map(mapChallanRow),
         vendors,
         stamps: stampRows.map(mapStampRow),
         config: cfg,
+        counts: {
+          pendingChallans: Number(pendingChallanRow?.cnt) || 0,
+          pendingVendors: Number(pendingVendorRow?.cnt) || 0,
+          activeVendors: Number(activeVendorRow?.cnt) || 0,
+          totalStamps: stampsTotal,
+          totalChallans: challansTotal,
+          totalVendors: vendorsTotal,
+        },
+        pagination: {
+          challans: { total: challansTotal, hasMore: challanRows.length < challansTotal, nextOffset: challanRows.length },
+          vendors: { total: vendorsTotal, hasMore: vendorRows.length < vendorsTotal, nextOffset: vendorRows.length },
+          stamps: { total: stampsTotal, hasMore: stampRows.length < stampsTotal, nextOffset: stampRows.length },
+        },
       });
+    }),
+  );
+
+  app.get(
+    '/api/admin/challans',
+    requireAdmin,
+    wrap(async (req, res) => {
+      const limit = Math.max(1, Math.min(100, Math.floor(Number(req.query.limit) || 25)));
+      const offset = Math.max(0, Math.floor(Number(req.query.offset) || 0));
+      const status = String(req.query.status || '').trim().toLowerCase();
+      const q = String(req.query.q || '').trim().toLowerCase();
+      const from = String(req.query.from || '').trim();
+      const to = String(req.query.to || '').trim();
+
+      const where: string[] = ["status NOT IN ('unpaid', 'cancelled')"];
+      const params: unknown[] = [];
+      if (['pending', 'approved', 'rejected'].includes(status)) {
+        where.push('status = ?');
+        params.push(status);
+      }
+      if (q) {
+        const like = `%${q}%`;
+        where.push(
+          '(LOWER(id) LIKE ? OR LOWER(vendor_name) LIKE ? OR LOWER(vendor_code) LIKE ? OR LOWER(vendor_cnic) LIKE ? OR LOWER(COALESCE(transaction_id, \'\')) LIKE ?)',
+        );
+        params.push(like, like, like, like, like);
+      }
+      if (/^\d{4}-\d{2}-\d{2}$/.test(from)) {
+        const d = new Date(`${from}T00:00:00.000+05:00`);
+        if (!Number.isNaN(d.getTime())) {
+          where.push('created_at >= ?');
+          params.push(d.toISOString());
+        }
+      }
+      if (/^\d{4}-\d{2}-\d{2}$/.test(to)) {
+        const d = new Date(`${to}T23:59:59.999+05:00`);
+        if (!Number.isNaN(d.getTime())) {
+          where.push('created_at <= ?');
+          params.push(d.toISOString());
+        }
+      }
+
+      const whereSql = `WHERE ${where.join(' AND ')}`;
+      const [countRow, rows] = await Promise.all([
+        db.queryOne<{ cnt: number | string }>(
+          `SELECT COUNT(*) AS cnt FROM challans ${whereSql}`,
+          params,
+        ),
+        db.queryAll<Record<string, unknown>>(
+          `SELECT * FROM challans ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+          [...params, limit, offset],
+        ),
+      ]);
+      const total = Number(countRow?.cnt) || 0;
+      const nextOffset = offset + rows.length;
+      res.json({ challans: rows.map(mapChallanRow), total, hasMore: nextOffset < total, nextOffset });
+    }),
+  );
+
+  app.get(
+    '/api/admin/vendors',
+    requireAdmin,
+    wrap(async (req, res) => {
+      const limit = Math.max(1, Math.min(100, Math.floor(Number(req.query.limit) || 25)));
+      const offset = Math.max(0, Math.floor(Number(req.query.offset) || 0));
+      const status = String(req.query.status || '').trim().toLowerCase();
+      const q = String(req.query.q || '').trim().toLowerCase();
+
+      const where: string[] = [];
+      const params: unknown[] = [];
+      if (['pending', 'active', 'suspended', 'rejected'].includes(status)) {
+        where.push('status = ?');
+        params.push(status);
+      }
+      if (q) {
+        const like = `%${q}%`;
+        where.push(
+          '(LOWER(name) LIKE ? OR LOWER(cnic) LIKE ? OR LOWER(COALESCE(email, \'\')) LIKE ? OR LOWER(COALESCE(phone, \'\')) LIKE ? OR LOWER(vendor_code) LIKE ?)',
+        );
+        params.push(like, like, like, like, like);
+      }
+
+      const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+      const [countRow, rows] = await Promise.all([
+        db.queryOne<{ cnt: number | string }>(
+          `SELECT COUNT(*) AS cnt FROM vendors ${whereSql}`,
+          params,
+        ),
+        db.queryAll<Record<string, unknown>>(
+          `SELECT * FROM vendors ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+          [...params, limit, offset],
+        ),
+      ]);
+      const total = Number(countRow?.cnt) || 0;
+      const vendors = await mapVendorRows(rows, true);
+      const nextOffset = offset + vendors.length;
+      res.json({ vendors, total, hasMore: nextOffset < total, nextOffset });
+    }),
+  );
+
+  app.get(
+    '/api/admin/stamps',
+    requireAdmin,
+    wrap(async (req, res) => {
+      const limit = Math.max(1, Math.min(100, Math.floor(Number(req.query.limit) || 25)));
+      const offset = Math.max(0, Math.floor(Number(req.query.offset) || 0));
+      const q = String(req.query.q || '').trim().toLowerCase();
+      const cnic = String(req.query.cnic || '').replace(/\D/g, '');
+      const from = String(req.query.from || '').trim();
+      const to = String(req.query.to || '').trim();
+
+      const where: string[] = [];
+      const params: unknown[] = [];
+      if (cnic) {
+        where.push("REPLACE(applicant_cnic, '-', '') LIKE ?");
+        params.push(`%${cnic}%`);
+      }
+      if (q) {
+        const cleanedSerial = q.replace(/^#/, '');
+        const serialNum = /^\d+$/.test(cleanedSerial) ? Number(cleanedSerial) : -1;
+        const like = `%${q}%`;
+        if (serialNum > 0) {
+          where.push(
+            '(serial_no = ? OR LOWER(id) LIKE ? OR LOWER(applicant_name) LIKE ? OR LOWER(vendor_information) LIKE ?)',
+          );
+          params.push(serialNum, like, like, like);
+        } else {
+          where.push(
+            '(LOWER(id) LIKE ? OR LOWER(applicant_name) LIKE ? OR LOWER(vendor_information) LIKE ?)',
+          );
+          params.push(like, like, like);
+        }
+      }
+      if (/^\d{4}-\d{2}-\d{2}$/.test(from)) {
+        const d = new Date(`${from}T00:00:00.000+05:00`);
+        if (!Number.isNaN(d.getTime())) {
+          where.push('created_at >= ?');
+          params.push(d.toISOString());
+        }
+      }
+      if (/^\d{4}-\d{2}-\d{2}$/.test(to)) {
+        const d = new Date(`${to}T23:59:59.999+05:00`);
+        if (!Number.isNaN(d.getTime())) {
+          where.push('created_at <= ?');
+          params.push(d.toISOString());
+        }
+      }
+
+      const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+      const [countRow, rows] = await Promise.all([
+        db.queryOne<{ cnt: number | string }>(
+          `SELECT COUNT(*) AS cnt FROM stamps ${whereSql}`,
+          params,
+        ),
+        db.queryAll<Record<string, unknown>>(
+          `SELECT * FROM stamps ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+          [...params, limit, offset],
+        ),
+      ]);
+      const total = Number(countRow?.cnt) || 0;
+      const nextOffset = offset + rows.length;
+      res.json({ stamps: rows.map(mapStampRow), total, hasMore: nextOffset < total, nextOffset });
     }),
   );
 
@@ -3937,17 +4269,33 @@ async function buildApiApp(): Promise<express.Express> {
     requireAdmin,
     wrap(async (_req, res) => {
       const cfg = await getPortalConfig();
-      const [senders, logs, activeCount] = await Promise.all([
+      const [senders, logPage, activeCount] = await Promise.all([
         listSafeSenders(db),
-        listEmailLogs(db, 60),
+        listEmailLogsPaged(db, { limit: 25, offset: 0 }),
         countActiveEmailSenders(db),
       ]);
       res.json({
         senders,
-        logs,
+        logs: logPage.logs,
+        logsTotal: logPage.total,
+        logsHasMore: logPage.hasMore,
+        logsNextOffset: logPage.nextOffset,
         requireStampEmailOtp: Boolean(cfg.requireStampEmailOtp),
         activeCount,
       });
+    }),
+  );
+
+  app.get(
+    '/api/admin/email-logs',
+    requireAdmin,
+    wrap(async (req, res) => {
+      const limit = Math.max(1, Math.min(100, Math.floor(Number(req.query.limit) || 25)));
+      const offset = Math.max(0, Math.floor(Number(req.query.offset) || 0));
+      const q = String(req.query.q || '').trim();
+      const status = String(req.query.status || '').trim();
+      const page = await listEmailLogsPaged(db, { limit, offset, q, status });
+      res.json(page);
     }),
   );
 
@@ -4210,6 +4558,91 @@ async function buildApiApp(): Promise<express.Express> {
           pendingCount: notifiedCount,
         },
       });
+    }),
+  );
+
+  const VALID_QR_POS = new Set(['top-right', 'top-left', 'bottom-right', 'bottom-left']);
+
+  function sanitizeTemplateImage(raw: unknown): string {
+    const val = String(raw || '').trim();
+    if (!val) return '';
+    if (!/^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(val)) {
+      throw new Error('Template image must be a PNG, JPEG, or WebP image.');
+    }
+    if (val.length > 700_000) {
+      throw new Error('Template image is too large (max ~500 KB after compression).');
+    }
+    return val;
+  }
+
+  function sanitizeStampTemplate(
+    raw: unknown,
+    fallback: typeof DEFAULT_CONFIG.highStampTemplate,
+  ) {
+    const obj = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+    const qrRaw = String(obj.qrPosition || fallback.qrPosition).trim();
+    const qrPosition = (VALID_QR_POS.has(qrRaw) ? qrRaw : fallback.qrPosition) as
+      | 'top-right'
+      | 'top-left'
+      | 'bottom-right'
+      | 'bottom-left';
+    const rawOpacity = Number(obj.watermarkOpacity);
+    const watermarkOpacity = Number.isFinite(rawOpacity)
+      ? Math.max(0, Math.min(100, Math.round(rawOpacity)))
+      : fallback.watermarkOpacity;
+
+    return {
+      heading: String(obj.heading ?? fallback.heading).trim().slice(0, 80) || fallback.heading,
+      subHeading: String(obj.subHeading ?? fallback.subHeading).trim().slice(0, 100),
+      urduNote: String(obj.urduNote ?? fallback.urduNote).trim().slice(0, 400),
+      qrPosition,
+      qrCaption: String(obj.qrCaption ?? fallback.qrCaption).trim().slice(0, 80),
+      logoImage: sanitizeTemplateImage(obj.logoImage ?? fallback.logoImage),
+      watermarkImage: sanitizeTemplateImage(obj.watermarkImage ?? fallback.watermarkImage),
+      showWatermark:
+        typeof obj.showWatermark === 'boolean' ? obj.showWatermark : fallback.showWatermark,
+      watermarkOpacity,
+      dividerText: String(obj.dividerText ?? fallback.dividerText).trim().slice(0, 80),
+      showPageNumbers:
+        typeof obj.showPageNumbers === 'boolean' ? obj.showPageNumbers : fallback.showPageNumbers,
+    };
+  }
+
+  app.put(
+    '/api/admin/templates',
+    requireAdmin,
+    wrap(async (req, res) => {
+      const current = await getPortalConfig();
+      let lowStampTemplate = current.lowStampTemplate || DEFAULT_CONFIG.lowStampTemplate;
+      let highStampTemplate = current.highStampTemplate || DEFAULT_CONFIG.highStampTemplate;
+      try {
+        if (req.body?.lowStampTemplate !== undefined) {
+          lowStampTemplate = sanitizeStampTemplate(
+            req.body.lowStampTemplate,
+            DEFAULT_CONFIG.lowStampTemplate,
+          );
+        }
+        if (req.body?.highStampTemplate !== undefined) {
+          highStampTemplate = sanitizeStampTemplate(
+            req.body.highStampTemplate,
+            DEFAULT_CONFIG.highStampTemplate,
+          );
+        }
+      } catch (err) {
+        res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid template.' });
+        return;
+      }
+
+      const nextConfig = {
+        ...current,
+        lowStampTemplate,
+        highStampTemplate,
+      };
+      await db.execute(
+        'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value',
+        ['portal_config', JSON.stringify(nextConfig)],
+      );
+      res.json({ ok: true, config: nextConfig });
     }),
   );
 

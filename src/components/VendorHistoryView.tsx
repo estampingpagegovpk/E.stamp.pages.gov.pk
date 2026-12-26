@@ -2,9 +2,16 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft, Calendar, Download, Printer, Search } from 'lucide-react';
 import { apiFetch } from '../api';
 import { COPY } from '../i18n';
-import { formatCnicInput, Language, StampRecord, VendorProfile } from '../types';
+import {
+  formatCnicInput,
+  Language,
+  StampRecord,
+  StampTemplateConfig,
+  VendorProfile,
+} from '../types';
 import { downloadStampPdf } from '../utils/stampPdf';
 import { downloadIssuedStampsStatementPdf } from '../utils/statementPdf';
+import { LoadMoreBar } from './LoadMoreBar';
 import { StampDocument } from './StampDocument';
 
 interface VendorHistoryViewProps {
@@ -12,6 +19,7 @@ interface VendorHistoryViewProps {
   lang: Language;
   initialTab?: 'stock' | 'issuance';
   initialQuery?: string;
+  stampTemplate?: StampTemplateConfig;
   onVendorUpdated?: (v: VendorProfile) => void;
 }
 
@@ -25,6 +33,7 @@ export function VendorHistoryView({
   vendor,
   lang,
   initialQuery = '',
+  stampTemplate,
   onVendorUpdated,
 }: VendorHistoryViewProps) {
   const t = COPY[lang];
@@ -37,6 +46,10 @@ export function VendorHistoryView({
 
   const [stamps, setStamps] = useState<StampRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [total, setTotal] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+  const [nextOffset, setNextOffset] = useState(0);
   const [selectedStamp, setSelectedStamp] = useState<StampRecord | null>(null);
   const [downloadingId, setDownloadingId] = useState('');
 
@@ -52,25 +65,57 @@ export function VendorHistoryView({
     }
   }, [initialQuery]);
 
+  const fetchStamps = async (append = false) => {
+    const offset = append ? nextOffset : 0;
+    if (append) {
+      setLoadingMore(true);
+    } else {
+      setLoading(true);
+    }
+    try {
+      const qs = new URLSearchParams({ limit: '25', offset: String(offset) });
+      if (denomFilter !== 'all') qs.set('amount', denomFilter);
+      if (cnicQuery.trim()) qs.set('cnic', cnicQuery.trim());
+      if (serialQuery.trim()) qs.set('q', serialQuery.trim());
+      if (fromDate) qs.set('from', fromDate);
+      if (toDate) qs.set('to', toDate);
+
+      const res = await apiFetch<{
+        stamps: StampRecord[];
+        total?: number;
+        hasMore?: boolean;
+        nextOffset?: number;
+        vendor: VendorProfile | null;
+      }>(`/api/vendor/stamps?${qs.toString()}`);
+      setStamps((prev) => (append ? [...prev, ...res.stamps] : res.stamps));
+      setTotal(res.total ?? (append ? stamps.length + res.stamps.length : res.stamps.length));
+      setHasMore(Boolean(res.hasMore));
+      setNextOffset(res.nextOffset ?? offset + res.stamps.length);
+      if (res.vendor && onVendorUpdated && !append) {
+        onVendorUpdated(res.vendor);
+      }
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoading(false);
+      setLoadingMore(false);
+    }
+  };
+
   useEffect(() => {
-    setLoading(true);
-    apiFetch<{ stamps: StampRecord[]; vendor: VendorProfile | null }>('/api/vendor/stamps')
-      .then((res) => {
-        setStamps(res.stamps);
-        if (res.vendor && onVendorUpdated) {
-          onVendorUpdated(res.vendor);
-        }
-      })
-      .catch((err) => console.error(err))
-      .finally(() => setLoading(false));
+    const delay = serialQuery.trim() || cnicQuery.trim() ? 250 : 0;
+    const id = window.setTimeout(() => {
+      void fetchStamps(false);
+    }, delay);
+    return () => window.clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [denomFilter, serialQuery, cnicQuery, fromDate, toDate]);
 
   const handleDownloadPdf = async (stamp: StampRecord) => {
     if (downloadingId) return;
     setDownloadingId(stamp.id);
     try {
-      await downloadStampPdf(stamp);
+      await downloadStampPdf(stamp, stampTemplate);
     } finally {
       setDownloadingId('');
     }
@@ -117,7 +162,7 @@ export function VendorHistoryView({
             </button>
           </div>
         </div>
-        <StampDocument stamp={selectedStamp} />
+        <StampDocument stamp={selectedStamp} template={stampTemplate} />
       </div>
     );
   }
@@ -146,46 +191,7 @@ export function VendorHistoryView({
     }
   };
 
-  const filteredStamps = stamps.filter((s) => {
-    if (denomFilter !== 'all' && String(s.amount) !== denomFilter) return false;
-
-    const pktDay = getPktDateIso(s.createdAt);
-    if (fromDate && pktDay < fromDate) return false;
-    if (toDate && pktDay > toDate) return false;
-
-    if (cnicQuery.trim()) {
-      const cleanQ = cnicQuery.replace(/\D/g, '');
-      const cleanCnic = s.applicantCnic.replace(/\D/g, '');
-      if (
-        cleanQ &&
-        !cleanCnic.includes(cleanQ) &&
-        !s.applicantCnic.toLowerCase().includes(cnicQuery.trim().toLowerCase())
-      ) {
-        return false;
-      }
-    }
-
-    if (serialQuery.trim()) {
-      const q = serialQuery.trim().toLowerCase();
-      const serialPadded = String(s.serialNo || 0).padStart(4, '0');
-      const serialNumeric = String(s.serialNo || 0);
-      const matchesSerial =
-        q === `#${serialPadded}` ||
-        q === `#${serialNumeric}` ||
-        q === serialPadded ||
-        q === serialNumeric;
-      const matchesText =
-        s.id.toLowerCase().includes(q) ||
-        s.applicantName.toLowerCase().includes(q) ||
-        s.applicantContact.toLowerCase().includes(q) ||
-        s.description.toLowerCase().includes(q) ||
-        s.reason.toLowerCase().includes(q);
-
-      if (!matchesSerial && !matchesText) return false;
-    }
-
-    return true;
-  });
+  const filteredStamps = stamps;
 
   // Live filtered summary counts
   const matched100 = filteredStamps.filter((s) => s.amount === 100).length;
@@ -354,9 +360,9 @@ export function VendorHistoryView({
           {/* Live Filtered Totals Strip (Stamp Counts Only — No PKR Sums) */}
           <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 bg-emerald-50/60 border border-emerald-200 rounded text-xs">
             <div className="font-mono tabular-nums text-neutral-900">
-              Matched Stamps: <strong>{filteredStamps.length}</strong>{' '}
+              Matched Stamps: <strong>{total}</strong>{' '}
               <span className="text-neutral-600">
-                (Rs 100: {matched100} · Rs 200: {matched200} · Rs 300: {matched300})
+                (Loaded: {filteredStamps.length} · Rs 100: {matched100} · Rs 200: {matched200} · Rs 300: {matched300})
               </span>
             </div>
           </div>
@@ -462,6 +468,14 @@ export function VendorHistoryView({
                   ))}
                 </tbody>
               </table>
+              <LoadMoreBar
+                shown={filteredStamps.length}
+                total={total}
+                hasMore={hasMore}
+                loadingMore={loadingMore}
+                onLoadMore={() => void fetchStamps(true)}
+                label="stamps"
+              />
             </div>
           )}
       </div>

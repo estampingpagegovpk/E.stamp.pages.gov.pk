@@ -1,10 +1,14 @@
 import { jsPDF } from 'jspdf';
 import QRCode from 'qrcode';
-import { HighValueChallan } from '../types';
+import {
+  DEFAULT_HIGH_STAMP_TEMPLATE,
+  HighValueChallan,
+  StampTemplateConfig,
+} from '../types';
 import { formatHvIssueDate, formatHvValidityDate } from '../components/HighValueStampDocument';
-import { getStampVerificationUrl, STAMP_URDU_NOTE } from './stampPdf';
+import { getStampVerificationUrl } from './stampPdf';
 
-function renderSealPng(muted = false): string {
+function renderSealPng(opacity01 = 1, muted = false): string {
   const size = 512;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -12,11 +16,12 @@ function renderSealPng(muted = false): string {
   const ctx = canvas.getContext('2d');
   if (!ctx) return '';
 
-  const stroke = muted ? 'rgba(210, 210, 210, 0.52)' : '#111111';
-  const accent = muted ? 'rgba(220, 220, 220, 0.45)' : '#2a2a2a';
+  ctx.clearRect(0, 0, size, size);
+  ctx.globalAlpha = Math.max(0, Math.min(1, opacity01));
+  const stroke = muted ? '#707070' : '#111111';
+  const accent = muted ? '#8f8f8f' : '#2a2a2a';
   const c = size / 2;
 
-  ctx.clearRect(0, 0, size, size);
   ctx.strokeStyle = stroke;
   ctx.fillStyle = stroke;
 
@@ -39,7 +44,6 @@ function renderSealPng(muted = false): string {
   ctx.arc(c, c, 182, 0, Math.PI * 2);
   ctx.stroke();
 
-  // Wavy horizontal rhythm lines
   const drawWave = (y: number, amp: number, lw: number, color: string) => {
     ctx.strokeStyle = color;
     ctx.lineWidth = lw;
@@ -53,7 +57,6 @@ function renderSealPng(muted = false): string {
   drawWave(306, 28, 4.5, accent);
   drawWave(334, 22, 3.5, accent);
 
-  // Star
   ctx.fillStyle = stroke;
   ctx.beginPath();
   for (let i = 0; i < 10; i++) {
@@ -88,7 +91,39 @@ function renderSealPng(muted = false): string {
   return canvas.toDataURL('image/png');
 }
 
-async function renderUrduBoxPng(widthMm: number): Promise<{ dataUrl: string; heightMm: number }> {
+function imageWithOpacityPng(src: string, opacity01: number): Promise<string> {
+  return new Promise((resolve) => {
+    if (!src) {
+      resolve('');
+      return;
+    }
+    const img = new Image();
+    img.onload = () => {
+      const size = 512;
+      const scale = Math.min(size / img.width, size / img.height);
+      const w = Math.max(1, Math.round(img.width * scale));
+      const h = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve('');
+        return;
+      }
+      ctx.globalAlpha = Math.max(0, Math.min(1, opacity01));
+      ctx.drawImage(img, 0, 0, w, h);
+      resolve(canvas.toDataURL('image/png'));
+    };
+    img.onerror = () => resolve('');
+    img.src = src;
+  });
+}
+
+async function renderUrduBoxPng(
+  text: string,
+  widthMm: number,
+): Promise<{ dataUrl: string; heightMm: number }> {
   if (typeof document !== 'undefined' && document.fonts?.ready) {
     try {
       await document.fonts.ready;
@@ -111,12 +146,19 @@ async function renderUrduBoxPng(widthMm: number): Promise<{ dataUrl: string; hei
   ctx.lineWidth = 4;
   ctx.strokeRect(2, 2, w - 4, h - 4);
 
+  const noteText = text || DEFAULT_HIGH_STAMP_TEMPLATE.urduNote;
   ctx.fillStyle = '#000000';
   ctx.direction = 'rtl';
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
-  ctx.font = `400 ${Math.round(3.6 * pxPerMm)}px "Noto Nastaliq Urdu", Arial, sans-serif`;
-  ctx.fillText(STAMP_URDU_NOTE, w - 34, h / 2 + 4);
+  let fontSize = Math.round(3.6 * pxPerMm);
+  const maxW = w - 68;
+  ctx.font = `400 ${fontSize}px "Noto Nastaliq Urdu", Arial, sans-serif`;
+  while (fontSize > 16 && ctx.measureText(noteText).width > maxW) {
+    fontSize -= 2;
+    ctx.font = `400 ${fontSize}px "Noto Nastaliq Urdu", Arial, sans-serif`;
+  }
+  ctx.fillText(noteText, w - 34, h / 2 + 4);
 
   return { dataUrl: canvas.toDataURL('image/png'), heightMm: 16 };
 }
@@ -124,7 +166,12 @@ async function renderUrduBoxPng(widthMm: number): Promise<{ dataUrl: string; hei
 export async function downloadHighValueStampPdf(
   challan: HighValueChallan,
   pageCount = 1,
+  template?: StampTemplateConfig,
 ): Promise<void> {
+  const tpl: StampTemplateConfig = {
+    ...DEFAULT_HIGH_STAMP_TEMPLATE,
+    ...(template || {}),
+  };
   const totalPages = Math.max(1, Math.min(20, Math.floor(pageCount || 1)));
   const stampId = challan.stampId || challan.id;
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
@@ -139,20 +186,51 @@ export async function downloadHighValueStampPdf(
     errorCorrectionLevel: 'M',
     color: { dark: '#000000', light: '#ffffff' },
   });
-  const watermarkPng = renderSealPng(true);
+
+  const qrPos = tpl.qrPosition || 'bottom-right';
+  const qrIsTop = qrPos === 'top-right' || qrPos === 'top-left';
+  const qrIsLeft = qrPos === 'top-left' || qrPos === 'bottom-left';
+  const qrSize = 23;
+  const qrX = qrIsLeft ? marginX : pageW - marginX - qrSize;
+  const qrY = qrIsTop ? 12 : pageH - 39;
+
+  const wmOpacity01 = Math.max(0, Math.min(1, (tpl.watermarkOpacity ?? 18) / 100));
+  const wmSource = tpl.watermarkImage || tpl.logoImage;
+  const watermarkPng = tpl.showWatermark
+    ? wmSource
+      ? await imageWithOpacityPng(wmSource, wmOpacity01)
+      : renderSealPng(wmOpacity01, true)
+    : '';
+
+  const logoPng = tpl.logoImage ? tpl.logoImage : renderSealPng(1, false);
+
+  const drawQr = () => {
+    doc.addImage(qrDataUrl, 'PNG', qrX, qrY, qrSize, qrSize);
+    if (tpl.qrCaption) {
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.2);
+      doc.setTextColor(60, 60, 60);
+      doc.text(tpl.qrCaption, qrX + qrSize / 2, qrY + qrSize + 4, { align: 'center' });
+    }
+  };
 
   // Page 1 Header
   doc.setTextColor(0, 0, 0);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(17.5);
-  doc.text('E-STAMP', pageW / 2, 18, { align: 'center' });
-  doc.setFontSize(13);
-  doc.text('(PRIVATE VENDOR ID)', pageW / 2, 25, { align: 'center' });
+  doc.text(tpl.heading || 'E-STAMP', pageW / 2, 18, { align: 'center' });
+  if (tpl.subHeading) {
+    doc.setFontSize(13);
+    doc.text(tpl.subHeading, pageW / 2, 25, { align: 'center' });
+  }
 
-  // Top-left seal
-  const sealPng = renderSealPng(false);
-  if (sealPng) {
-    doc.addImage(sealPng, 'PNG', marginX + 2, 31, 32, 32);
+  // Top-left logo / seal
+  if (logoPng) {
+    try {
+      doc.addImage(logoPng, 'PNG', marginX + 2, 31, 32, 32);
+    } catch {
+      // skip invalid image
+    }
   }
 
   // Right summary block
@@ -198,47 +276,52 @@ export async function downloadHighValueStampPdf(
 
   // Urdu Note Box
   y += 4;
-  const noteImg = await renderUrduBoxPng(contentW);
+  const noteImg = await renderUrduBoxPng(tpl.urduNote, contentW);
   if (noteImg.dataUrl) {
     doc.addImage(noteImg.dataUrl, 'PNG', marginX, y, contentW, noteImg.heightMm);
   }
   y += noteImg.heightMm + 11;
 
-  // Please Write Below This Line divider
-  doc.setDrawColor(140, 140, 140);
-  doc.setLineWidth(0.35);
-  const midLabel = 'Please Write Below This Line';
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(7.5);
-  doc.setTextColor(60, 60, 60);
-  const labelHalf = doc.getTextWidth(midLabel) / 2 + 3;
-  doc.line(marginX, y, pageW / 2 - labelHalf, y);
-  doc.line(pageW / 2 + labelHalf, y, pageW - marginX, y);
-  doc.text(midLabel, pageW / 2, y + 1, { align: 'center' });
+  // Divider text
+  if (tpl.dividerText) {
+    doc.setDrawColor(140, 140, 140);
+    doc.setLineWidth(0.35);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(60, 60, 60);
+    const labelHalf = doc.getTextWidth(tpl.dividerText) / 2 + 3;
+    doc.line(marginX, y, pageW / 2 - labelHalf, y);
+    doc.line(pageW / 2 + labelHalf, y, pageW - marginX, y);
+    doc.text(tpl.dividerText, pageW / 2, y + 1, { align: 'center' });
+  }
 
-  // Page 1 faint centered watermark
+  // Page 1 Watermark
   if (watermarkPng) {
     doc.addImage(watermarkPng, 'PNG', pageW / 2 - 54, 142, 108, 108);
   }
 
-  // Page 1 bottom-center page number & bottom-right QR
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8.5);
-  doc.setTextColor(60, 60, 60);
-  doc.text(`Page 1 of ${totalPages}`, pageW / 2, pageH - 13, { align: 'center' });
-  doc.addImage(qrDataUrl, 'PNG', pageW - marginX - 24, pageH - 39, 24, 24);
+  // Page 1 Page Number + QR
+  if (tpl.showPageNumbers) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(60, 60, 60);
+    doc.text(`Page 1 of ${totalPages}`, pageW / 2, pageH - 13, { align: 'center' });
+  }
+  drawQr();
 
-  // Continuation Pages (2..N): watermark + bottom-center page number + bottom-right QR
+  // Continuation Pages (2..N)
   for (let p = 2; p <= totalPages; p++) {
     doc.addPage('a4', 'portrait');
     if (watermarkPng) {
       doc.addImage(watermarkPng, 'PNG', pageW / 2 - 64, pageH / 2 - 64, 128, 128);
     }
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8.5);
-    doc.setTextColor(60, 60, 60);
-    doc.text(`Page ${p} of ${totalPages}`, pageW / 2, pageH - 13, { align: 'center' });
-    doc.addImage(qrDataUrl, 'PNG', pageW - marginX - 24, pageH - 39, 24, 24);
+    if (tpl.showPageNumbers) {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.5);
+      doc.setTextColor(60, 60, 60);
+      doc.text(`Page ${p} of ${totalPages}`, pageW / 2, pageH - 13, { align: 'center' });
+    }
+    drawQr();
   }
 
   const safeId = stampId.replace(/[^A-Za-z0-9_-]/g, '');

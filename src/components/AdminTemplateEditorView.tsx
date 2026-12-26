@@ -1,0 +1,545 @@
+import React, { useState } from 'react';
+import {
+  CheckCircle2,
+  Image as ImageIcon,
+  Loader2,
+  RotateCcw,
+  Save,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import { apiFetch } from '../api';
+import {
+  DEFAULT_HIGH_STAMP_TEMPLATE,
+  DEFAULT_LOW_STAMP_TEMPLATE,
+  HighValueChallan,
+  PortalConfig,
+  QrPosition,
+  StampRecord,
+  StampTemplateConfig,
+} from '../types';
+import { HighValueStampDocument } from './HighValueStampDocument';
+import { StampDocument } from './StampDocument';
+
+interface AdminTemplateEditorViewProps {
+  config: PortalConfig;
+  onConfigUpdated: (cfg: PortalConfig) => void;
+}
+
+function compressTemplateImage(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 560;
+        const scale =
+          Math.max(img.width, img.height) > maxDim ? maxDim / Math.max(img.width, img.height) : 1;
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Could not process image.'));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        // Preserve PNG transparency if uploaded as PNG/WebP
+        const mime = file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
+        const dataUrl = mime === 'image/png' ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', 0.84);
+        if (dataUrl.length > 680_000) {
+          resolve(canvas.toDataURL('image/jpeg', 0.72));
+        } else {
+          resolve(dataUrl);
+        }
+      };
+      img.onerror = () => reject(new Error('Invalid image file.'));
+      img.src = String(reader.result);
+    };
+    reader.onerror = () => reject(new Error('Failed to read file.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+const SAMPLE_LOW_STAMP: StampRecord = {
+  id: 'PB-MLT-SAMPLE12345678',
+  serialNo: 1,
+  vendorUid: 'sample-vendor',
+  vendorInformation: 'Sample Vendor | PB-MLT-01 | Tehsil Office',
+  type: 'Low Denomination',
+  amount: 100,
+  amountInWords: 'One Hundred Rupees Only',
+  description: 'AGREEMENT OR MEMORANDUM OF AN AGREEMENT - 5(ccc)',
+  applicantName: 'MUHAMMAD ALI',
+  applicantCnic: '36302-1234567-1',
+  relationType: 'S/O',
+  relationName: 'MUHAMMAD ASLAM',
+  applicantContact: '0300-1234567',
+  applicantEmail: 'applicant@example.com',
+  agent: 'Self',
+  address: 'MULTAN',
+  reason: 'FOR AGREEMENT',
+  issueDateDisplay: '25-Dec-2026 02:15:30 PM',
+  validityDateDisplay: '01-Jan-2027',
+  status: 'valid',
+  createdAt: new Date().toISOString(),
+};
+
+const SAMPLE_HIGH_CHALLAN: HighValueChallan = {
+  id: '2026SAMPLE001A2B',
+  psid: '40172612250001234',
+  vendorUid: 'sample-vendor',
+  vendorName: 'Sample Vendor',
+  vendorCode: 'PB-MLT-01',
+  vendorPhone: '0300-1234567',
+  vendorCnic: '36302-1234567-1',
+  stampType: 'Non-Judicial',
+  headOfAccount: 'B02701 (N.J.)',
+  district: 'Multan',
+  tehsil: 'Multan City',
+  denomination: 1200,
+  serviceFee: 15,
+  totalPayable: 1215,
+  amountInWords: 'One Thousand Two Hundred Rupees Only',
+  purpose: 'AGREEMENT OR MEMORANDUM OF AN AGREEMENT - 5(ccc)',
+  contractAmount: 240000,
+  propertyAddress: 'Sample Property, Multan',
+  tenderedBy: 'Self',
+  agent: null,
+  firstParty: {
+    name: 'MUHAMMAD ALI',
+    relationType: 'S/O',
+    relationName: 'MUHAMMAD ASLAM',
+    cnic: '36302-1234567-1',
+    phone: '0300-1234567',
+    email: 'first@example.com',
+    address: 'Model Town, Multan',
+  },
+  secondParty: {
+    name: 'AHMAD RAZA',
+    relationType: 'S/O',
+    relationName: 'TARIQ MAHMOOD',
+    cnic: '36302-7654321-3',
+    phone: '0301-7654321',
+    email: 'second@example.com',
+    address: 'Gulgasht Colony, Multan',
+  },
+  paymentMethod: 'Easypaisa',
+  transactionId: 'TID-SAMPLE-123',
+  senderAccount: 'MUHAMMAD ALI',
+  slipImage: '',
+  status: 'issued',
+  stampId: 'HV-PB-MLT-SAMPLE9988',
+  issuedAt: new Date().toISOString(),
+  adminNote: '',
+  printedOnDisplay: '25/12/2026 02:15:30 PM',
+  validTillDisplay: '04/01/2027',
+  createdAt: new Date().toISOString(),
+  updatedAt: new Date().toISOString(),
+};
+
+const QR_POSITIONS: Array<{ id: QrPosition; label: string }> = [
+  { id: 'top-right', label: 'Top Right' },
+  { id: 'top-left', label: 'Top Left' },
+  { id: 'bottom-right', label: 'Bottom Right' },
+  { id: 'bottom-left', label: 'Bottom Left' },
+];
+
+export function AdminTemplateEditorView({
+  config,
+  onConfigUpdated,
+}: AdminTemplateEditorViewProps) {
+  const [activeTab, setActiveTab] = useState<'low' | 'high'>('high');
+  const [lowDraft, setLowDraft] = useState<StampTemplateConfig>(() => ({
+    ...DEFAULT_LOW_STAMP_TEMPLATE,
+    ...(config.lowStampTemplate || {}),
+  }));
+  const [highDraft, setHighDraft] = useState<StampTemplateConfig>(() => ({
+    ...DEFAULT_HIGH_STAMP_TEMPLATE,
+    ...(config.highStampTemplate || {}),
+  }));
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+
+  const draft = activeTab === 'low' ? lowDraft : highDraft;
+  const setDraft = (updater: (prev: StampTemplateConfig) => StampTemplateConfig) => {
+    setMsg('');
+    setErr('');
+    if (activeTab === 'low') {
+      setLowDraft(updater);
+    } else {
+      setHighDraft(updater);
+    }
+  };
+
+  const handleImageUpload = async (
+    field: 'logoImage' | 'watermarkImage',
+    e: React.ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setErr('');
+    try {
+      const dataUrl = await compressTemplateImage(file);
+      setDraft((prev) => ({ ...prev, [field]: dataUrl }));
+    } catch (uploadErr) {
+      setErr(uploadErr instanceof Error ? uploadErr.message : 'Failed to load image.');
+    }
+  };
+
+  const handleResetCurrent = () => {
+    setMsg('');
+    setErr('');
+    if (activeTab === 'low') {
+      setLowDraft({ ...DEFAULT_LOW_STAMP_TEMPLATE });
+    } else {
+      setHighDraft({ ...DEFAULT_HIGH_STAMP_TEMPLATE });
+    }
+  };
+
+  const handleSave = async () => {
+    setSaving(true);
+    setMsg('');
+    setErr('');
+    try {
+      const res = await apiFetch<{ ok: boolean; config: PortalConfig }>('/api/admin/templates', {
+        method: 'PUT',
+        body: JSON.stringify({
+          lowStampTemplate: lowDraft,
+          highStampTemplate: highDraft,
+        }),
+      });
+      onConfigUpdated(res.config);
+      setMsg('Both E-Stamp templates saved! All stamps will now use these saved settings.');
+    } catch (saveErr) {
+      setErr(saveErr instanceof Error ? saveErr.message : 'Failed to save templates.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Header Bar */}
+      <div className="bg-white border border-neutral-200 rounded-md p-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-base font-bold text-neutral-900">
+            E-Stamp Template Editor (Low &amp; High Value)
+          </h2>
+          <p className="text-xs text-neutral-600 mt-0.5">
+            Upload your custom logo &amp; watermark, adjust opacity, change QR position, and edit
+            texts. Saved templates apply automatically to all stamps &amp; PDF downloads.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1 p-1 bg-neutral-100 rounded border border-neutral-200">
+            <button
+              type="button"
+              onClick={() => setActiveTab('low')}
+              className={`px-3 py-1.5 text-xs font-bold rounded cursor-pointer ${
+                activeTab === 'low'
+                  ? 'bg-[#1a7a3a] text-white'
+                  : 'text-neutral-700 hover:bg-neutral-200'
+              }`}
+            >
+              Low Value (100/200/300)
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('high')}
+              className={`px-3 py-1.5 text-xs font-bold rounded cursor-pointer ${
+                activeTab === 'high'
+                  ? 'bg-[#1a7a3a] text-white'
+                  : 'text-neutral-700 hover:bg-neutral-200'
+              }`}
+            >
+              High Value (500+)
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleResetCurrent}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-neutral-700 bg-neutral-100 border border-neutral-300 rounded hover:bg-neutral-200 cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            Reset
+          </button>
+
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => void handleSave()}
+            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] disabled:opacity-50 cursor-pointer"
+          >
+            {saving ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Save className="w-3.5 h-3.5" />
+            )}
+            {saving ? 'Saving...' : 'Save Templates'}
+          </button>
+        </div>
+      </div>
+
+      {msg && (
+        <div className="p-3 bg-emerald-50 border border-emerald-300 rounded text-xs font-semibold text-emerald-950 flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-[#1a7a3a] shrink-0" />
+          <span>{msg}</span>
+        </div>
+      )}
+      {err && (
+        <div className="p-3 bg-red-50 border border-red-300 rounded text-xs font-bold text-red-800">
+          {err}
+        </div>
+      )}
+
+      {/* Split Controls + Live Preview */}
+      <div className="grid grid-cols-1 lg:grid-cols-[360px_1fr] gap-4 items-start">
+        {/* Controls Panel */}
+        <div className="bg-white border border-neutral-200 rounded-md p-4 space-y-4 text-xs">
+          <h3 className="text-sm font-bold text-neutral-900 border-b border-neutral-200 pb-2">
+            {activeTab === 'low' ? 'Low-Denomination Stamp Controls' : 'High-Value Stamp Controls'}
+          </h3>
+
+          {/* Custom Logo Upload */}
+          <div className="space-y-1.5">
+            <label className="block font-bold text-neutral-800">Custom Logo (Corner / Seal)</label>
+            <div className="flex items-center gap-2">
+              {draft.logoImage ? (
+                <img
+                  src={draft.logoImage}
+                  alt="Logo preview"
+                  className="w-12 h-12 object-contain border border-neutral-300 rounded bg-white p-1"
+                />
+              ) : (
+                <div className="w-12 h-12 border border-dashed border-neutral-300 rounded flex items-center justify-center text-neutral-400">
+                  <ImageIcon className="w-5 h-5" />
+                </div>
+              )}
+              <label className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 font-semibold bg-neutral-50 border border-neutral-300 rounded cursor-pointer hover:bg-neutral-100">
+                <Upload className="w-3.5 h-3.5 text-[#1a7a3a]" />
+                <span>{draft.logoImage ? 'Change Logo' : 'Upload Logo'}</span>
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={(e) => void handleImageUpload('logoImage', e)}
+                  className="hidden"
+                />
+              </label>
+              {draft.logoImage && (
+                <button
+                  type="button"
+                  onClick={() => setDraft((p) => ({ ...p, logoImage: '' }))}
+                  className="p-2 text-red-700 bg-red-50 border border-red-200 rounded cursor-pointer"
+                  title="Remove custom logo"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Watermark Upload & Opacity */}
+          <div className="space-y-2 pt-2 border-t border-neutral-200">
+            <div className="flex items-center justify-between">
+              <label className="font-bold text-neutral-800">Watermark Settings</label>
+              <label className="inline-flex items-center gap-1.5 font-semibold text-neutral-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={draft.showWatermark}
+                  onChange={(e) => setDraft((p) => ({ ...p, showWatermark: e.target.checked }))}
+                  className="accent-[#1a7a3a]"
+                />
+                <span>Show Watermark</span>
+              </label>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {draft.watermarkImage ? (
+                <img
+                  src={draft.watermarkImage}
+                  alt="Watermark preview"
+                  className="w-12 h-12 object-contain border border-neutral-300 rounded bg-white p-1"
+                />
+              ) : (
+                <div className="w-12 h-12 border border-dashed border-neutral-300 rounded flex items-center justify-center text-[9px] text-neutral-400 text-center px-1">
+                  Auto
+                </div>
+              )}
+              <label className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 font-semibold bg-neutral-50 border border-neutral-300 rounded cursor-pointer hover:bg-neutral-100">
+                <Upload className="w-3.5 h-3.5 text-[#1a7a3a]" />
+                <span>{draft.watermarkImage ? 'Change Watermark' : 'Upload Watermark'}</span>
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={(e) => void handleImageUpload('watermarkImage', e)}
+                  className="hidden"
+                />
+              </label>
+              {draft.watermarkImage && (
+                <button
+                  type="button"
+                  onClick={() => setDraft((p) => ({ ...p, watermarkImage: '' }))}
+                  className="p-2 text-red-700 bg-red-50 border border-red-200 rounded cursor-pointer"
+                  title="Remove custom watermark"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+            <p className="text-[10.5px] text-neutral-500">
+              If empty, uses your uploaded logo (or the default Private ID seal).
+            </p>
+
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <span className="font-semibold text-neutral-700">Watermark Opacity</span>
+                <span className="font-mono font-bold text-[#1a7a3a] tabular-nums">
+                  {draft.watermarkOpacity}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={draft.watermarkOpacity}
+                onChange={(e) =>
+                  setDraft((p) => ({ ...p, watermarkOpacity: Number(e.target.value) }))
+                }
+                className="w-full accent-[#1a7a3a] cursor-pointer"
+              />
+            </div>
+          </div>
+
+          {/* QR Code Position & Caption */}
+          <div className="space-y-2 pt-2 border-t border-neutral-200">
+            <label className="block font-bold text-neutral-800">QR Code Position</label>
+            <div className="grid grid-cols-2 gap-1.5">
+              {QR_POSITIONS.map((pos) => (
+                <button
+                  key={pos.id}
+                  type="button"
+                  onClick={() => setDraft((p) => ({ ...p, qrPosition: pos.id }))}
+                  className={`px-2.5 py-1.5 text-[11px] font-semibold rounded border cursor-pointer ${
+                    draft.qrPosition === pos.id
+                      ? 'bg-[#1a7a3a] text-white border-[#145c2c]'
+                      : 'bg-white text-neutral-700 border-neutral-300 hover:bg-neutral-50'
+                  }`}
+                >
+                  {pos.label}
+                </button>
+              ))}
+            </div>
+
+            <div>
+              <label className="block font-semibold text-neutral-700 mb-1">
+                QR Caption (Optional)
+              </label>
+              <input
+                type="text"
+                maxLength={80}
+                value={draft.qrCaption}
+                onChange={(e) => setDraft((p) => ({ ...p, qrCaption: e.target.value }))}
+                placeholder="e.g. Scan for online verification"
+                className="w-full px-2.5 py-1.5 border border-neutral-300 rounded focus:outline-none focus:border-[#1a7a3a]"
+              />
+            </div>
+          </div>
+
+          {/* Editable Text Fields */}
+          <div className="space-y-2.5 pt-2 border-t border-neutral-200">
+            <div>
+              <label className="block font-semibold text-neutral-700 mb-1">Main Heading</label>
+              <input
+                type="text"
+                maxLength={80}
+                value={draft.heading}
+                onChange={(e) => setDraft((p) => ({ ...p, heading: e.target.value }))}
+                className="w-full px-2.5 py-1.5 border border-neutral-300 rounded focus:outline-none focus:border-[#1a7a3a]"
+              />
+            </div>
+
+            <div>
+              <label className="block font-semibold text-neutral-700 mb-1">
+                Sub-Heading (Optional)
+              </label>
+              <input
+                type="text"
+                maxLength={100}
+                value={draft.subHeading}
+                onChange={(e) => setDraft((p) => ({ ...p, subHeading: e.target.value }))}
+                placeholder="e.g. (PRIVATE VENDOR ID)"
+                className="w-full px-2.5 py-1.5 border border-neutral-300 rounded focus:outline-none focus:border-[#1a7a3a]"
+              />
+            </div>
+
+            <div>
+              <label className="block font-semibold text-neutral-700 mb-1">
+                Urdu Note (Inside Box)
+              </label>
+              <textarea
+                dir="rtl"
+                lang="ur"
+                rows={3}
+                maxLength={400}
+                value={draft.urduNote}
+                onChange={(e) => setDraft((p) => ({ ...p, urduNote: e.target.value }))}
+                className="w-full px-2.5 py-1.5 font-urdu text-xs leading-relaxed border border-neutral-300 rounded focus:outline-none focus:border-[#1a7a3a]"
+              />
+            </div>
+
+            {activeTab === 'high' && (
+              <>
+                <div>
+                  <label className="block font-semibold text-neutral-700 mb-1">
+                    Divider Line Text
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={80}
+                    value={draft.dividerText}
+                    onChange={(e) => setDraft((p) => ({ ...p, dividerText: e.target.value }))}
+                    placeholder="Please Write Below This Line"
+                    className="w-full px-2.5 py-1.5 border border-neutral-300 rounded focus:outline-none focus:border-[#1a7a3a]"
+                  />
+                </div>
+
+                <label className="flex items-center gap-2 font-semibold text-neutral-700 cursor-pointer pt-1">
+                  <input
+                    type="checkbox"
+                    checked={draft.showPageNumbers}
+                    onChange={(e) =>
+                      setDraft((p) => ({ ...p, showPageNumbers: e.target.checked }))
+                    }
+                    className="accent-[#1a7a3a]"
+                  />
+                  <span>Show Bottom-Center Page Number (Page 1 of N)</span>
+                </label>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Live Preview Pane */}
+        <div className="bg-neutral-100 border border-neutral-300 rounded-md p-3 sm:p-5 overflow-x-auto">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-neutral-600 mb-3">
+            Live Preview — {activeTab === 'low' ? 'Low Denomination E-Stamp' : 'High-Value E-Stamp (Page 1)'}
+          </p>
+          {activeTab === 'low' ? (
+            <StampDocument stamp={SAMPLE_LOW_STAMP} template={lowDraft} />
+          ) : (
+            <HighValueStampDocument
+              challan={SAMPLE_HIGH_CHALLAN}
+              pageCount={1}
+              template={highDraft}
+            />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

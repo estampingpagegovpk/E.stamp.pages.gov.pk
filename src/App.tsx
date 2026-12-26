@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -9,6 +9,7 @@ import {
   FilePlus2,
   FileSpreadsheet,
   Mail,
+  Palette,
   Phone,
   Printer,
   Search,
@@ -48,7 +49,8 @@ type PageId =
   | 'admin-stamps'
   | 'admin-email'
   | 'admin-settings'
-  | 'admin-rates';
+  | 'admin-rates'
+  | 'admin-templates';
 
 const INITIAL_CONFIG: PortalConfig = {
   portalName: 'e-Stamping',
@@ -152,6 +154,32 @@ function PortalApp() {
   const [reportTab, setReportTab] = useState<'stock' | 'issuance'>('issuance');
   const [notifications, setNotifications] = useState<VendorNotification[]>([]);
   const [dismissingNotifId, setDismissingNotifId] = useState('');
+  const [formDirty, setFormDirty] = useState(false);
+  const [leavePrompt, setLeavePrompt] = useState<{
+    title: string;
+    message: string;
+    onConfirmLeave: () => void;
+  } | null>(null);
+
+  const pageRef = useRef<PageId>(page);
+  const publicVerifyRef = useRef(showPublicVerify);
+  const formDirtyRef = useRef(formDirty);
+  useEffect(() => {
+    pageRef.current = page;
+  }, [page]);
+  useEffect(() => {
+    publicVerifyRef.current = showPublicVerify;
+  }, [showPublicVerify]);
+  useEffect(() => {
+    formDirtyRef.current = formDirty;
+    if (!formDirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [formDirty]);
 
   useEffect(() => {
     let active = true;
@@ -279,7 +307,19 @@ function PortalApp() {
     };
   }, [role]);
 
-  const navigate = (next: PageId) => {
+  const applyNavigation = (next: PageId, nextPublicVerify?: boolean, pushHistory = true) => {
+    const resolvedPublic =
+      typeof nextPublicVerify === 'boolean' ? nextPublicVerify : publicVerifyRef.current;
+    if (pushHistory && typeof window !== 'undefined') {
+      const currentState = window.history.state as { portalPage?: PageId } | null;
+      if (currentState?.portalPage !== next) {
+        window.history.pushState(
+          { portalPage: next, showPublicVerify: resolvedPublic },
+          '',
+        );
+      }
+    }
+    setShowPublicVerify(resolvedPublic);
     setPage(next);
     window.scrollTo({ top: 0, behavior: 'smooth' });
     if (next === 'challan-create' || next === 'challan-track' || next === 'admin-settings') {
@@ -293,6 +333,72 @@ function PortalApp() {
         .catch(() => {});
     }
   };
+
+  const guardUnsavedThen = (action: () => void) => {
+    if (formDirtyRef.current && (pageRef.current === 'issue' || pageRef.current === 'big-stamps')) {
+      setLeavePrompt({
+        title: 'Leave Stamp Form?',
+        message:
+          'Aap stamp ki details fill kar rahe hain. Kya aap waqai is page se wapas jana chahte hain ya details fill karna continue karna chahte hain?',
+        onConfirmLeave: () => {
+          formDirtyRef.current = false;
+          setFormDirty(false);
+          setLeavePrompt(null);
+          action();
+        },
+      });
+      return;
+    }
+    action();
+  };
+
+  const navigate = (next: PageId, nextPublicVerify?: boolean) => {
+    if (next === pageRef.current && (nextPublicVerify === undefined || nextPublicVerify === publicVerifyRef.current)) {
+      return;
+    }
+    guardUnsavedThen(() => applyNavigation(next, nextPublicVerify, true));
+  };
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    window.history.replaceState({ portalPage: 'home', showPublicVerify: false }, '');
+
+    const onPopState = (event: PopStateEvent) => {
+      const state = event.state as { portalPage?: PageId; showPublicVerify?: boolean } | null;
+      const targetPage: PageId = state?.portalPage || 'home';
+      const targetPublic = Boolean(state?.showPublicVerify);
+
+      if (formDirtyRef.current && (pageRef.current === 'issue' || pageRef.current === 'big-stamps')) {
+        // Re-push current form page so browser stays put until user chooses Leave or Continue
+        window.history.pushState(
+          { portalPage: pageRef.current, showPublicVerify: publicVerifyRef.current },
+          '',
+        );
+        setLeavePrompt({
+          title: 'Leave Stamp Form?',
+          message:
+            'Aap stamp ki details fill kar rahe hain. Kya aap waqai is page se wapas jana chahte hain ya details fill karna continue karna chahte hain?',
+          onConfirmLeave: () => {
+            formDirtyRef.current = false;
+            setFormDirty(false);
+            setLeavePrompt(null);
+            applyNavigation(targetPage, targetPublic, false);
+          },
+        });
+        return;
+      }
+
+      if (targetPage !== pageRef.current || targetPublic !== publicVerifyRef.current) {
+        applyNavigation(targetPage, targetPublic, false);
+      } else if (pageRef.current !== 'home') {
+        applyNavigation('home', false, false);
+      }
+    };
+
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleDismissNotification = async (notifId: string) => {
     setDismissingNotifId(notifId);
@@ -340,6 +446,7 @@ function PortalApp() {
     'admin-email': 'Gmail Rotation & Email Alerts',
     'admin-settings': 'Payment & Portal Settings',
     'admin-rates': 'Stamp Rates & Notifications',
+    'admin-templates': 'E-Stamp Template Editor',
   };
 
   const adminSection: AdminSection =
@@ -355,6 +462,8 @@ function PortalApp() {
       ? 'settings'
       : page === 'admin-rates'
       ? 'rates'
+      : page === 'admin-templates'
+      ? 'templates'
       : 'challans';
 
   return (
@@ -374,15 +483,12 @@ function PortalApp() {
         </div>
       </div>
 
-      {/* Topbar (Hh.html green header) */}
+      {/* Header */}
       <header className="no-print bg-[#1a7a3a] text-white px-4 sm:px-6 py-3">
         <div className="max-w-[1060px] mx-auto flex items-start justify-between gap-4">
           <button
             type="button"
-            onClick={() => {
-              setShowPublicVerify(false);
-              navigate('home');
-            }}
+            onClick={() => navigate('home', false)}
             className="text-left cursor-pointer focus:outline-none whitespace-nowrap shrink-0"
           >
             <div className="text-[28px] sm:text-[32px] font-black leading-none tracking-tight">
@@ -403,8 +509,10 @@ function PortalApp() {
                   <button
                     type="button"
                     onClick={() => {
-                      setReportTab('issuance');
-                      navigate('reports');
+                      guardUnsavedThen(() => {
+                        setReportTab('issuance');
+                        applyNavigation('reports', false, true);
+                      });
                     }}
                     className="hover:underline cursor-pointer opacity-95"
                   >
@@ -412,14 +520,14 @@ function PortalApp() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => navigate('profile')}
+                    onClick={() => navigate('profile', false)}
                     className="hover:underline cursor-pointer opacity-95"
                   >
                     Profile &amp; Password
                   </button>
                   <button
                     type="button"
-                    onClick={handleLogOff}
+                    onClick={() => guardUnsavedThen(() => void handleLogOff())}
                     className="font-bold hover:underline cursor-pointer"
                   >
                     Log off
@@ -434,7 +542,7 @@ function PortalApp() {
                 <div className="flex items-center justify-end gap-3">
                   <button
                     type="button"
-                    onClick={() => navigate('home')}
+                    onClick={() => navigate('home', false)}
                     className="hover:underline cursor-pointer opacity-95"
                   >
                     Dashboard
@@ -452,10 +560,7 @@ function PortalApp() {
               <div className="flex items-center gap-3 pt-1">
                 <button
                   type="button"
-                  onClick={() => {
-                    setShowPublicVerify(false);
-                    navigate('home');
-                  }}
+                  onClick={() => navigate('home', false)}
                   className="hover:underline cursor-pointer font-semibold"
                 >
                   Private ID Sign In
@@ -463,10 +568,7 @@ function PortalApp() {
                 <span>|</span>
                 <button
                   type="button"
-                  onClick={() => {
-                    setShowPublicVerify(true);
-                    navigate('verify');
-                  }}
+                  onClick={() => navigate('verify', true)}
                   className="hover:underline cursor-pointer font-semibold"
                 >
                   Verify E-Stamp
@@ -482,10 +584,7 @@ function PortalApp() {
         <div>
           <button
             type="button"
-            onClick={() => {
-              setShowPublicVerify(false);
-              navigate('home');
-            }}
+            onClick={() => navigate('home', false)}
             className="text-[#1a7a3a] font-semibold hover:underline cursor-pointer"
           >
             Home
@@ -498,10 +597,7 @@ function PortalApp() {
         {page !== 'home' && (role || showPublicVerify) && (
           <button
             type="button"
-            onClick={() => {
-              setShowPublicVerify(false);
-              navigate('home');
-            }}
+            onClick={() => navigate('home', false)}
             className="text-[13px] text-[#1a7a3a] font-semibold hover:underline cursor-pointer"
           >
             ← Back to Home
@@ -521,7 +617,7 @@ function PortalApp() {
               <h1 className="no-print text-center text-[22px] sm:text-[24px] font-bold text-[#222]">
                 Verify / Re-print Issued E-Stamp
               </h1>
-              <VerifyStampView lang="en" />
+              <VerifyStampView lang="en" stampTemplate={config.lowStampTemplate} />
             </div>
           ) : (
             <div className="space-y-5 pt-1">
@@ -715,11 +811,17 @@ function PortalApp() {
               initialMode="track"
             />
           ) : page === 'big-stamps' && vendor.highValueEnabled ? (
-            <VendorHighValueView vendor={vendor} />
+            <VendorHighValueView
+              vendor={vendor}
+              stampTemplate={config.highStampTemplate}
+              onDirtyChange={setFormDirty}
+            />
           ) : page === 'issue' ? (
             <IssueStampView
               vendor={vendor}
               emailOtpRequired={emailOtpRequired}
+              stampTemplate={config.lowStampTemplate}
+              onDirtyChange={setFormDirty}
               onVendorUpdated={setVendor}
               onGoToChallan={() => navigate('challan-create')}
             />
@@ -728,10 +830,11 @@ function PortalApp() {
               vendor={vendor}
               lang="en"
               initialTab={reportTab}
+              stampTemplate={config.lowStampTemplate}
               onVendorUpdated={setVendor}
             />
           ) : page === 'verify' ? (
-            <VerifyStampView lang="en" />
+            <VerifyStampView lang="en" stampTemplate={config.lowStampTemplate} />
           ) : page === 'profile' ? (
             <VendorProfileView
               vendor={vendor}
@@ -819,10 +922,17 @@ function PortalApp() {
                   description="Review Rs 500, 1000, 1200 & 3000+ payment proofs and mark Paid for unlocked vendors"
                   onClick={() => navigate('admin-hv-challans')}
                 />
+                <PortalTile
+                  colorClass="bg-[#5b4b8a]"
+                  icon={<Palette className="w-9 h-9" />}
+                  title="E-Stamp Template Editor"
+                  description="Customize logo, watermark, opacity, QR position, headings & Urdu note for Low & High value stamps"
+                  onClick={() => navigate('admin-templates')}
+                />
               </div>
             </div>
           ) : page === 'verify' ? (
-            <VerifyStampView lang="en" />
+            <VerifyStampView lang="en" stampTemplate={config.lowStampTemplate} />
           ) : (
             <AdminDashboardView
               section={adminSection}
@@ -834,6 +944,45 @@ function PortalApp() {
           )
         ) : null}
       </main>
+
+      {/* Leave / Continue Confirmation Modal for Unsaved Stamp Form */}
+      {leavePrompt && (
+        <div
+          className="no-print fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white border-2 border-[#1a7a3a] rounded-md max-w-md w-full p-5 shadow-xl space-y-4">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="w-6 h-6 text-amber-600 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <h2 className="text-base font-extrabold text-neutral-900">
+                  {leavePrompt.title}
+                </h2>
+                <p className="text-xs text-neutral-700 leading-relaxed">
+                  {leavePrompt.message}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-neutral-200">
+              <button
+                type="button"
+                onClick={() => setLeavePrompt(null)}
+                className="px-4 py-2 text-xs font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] cursor-pointer"
+              >
+                Continue Filling
+              </button>
+              <button
+                type="button"
+                onClick={() => leavePrompt.onConfirmLeave()}
+                className="px-4 py-2 text-xs font-bold text-red-700 bg-red-50 border border-red-300 rounded hover:bg-red-100 cursor-pointer"
+              >
+                Leave Page
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Footer matching Hh.html (#6e6e6e) */}
       <footer className="no-print bg-[#6e6e6e] text-white py-6 px-4 sm:px-6 mt-auto">

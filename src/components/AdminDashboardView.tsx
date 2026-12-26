@@ -44,7 +44,9 @@ import {
 } from '../types';
 import { AdminAmountQrManager } from './AdminAmountQrManager';
 import { AdminHighValueChallansTab } from './AdminHighValueChallansTab';
+import { AdminTemplateEditorView } from './AdminTemplateEditorView';
 import { ChallanSlipDocument } from './ChallanSlipDocument';
+import { LoadMoreBar } from './LoadMoreBar';
 import { StampDocument } from './StampDocument';
 
 export type AdminSection =
@@ -54,7 +56,8 @@ export type AdminSection =
   | 'stamps'
   | 'email'
   | 'settings'
-  | 'rates';
+  | 'rates'
+  | 'templates';
 
 interface AdminDashboardViewProps {
   section: AdminSection;
@@ -132,6 +135,20 @@ export function AdminDashboardView({
   const [stampCnicSearch, setStampCnicSearch] = useState('');
   const [stampFrom, setStampFrom] = useState('');
   const [stampTo, setStampTo] = useState('');
+  const [emailLogSearch, setEmailLogSearch] = useState('');
+  const [emailLogStatus, setEmailLogStatus] = useState<'all' | 'sent' | 'failed'>('all');
+
+  const [overviewCounts, setOverviewCounts] = useState<{
+    pendingChallans: number;
+    pendingVendors: number;
+    activeVendors: number;
+    totalStamps: number;
+  } | null>(null);
+  const [challanPage, setChallanPage] = useState({ total: 0, hasMore: false, nextOffset: 0, loadingMore: false });
+  const [vendorPage, setVendorPage] = useState({ total: 0, hasMore: false, nextOffset: 0, loadingMore: false });
+  const [stampPage, setStampPage] = useState({ total: 0, hasMore: false, nextOffset: 0, loadingMore: false });
+  const [emailLogPage, setEmailLogPage] = useState({ total: 0, hasMore: false, nextOffset: 0, loadingMore: false });
+  const [overviewReady, setOverviewReady] = useState(false);
 
   // Vendor stock adjustment & KYC review state
   const [editingVendor, setEditingVendor] = useState<VendorProfile | null>(null);
@@ -292,13 +309,129 @@ export function AdminDashboardView({
       const res = await apiFetch<{
         senders: EmailSender[];
         logs: EmailLogEntry[];
+        logsTotal?: number;
+        logsHasMore?: boolean;
+        logsNextOffset?: number;
         requireStampEmailOtp: boolean;
       }>('/api/admin/email-senders');
       setEmailSenders(res.senders);
       setEmailLogs(res.logs);
+      setEmailLogPage({
+        total: res.logsTotal ?? res.logs.length,
+        hasMore: Boolean(res.logsHasMore),
+        nextOffset: res.logsNextOffset ?? res.logs.length,
+        loadingMore: false,
+      });
       setRequireStampOtp(res.requireStampEmailOtp);
     } catch (err) {
       console.error(err);
+    }
+  };
+
+  const fetchChallansPage = async (append = false) => {
+    const offset = append ? challanPage.nextOffset : 0;
+    if (append) setChallanPage((p) => ({ ...p, loadingMore: true }));
+    try {
+      const qs = new URLSearchParams({ limit: '25', offset: String(offset) });
+      if (challanFilter !== 'all') qs.set('status', challanFilter);
+      if (challanSearch.trim()) qs.set('q', challanSearch.trim());
+      if (challanFrom) qs.set('from', challanFrom);
+      if (challanTo) qs.set('to', challanTo);
+      const res = await apiFetch<{
+        challans: ChallanRequest[];
+        total: number;
+        hasMore: boolean;
+        nextOffset: number;
+      }>(`/api/admin/challans?${qs.toString()}`);
+      setChallans((prev) => (append ? [...prev, ...res.challans] : res.challans));
+      setChallanPage({
+        total: res.total,
+        hasMore: res.hasMore,
+        nextOffset: res.nextOffset,
+        loadingMore: false,
+      });
+    } catch (err) {
+      console.error(err);
+      setChallanPage((p) => ({ ...p, loadingMore: false }));
+    }
+  };
+
+  const fetchVendorsPage = async (append = false) => {
+    const offset = append ? vendorPage.nextOffset : 0;
+    if (append) setVendorPage((p) => ({ ...p, loadingMore: true }));
+    try {
+      const qs = new URLSearchParams({ limit: '25', offset: String(offset) });
+      if (vendorSearch.trim()) qs.set('q', vendorSearch.trim());
+      const res = await apiFetch<{
+        vendors: VendorProfile[];
+        total: number;
+        hasMore: boolean;
+        nextOffset: number;
+      }>(`/api/admin/vendors?${qs.toString()}`);
+      setVendors((prev) => (append ? [...prev, ...res.vendors] : res.vendors));
+      setVendorPage({
+        total: res.total,
+        hasMore: res.hasMore,
+        nextOffset: res.nextOffset,
+        loadingMore: false,
+      });
+    } catch (err) {
+      console.error(err);
+      setVendorPage((p) => ({ ...p, loadingMore: false }));
+    }
+  };
+
+  const fetchStampsPage = async (append = false) => {
+    const offset = append ? stampPage.nextOffset : 0;
+    if (append) setStampPage((p) => ({ ...p, loadingMore: true }));
+    try {
+      const qs = new URLSearchParams({ limit: '25', offset: String(offset) });
+      if (stampCnicSearch.trim()) qs.set('cnic', stampCnicSearch.trim());
+      if (stampSearch.trim()) qs.set('q', stampSearch.trim());
+      if (stampFrom) qs.set('from', stampFrom);
+      if (stampTo) qs.set('to', stampTo);
+      const res = await apiFetch<{
+        stamps: StampRecord[];
+        total: number;
+        hasMore: boolean;
+        nextOffset: number;
+      }>(`/api/admin/stamps?${qs.toString()}`);
+      setStamps((prev) => (append ? [...prev, ...res.stamps] : res.stamps));
+      setStampPage({
+        total: res.total,
+        hasMore: res.hasMore,
+        nextOffset: res.nextOffset,
+        loadingMore: false,
+      });
+    } catch (err) {
+      console.error(err);
+      setStampPage((p) => ({ ...p, loadingMore: false }));
+    }
+  };
+
+  const fetchEmailLogsPage = async (append = false) => {
+    const offset = append ? emailLogPage.nextOffset : 0;
+    if (append) setEmailLogPage((p) => ({ ...p, loadingMore: true }));
+    try {
+      const qs = new URLSearchParams({ limit: '25', offset: String(offset) });
+      if (emailLogStatus !== 'all') qs.set('status', emailLogStatus);
+      if (emailLogSearch.trim()) qs.set('q', emailLogSearch.trim());
+      const res = await apiFetch<{
+        logs: EmailLogEntry[];
+        total: number;
+        hasMore: boolean;
+        nextOffset: number;
+      }>(`/api/admin/email-logs?${qs.toString()}`);
+      setEmailLogs((prev) => (append ? [...prev, ...res.logs] : res.logs));
+      setEmailLogPage({
+        total: res.total,
+        hasMore: res.hasMore,
+        nextOffset: res.nextOffset,
+        loadingMore: false,
+      });
+    } catch (err) {
+      console.error(err);
+      setEmailLogPage((p) => ({ ...p, loadingMore: false }));
     }
   };
 
@@ -310,13 +443,40 @@ export function AdminDashboardView({
         vendors: VendorProfile[];
         stamps: StampRecord[];
         config?: PortalConfig;
+        counts?: {
+          pendingChallans: number;
+          pendingVendors: number;
+          activeVendors: number;
+          totalStamps: number;
+          totalChallans: number;
+          totalVendors: number;
+        };
+        pagination?: {
+          challans: { total: number; hasMore: boolean; nextOffset: number };
+          vendors: { total: number; hasMore: boolean; nextOffset: number };
+          stamps: { total: number; hasMore: boolean; nextOffset: number };
+        };
       }>('/api/admin/overview');
       setChallans(res.challans);
       setVendors(res.vendors);
       setStamps(res.stamps);
+      if (res.counts) {
+        setOverviewCounts({
+          pendingChallans: res.counts.pendingChallans,
+          pendingVendors: res.counts.pendingVendors,
+          activeVendors: res.counts.activeVendors,
+          totalStamps: res.counts.totalStamps,
+        });
+      }
+      if (res.pagination) {
+        setChallanPage({ ...res.pagination.challans, loadingMore: false });
+        setVendorPage({ ...res.pagination.vendors, loadingMore: false });
+        setStampPage({ ...res.pagination.stamps, loadingMore: false });
+      }
       if (res.config) {
         onConfigUpdated(res.config);
       }
+      setOverviewReady(true);
     } catch (err) {
       console.error(err);
     } finally {
@@ -329,6 +489,42 @@ export function AdminDashboardView({
     void loadEmailPool();
     void loadRateStatus();
   }, []);
+
+  useEffect(() => {
+    if (!overviewReady) return;
+    const id = window.setTimeout(() => {
+      void fetchChallansPage(false);
+    }, challanSearch.trim() ? 250 : 0);
+    return () => window.clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [challanFilter, challanSearch, challanFrom, challanTo]);
+
+  useEffect(() => {
+    if (!overviewReady) return;
+    const id = window.setTimeout(() => {
+      void fetchVendorsPage(false);
+    }, vendorSearch.trim() ? 250 : 0);
+    return () => window.clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vendorSearch]);
+
+  useEffect(() => {
+    if (!overviewReady) return;
+    const id = window.setTimeout(() => {
+      void fetchStampsPage(false);
+    }, stampSearch.trim() || stampCnicSearch.trim() ? 250 : 0);
+    return () => window.clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stampSearch, stampCnicSearch, stampFrom, stampTo]);
+
+  useEffect(() => {
+    if (!overviewReady) return;
+    const id = window.setTimeout(() => {
+      void fetchEmailLogsPage(false);
+    }, emailLogSearch.trim() ? 250 : 0);
+    return () => window.clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [emailLogSearch, emailLogStatus]);
 
   const handleAddEmailSender = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -865,65 +1061,21 @@ export function AdminDashboardView({
             {t.printPdfBtn}
           </button>
         </div>
-        <StampDocument stamp={previewStamp} />
+        <StampDocument stamp={previewStamp} template={config.lowStampTemplate} />
       </div>
     );
   }
 
   const todayPkt = getPktDateIso(new Date());
-  const filteredChallans = challans.filter((c) => {
-    if (challanFilter !== 'all' && c.status !== challanFilter) return false;
-    const pktDay = getPktDateIso(c.createdAt);
-    if (challanFrom && pktDay < challanFrom) return false;
-    if (challanTo && pktDay > challanTo) return false;
-    if (challanSearch.trim()) {
-      const q = challanSearch.trim().toLowerCase();
-      return (
-        c.id.toLowerCase().includes(q) ||
-        c.vendorName.toLowerCase().includes(q) ||
-        c.vendorCode.toLowerCase().includes(q) ||
-        c.vendorCnic.toLowerCase().includes(q) ||
-        c.transactionId.toLowerCase().includes(q)
-      );
-    }
-    return true;
-  });
+  const filteredChallans = challans;
+  const filteredAdminStamps = stamps;
 
-  const filteredAdminStamps = stamps.filter((s) => {
-    const pktDay = getPktDateIso(s.createdAt);
-    if (stampFrom && pktDay < stampFrom) return false;
-    if (stampTo && pktDay > stampTo) return false;
-    if (stampCnicSearch.trim()) {
-      const cleanQ = stampCnicSearch.replace(/\D/g, '');
-      const cleanCnic = s.applicantCnic.replace(/\D/g, '');
-      if (
-        cleanQ &&
-        !cleanCnic.includes(cleanQ) &&
-        !s.applicantCnic.toLowerCase().includes(stampCnicSearch.trim().toLowerCase())
-      ) {
-        return false;
-      }
-    }
-    if (stampSearch.trim()) {
-      const q = stampSearch.trim().toLowerCase();
-      const serialPadded = String(s.serialNo || 0).padStart(4, '0');
-      const serialNumeric = String(s.serialNo || 0);
-      return (
-        s.id.toLowerCase().includes(q) ||
-        q === serialPadded ||
-        q === serialNumeric ||
-        q === `#${serialPadded}` ||
-        s.applicantName.toLowerCase().includes(q) ||
-        s.vendorInformation.toLowerCase().includes(q)
-      );
-    }
-    return true;
-  });
-
-  const pendingCount = challans.filter((c) => c.status === 'pending').length;
+  const pendingCount = overviewCounts?.pendingChallans ?? challans.filter((c) => c.status === 'pending').length;
   const pendingVendorApps = vendors.filter((v) => v.status === 'pending');
   const rejectedVendorApps = vendors.filter((v) => v.status === 'rejected');
-  const activeVendorsCount = vendors.filter((v) => v.status === 'active').length;
+  const activeVendorsCount = overviewCounts?.activeVendors ?? vendors.filter((v) => v.status === 'active').length;
+  const totalStampsCount = overviewCounts?.totalStamps ?? stamps.length;
+  const pendingVendorsCount = overviewCounts?.pendingVendors ?? pendingVendorApps.length;
 
   return (
     <div className="space-y-6">
@@ -1332,7 +1484,7 @@ export function AdminDashboardView({
         <div className="bg-white border border-[#ddd] rounded p-4">
           <p className="text-xs text-neutral-500">Pending ID Applications</p>
           <p className="text-2xl font-bold font-mono tabular-nums text-amber-700 mt-1">
-            {pendingVendorApps.length}
+            {pendingVendorsCount}
           </p>
         </div>
         <div className="bg-white border border-neutral-200 rounded p-4">
@@ -1344,13 +1496,20 @@ export function AdminDashboardView({
         <div className="bg-white border border-neutral-200 rounded p-4">
           <p className="text-xs text-neutral-500">Total E-Stamps Issued</p>
           <p className="text-2xl font-bold font-mono tabular-nums text-[#1a7a3a] mt-1">
-            {stamps.length}
+            {totalStampsCount}
           </p>
         </div>
       </div>
 
       {/* Section 1b: High-Value Stamp Challans (500+) */}
-      {section === 'hv-challans' && <AdminHighValueChallansTab />}
+      {section === 'hv-challans' && (
+        <AdminHighValueChallansTab stampTemplate={config.highStampTemplate} />
+      )}
+
+      {/* Section 1c: E-Stamp Template Editor (Low & High Value) */}
+      {section === 'templates' && (
+        <AdminTemplateEditorView config={config} onConfigUpdated={onConfigUpdated} />
+      )}
 
       {/* Section 1: Challan Approvals */}
       {section === 'challans' && (
@@ -1705,6 +1864,14 @@ export function AdminDashboardView({
                   )}
                 </tbody>
               </table>
+              <LoadMoreBar
+                shown={filteredChallans.length}
+                total={challanPage.total}
+                hasMore={challanPage.hasMore}
+                loadingMore={challanPage.loadingMore}
+                onLoadMore={() => void fetchChallansPage(true)}
+                label="challans"
+              />
             </div>
           )}
         </div>
@@ -2201,6 +2368,14 @@ export function AdminDashboardView({
                   )}
                 </tbody>
               </table>
+              <LoadMoreBar
+                shown={vendors.length}
+                total={vendorPage.total}
+                hasMore={vendorPage.hasMore}
+                loadingMore={vendorPage.loadingMore}
+                onLoadMore={() => void fetchVendorsPage(true)}
+                label="vendors"
+              />
             </div>
           </div>
         </div>
@@ -2211,7 +2386,7 @@ export function AdminDashboardView({
         <div className="bg-white border border-neutral-200 rounded-md overflow-hidden">
           <div className="px-5 py-4 border-b border-neutral-200 flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-base font-bold text-neutral-900">
-              All Issued E-Stamps ({filteredAdminStamps.length})
+              All Issued E-Stamps ({stampPage.total || filteredAdminStamps.length})
             </h2>
             <div className="flex items-center gap-2">
               <button
@@ -2353,6 +2528,14 @@ export function AdminDashboardView({
                 )}
               </tbody>
             </table>
+            <LoadMoreBar
+              shown={filteredAdminStamps.length}
+              total={stampPage.total}
+              hasMore={stampPage.hasMore}
+              loadingMore={stampPage.loadingMore}
+              onLoadMore={() => void fetchStampsPage(true)}
+              label="stamps"
+            />
           </div>
         </div>
       )}
@@ -2654,10 +2837,31 @@ export function AdminDashboardView({
 
           {/* Email Delivery Logs */}
           <div className="bg-white border border-neutral-200 rounded overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-neutral-200">
+            <div className="px-5 py-3.5 border-b border-neutral-200 flex flex-wrap items-center justify-between gap-2.5">
               <h3 className="text-sm font-bold text-neutral-900">
-                Recent Automated Email Delivery Logs ({emailLogs.length})
+                Recent Automated Email Delivery Logs ({emailLogPage.total || emailLogs.length})
               </h3>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={emailLogSearch}
+                    onChange={(e) => setEmailLogSearch(e.target.value)}
+                    placeholder="Search email, subject, type..."
+                    className="pl-8 pr-2.5 py-1 text-xs bg-white border border-neutral-300 rounded focus:outline-none focus:border-[#1a7a3a]"
+                  />
+                </div>
+                <select
+                  value={emailLogStatus}
+                  onChange={(e) => setEmailLogStatus(e.target.value as 'all' | 'sent' | 'failed')}
+                  className="px-2 py-1 text-xs bg-white border border-neutral-300 rounded"
+                >
+                  <option value="all">All Status</option>
+                  <option value="sent">Sent</option>
+                  <option value="failed">Failed</option>
+                </select>
+              </div>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-xs">
@@ -2702,6 +2906,14 @@ export function AdminDashboardView({
                   )}
                 </tbody>
               </table>
+              <LoadMoreBar
+                shown={emailLogs.length}
+                total={emailLogPage.total}
+                hasMore={emailLogPage.hasMore}
+                loadingMore={emailLogPage.loadingMore}
+                onLoadMore={() => void fetchEmailLogsPage(true)}
+                label="email logs"
+              />
             </div>
           </div>
         </div>

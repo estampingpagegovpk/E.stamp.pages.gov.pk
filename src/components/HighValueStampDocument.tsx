@@ -1,11 +1,16 @@
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { HighValueChallan } from '../types';
-import { getStampVerificationUrl, STAMP_URDU_NOTE } from '../utils/stampPdf';
+import {
+  DEFAULT_HIGH_STAMP_TEMPLATE,
+  HighValueChallan,
+  StampTemplateConfig,
+} from '../types';
+import { getStampVerificationUrl } from '../utils/stampPdf';
 
 interface HighValueStampDocumentProps {
   challan: HighValueChallan;
   pageCount?: number;
+  template?: StampTemplateConfig;
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -37,8 +42,8 @@ export function formatHvValidityDate(isoOrDisplay?: string, addDays = 7): string
 }
 
 function PrivateIdSeal({ className = '', muted = false }: { className?: string; muted?: boolean }) {
-  const stroke = muted ? '#d6d6d6' : '#111111';
-  const accent = muted ? '#e2e2e2' : '#2a2a2a';
+  const stroke = muted ? '#9e9e9e' : '#111111';
+  const accent = muted ? '#b8b8b8' : '#2a2a2a';
   return (
     <svg
       viewBox="0 0 180 180"
@@ -46,20 +51,16 @@ function PrivateIdSeal({ className = '', muted = false }: { className?: string; 
       aria-label={muted ? undefined : 'Private Vendor ID Seal'}
       aria-hidden={muted ? true : undefined}
     >
-      {/* Outer decorative double rings */}
       <circle cx="90" cy="90" r="82" fill="none" stroke={stroke} strokeWidth="2.4" />
       <circle cx="90" cy="90" r="74" fill="none" stroke={accent} strokeWidth="1.2" strokeDasharray="3 3" />
       <circle cx="90" cy="90" r="64" fill="none" stroke={stroke} strokeWidth="1.8" />
-      {/* Inner subtle horizontal bands inspired by formal stamp seal rhythm */}
       <path d="M36 96 Q62 84 90 96 T144 96" fill="none" stroke={stroke} strokeWidth="2.2" />
       <path d="M40 107 Q65 95 90 107 T140 107" fill="none" stroke={accent} strokeWidth="1.6" />
       <path d="M48 118 Q69 109 90 118 T132 118" fill="none" stroke={accent} strokeWidth="1.2" />
-      {/* Top star diamond mark */}
       <polygon
         points="90,34 94,45 106,45 96,52 100,63 90,56 80,63 84,52 74,45 86,45"
         fill={stroke}
       />
-      {/* Monogram */}
       <text
         x="90"
         y="83"
@@ -84,13 +85,20 @@ function PrivateIdSeal({ className = '', muted = false }: { className?: string; 
       >
         PRIVATE ID
       </text>
-      {/* Subtle bottom ribbon ticks */}
       <path d="M58 152 L90 162 L122 152" fill="none" stroke={stroke} strokeWidth="1.6" />
     </svg>
   );
 }
 
-export function HighValueStampDocument({ challan, pageCount = 1 }: HighValueStampDocumentProps) {
+export function HighValueStampDocument({
+  challan,
+  pageCount = 1,
+  template,
+}: HighValueStampDocumentProps) {
+  const tpl: StampTemplateConfig = {
+    ...DEFAULT_HIGH_STAMP_TEMPLATE,
+    ...(template || {}),
+  };
   const [qrDataUrl, setQrDataUrl] = useState('');
   const stampId = challan.stampId || challan.id;
   const verificationUrl = getStampVerificationUrl(stampId);
@@ -127,6 +135,33 @@ export function HighValueStampDocument({ challan, pageCount = 1 }: HighValueStam
     ['Reason', `in the favour of ${challan.secondParty.name} [${challan.secondParty.cnic}]`],
   ];
 
+  const qrPos = tpl.qrPosition || 'bottom-right';
+  const qrIsTop = qrPos === 'top-right' || qrPos === 'top-left';
+  const qrIsLeft = qrPos === 'top-left' || qrPos === 'bottom-left';
+  const wmImage = tpl.watermarkImage || tpl.logoImage;
+  const wmOpacity = Math.max(0, Math.min(1, (tpl.watermarkOpacity ?? 18) / 100));
+
+  const qrWidget = (
+    <div className="flex flex-col items-center shrink-0">
+      {qrDataUrl ? (
+        <img
+          src={qrDataUrl}
+          alt={`Verification QR for ${stampId}`}
+          className="w-[82px] h-[82px] print:w-[22mm] print:h-[22mm] object-contain"
+        />
+      ) : (
+        <div className="w-[82px] h-[82px] border border-neutral-300 flex items-center justify-center text-[9px] text-neutral-400">
+          QR
+        </div>
+      )}
+      {tpl.qrCaption && (
+        <span className="text-[9px] print:text-[7pt] text-neutral-700 mt-1 text-center whitespace-nowrap">
+          {tpl.qrCaption}
+        </span>
+      )}
+    </div>
+  );
+
   const pageIndices = Array.from({ length: totalPages }, (_, i) => i + 1);
 
   return (
@@ -141,21 +176,38 @@ export function HighValueStampDocument({ challan, pageCount = 1 }: HighValueStam
             }`}
           >
             {isFirstPage ? (
-              <div>
+              <div className="relative z-10">
                 {/* Centered Header */}
-                <div className="text-center mb-5">
+                <div className="relative text-center mb-5 min-h-[38px]">
                   <h1 className="text-[22px] print:text-[18pt] font-extrabold tracking-[0.03em] leading-[1.18] text-black">
-                    E-STAMP
+                    {tpl.heading || 'E-STAMP'}
                   </h1>
-                  <p className="text-[16px] print:text-[13pt] font-extrabold tracking-[0.02em] leading-[1.2] text-black mt-0.5">
-                    (PRIVATE VENDOR ID)
-                  </p>
+                  {tpl.subHeading && (
+                    <p className="text-[16px] print:text-[13pt] font-extrabold tracking-[0.02em] leading-[1.2] text-black mt-0.5">
+                      {tpl.subHeading}
+                    </p>
+                  )}
+                  {qrIsTop && (
+                    <div
+                      className={`absolute top-0 ${qrIsLeft ? 'left-0' : 'right-0'}`}
+                    >
+                      {qrWidget}
+                    </div>
+                  )}
                 </div>
 
-                {/* Seal Left + Stacked Stamp Summary Right */}
+                {/* Logo / Seal Left + Stacked Stamp Summary Right */}
                 <div className="flex items-start gap-8 sm:gap-12 mb-5">
                   <div className="w-[122px] h-[122px] print:w-[32mm] print:h-[32mm] shrink-0 flex items-center justify-center">
-                    <PrivateIdSeal className="w-full h-full" />
+                    {tpl.logoImage ? (
+                      <img
+                        src={tpl.logoImage}
+                        alt="Custom Stamp Logo"
+                        className="w-full h-full object-contain"
+                      />
+                    ) : (
+                      <PrivateIdSeal className="w-full h-full" />
+                    )}
                   </div>
 
                   <div className="pt-2 space-y-2 text-[12px] print:text-[9.8pt] leading-[1.35] text-black font-normal">
@@ -181,65 +233,89 @@ export function HighValueStampDocument({ challan, pageCount = 1 }: HighValueStam
                 </div>
 
                 {/* Bordered White Urdu Note Box */}
-                <div className="mt-5 border-[1.4px] border-black bg-white px-4 py-3 text-right">
+                <div className="mt-5 border-[1.4px] border-black bg-white/95 px-4 py-3 text-right">
                   <p
                     dir="rtl"
                     lang="ur"
                     className="font-urdu text-[11.5px] print:text-[9.5pt] leading-[1.9] text-black"
                   >
-                    {STAMP_URDU_NOTE}
+                    {tpl.urduNote || DEFAULT_HIGH_STAMP_TEMPLATE.urduNote}
                   </p>
                 </div>
 
                 {/* Divider Line with Centered Label */}
-                <div className="mt-6 flex items-center gap-3">
-                  <div className="flex-1 h-[1px] bg-neutral-400" />
-                  <span className="text-[8.5px] print:text-[7pt] font-semibold text-neutral-700 whitespace-nowrap tracking-wide">
-                    Please Write Below This Line
-                  </span>
-                  <div className="flex-1 h-[1px] bg-neutral-400" />
-                </div>
+                {tpl.dividerText !== '' && (
+                  <div className="mt-6 flex items-center gap-3">
+                    <div className="flex-1 h-[1px] bg-neutral-400" />
+                    <span className="text-[8.5px] print:text-[7pt] font-semibold text-neutral-700 whitespace-nowrap tracking-wide">
+                      {tpl.dividerText}
+                    </span>
+                    <div className="flex-1 h-[1px] bg-neutral-400" />
+                  </div>
+                )}
               </div>
             ) : (
-              <div className="h-4" />
+              <div className="relative z-10 h-4">
+                {qrIsTop && (
+                  <div
+                    className={`absolute top-0 ${qrIsLeft ? 'left-0' : 'right-0'}`}
+                  >
+                    {qrWidget}
+                  </div>
+                )}
+              </div>
             )}
 
-            {/* Lower Blank Writing Area with Faint Centered Watermark + Bottom-Right QR + Bottom-Center Page Number */}
+            {/* Lower Blank Writing Area with Customizable Watermark + Page Number + QR */}
             <div
               className={`relative flex-1 ${
                 isFirstPage ? 'min-h-[400px] print:min-h-[115mm]' : 'min-h-[880px] print:min-h-[250mm]'
               } flex items-center justify-center`}
             >
-              <PrivateIdSeal
-                muted
-                className={`${
-                  isFirstPage
-                    ? 'w-[330px] h-[330px] print:w-[106mm] print:h-[106mm]'
-                    : 'w-[400px] h-[400px] print:w-[128mm] print:h-[128mm]'
-                } opacity-55 pointer-events-none select-none`}
-              />
+              {tpl.showWatermark && (
+                <div
+                  className="pointer-events-none select-none flex items-center justify-center"
+                  style={{ opacity: wmOpacity }}
+                >
+                  {wmImage ? (
+                    <img
+                      src={wmImage}
+                      alt=""
+                      aria-hidden="true"
+                      className={`${
+                        isFirstPage
+                          ? 'w-[330px] h-[330px] print:w-[106mm] print:h-[106mm]'
+                          : 'w-[400px] h-[400px] print:w-[128mm] print:h-[128mm]'
+                      } object-contain`}
+                    />
+                  ) : (
+                    <PrivateIdSeal
+                      muted
+                      className={
+                        isFirstPage
+                          ? 'w-[330px] h-[330px] print:w-[106mm] print:h-[106mm]'
+                          : 'w-[400px] h-[400px] print:w-[128mm] print:h-[128mm]'
+                      }
+                    />
+                  )}
+                </div>
+              )}
 
               {/* Bottom-Center Page Number */}
-              <div className="absolute bottom-1 left-1/2 -translate-x-1/2 text-center">
-                <span className="text-[10.5px] print:text-[8.5pt] font-semibold text-neutral-700 tabular-nums whitespace-nowrap">
-                  Page {pageNum} of {totalPages}
-                </span>
-              </div>
+              {tpl.showPageNumbers && (
+                <div className="absolute bottom-1 left-1/2 -translate-x-1/2 text-center">
+                  <span className="text-[10.5px] print:text-[8.5pt] font-semibold text-neutral-700 tabular-nums whitespace-nowrap">
+                    Page {pageNum} of {totalPages}
+                  </span>
+                </div>
+              )}
 
-              {/* Bottom-Right QR Code */}
-              <div className="absolute bottom-0 right-0 flex flex-col items-center">
-                {qrDataUrl ? (
-                  <img
-                    src={qrDataUrl}
-                    alt={`Verification QR for ${stampId}`}
-                    className="w-[82px] h-[82px] print:w-[22mm] print:h-[22mm] object-contain"
-                  />
-                ) : (
-                  <div className="w-[82px] h-[82px] border border-neutral-300 flex items-center justify-center text-[9px] text-neutral-400">
-                    QR
-                  </div>
-                )}
-              </div>
+              {/* Bottom QR Code */}
+              {!qrIsTop && (
+                <div className={`absolute bottom-0 ${qrIsLeft ? 'left-0' : 'right-0'}`}>
+                  {qrWidget}
+                </div>
+              )}
             </div>
           </div>
         );

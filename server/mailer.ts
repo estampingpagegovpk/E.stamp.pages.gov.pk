@@ -134,10 +134,12 @@ export async function listSafeSenders(db: DbExecutor): Promise<SafeEmailSender[]
   }));
 }
 
-export async function listEmailLogs(db: DbExecutor, limit = 60): Promise<SafeEmailLog[]> {
+export async function listEmailLogs(db: DbExecutor, limit = 25, offset = 0): Promise<SafeEmailLog[]> {
+  const safeLimit = Math.max(1, Math.min(100, Math.floor(limit) || 25));
+  const safeOffset = Math.max(0, Math.floor(offset) || 0);
   const rows = await db.queryAll<Record<string, unknown>>(
-    'SELECT * FROM email_logs ORDER BY created_at DESC LIMIT ?',
-    [limit],
+    'SELECT * FROM email_logs ORDER BY created_at DESC LIMIT ? OFFSET ?',
+    [safeLimit, safeOffset],
   );
   return rows.map((r) => ({
     id: String(r.id),
@@ -149,6 +151,53 @@ export async function listEmailLogs(db: DbExecutor, limit = 60): Promise<SafeEma
     errorMessage: String(r.error_message || ''),
     createdAt: String(r.created_at),
   }));
+}
+
+export async function listEmailLogsPaged(
+  db: DbExecutor,
+  opts: { limit?: number; offset?: number; q?: string; status?: string } = {},
+): Promise<{ logs: SafeEmailLog[]; total: number; hasMore: boolean; nextOffset: number }> {
+  const safeLimit = Math.max(1, Math.min(100, Math.floor(opts.limit ?? 25) || 25));
+  const safeOffset = Math.max(0, Math.floor(opts.offset ?? 0) || 0);
+  const where: string[] = [];
+  const params: unknown[] = [];
+
+  const status = String(opts.status || '').trim().toLowerCase();
+  if (status === 'sent' || status === 'failed') {
+    where.push('status = ?');
+    params.push(status);
+  }
+  const q = String(opts.q || '').trim().toLowerCase();
+  if (q) {
+    const like = `%${q}%`;
+    where.push(
+      '(LOWER(to_email) LIKE ? OR LOWER(from_email) LIKE ? OR LOWER(subject) LIKE ? OR LOWER(template_type) LIKE ?)',
+    );
+    params.push(like, like, like, like);
+  }
+
+  const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+  const countRow = await db.queryOne<{ cnt: number | string }>(
+    `SELECT COUNT(*) AS cnt FROM email_logs ${whereSql}`,
+    params,
+  );
+  const total = Number(countRow?.cnt) || 0;
+  const rows = await db.queryAll<Record<string, unknown>>(
+    `SELECT * FROM email_logs ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+    [...params, safeLimit, safeOffset],
+  );
+  const logs: SafeEmailLog[] = rows.map((r) => ({
+    id: String(r.id),
+    templateType: String(r.template_type),
+    toEmail: String(r.to_email),
+    fromEmail: String(r.from_email),
+    subject: String(r.subject),
+    status: String(r.status) === 'sent' ? 'sent' : 'failed',
+    errorMessage: String(r.error_message || ''),
+    createdAt: String(r.created_at),
+  }));
+  const nextOffset = safeOffset + logs.length;
+  return { logs, total, hasMore: nextOffset < total, nextOffset };
 }
 
 export async function countActiveEmailSenders(db: DbExecutor): Promise<number> {

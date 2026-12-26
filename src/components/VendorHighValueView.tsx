@@ -24,20 +24,25 @@ import { apiFetch } from '../api';
 import {
   formatCnicInput,
   HIGH_VALUE_DENOMINATIONS,
+  HIGH_VALUE_SERVICE_FEE,
   HighValueAgent,
   HighValueChallan,
   HighValueParty,
   PURPOSE_OPTIONS,
   SlipExtractedDetails,
+  StampTemplateConfig,
   VendorProfile,
 } from '../types';
 import { extractSlipDetailsWithOcr } from '../utils/parseSlipOcr';
 import { downloadHighValueStampPdf } from '../utils/highValueStampPdf';
 import { HighValueChallanDocument } from './HighValueChallanDocument';
 import { HighValueStampDocument } from './HighValueStampDocument';
+import { LoadMoreBar } from './LoadMoreBar';
 
 interface VendorHighValueViewProps {
   vendor: VendorProfile;
+  stampTemplate?: StampTemplateConfig;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 type HvSubTab = 'create' | 'list' | 'search';
@@ -492,7 +497,11 @@ function PartyFormCard({
   );
 }
 
-export function VendorHighValueView({ vendor }: VendorHighValueViewProps) {
+export function VendorHighValueView({
+  vendor,
+  stampTemplate,
+  onDirtyChange,
+}: VendorHighValueViewProps) {
   const [subTab, setSubTab] = useState<HvSubTab>('create');
 
   // Create form state
@@ -546,21 +555,74 @@ export function VendorHighValueView({ vendor }: VendorHighValueViewProps) {
   const [lookupResult, setLookupResult] = useState<HighValueChallan | null>(null);
   const [issuingBusy, setIssuingBusy] = useState(false);
 
-  const loadChallans = async () => {
-    setLoadingList(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [totalChallans, setTotalChallans] = useState(0);
+  const [hasMoreChallans, setHasMoreChallans] = useState(false);
+  const [nextOffsetChallans, setNextOffsetChallans] = useState(0);
+  const [listFilterStatus, setListFilterStatus] = useState<string>('all');
+  const [listSearch, setListSearch] = useState('');
+
+  const isCreateDirty =
+    subTab === 'create' &&
+    !activeChallan &&
+    !stampPreview &&
+    Boolean(
+      district.trim() ||
+        tehsil.trim() ||
+        customPurpose.trim() ||
+        contractAmount.trim() ||
+        propertyAddress.trim() ||
+        firstParty.name.trim() ||
+        firstParty.cnic.trim() ||
+        firstParty.email.trim() ||
+        secondParty.name.trim() ||
+        secondParty.cnic.trim() ||
+        secondParty.email.trim() ||
+        agent.name.trim(),
+    );
+
+  useEffect(() => {
+    onDirtyChange?.(isCreateDirty);
+    return () => onDirtyChange?.(false);
+  }, [isCreateDirty, onDirtyChange]);
+
+  const loadChallans = async (append = false) => {
+    const offset = append ? nextOffsetChallans : 0;
+    if (append) {
+      setLoadingMore(true);
+    } else {
+      setLoadingList(true);
+    }
     try {
-      const res = await apiFetch<{ challans: HighValueChallan[] }>('/api/vendor/high-value/challans');
-      setChallans(res.challans);
+      const qs = new URLSearchParams({ limit: '25', offset: String(offset) });
+      if (listFilterStatus !== 'all') qs.set('status', listFilterStatus);
+      if (listSearch.trim()) qs.set('q', listSearch.trim());
+      const res = await apiFetch<{
+        challans: HighValueChallan[];
+        total?: number;
+        hasMore?: boolean;
+        nextOffset?: number;
+      }>(`/api/vendor/high-value/challans?${qs.toString()}`);
+      setChallans((prev) => (append ? [...prev, ...res.challans] : res.challans));
+      setTotalChallans(res.total ?? (append ? challans.length + res.challans.length : res.challans.length));
+      setHasMoreChallans(Boolean(res.hasMore));
+      setNextOffsetChallans(res.nextOffset ?? offset + res.challans.length);
     } catch {
       // handled gracefully
     } finally {
       setLoadingList(false);
+      setLoadingMore(false);
     }
   };
 
   useEffect(() => {
-    void loadChallans();
-  }, []);
+    const delay = listSearch.trim() ? 250 : 0;
+    const id = window.setTimeout(() => {
+      void loadChallans(false);
+    }, delay);
+    return () => window.clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listFilterStatus, listSearch]);
 
   const resetSlipState = () => {
     setSlipImage('');
@@ -876,7 +938,7 @@ export function VendorHighValueView({ vendor }: VendorHighValueViewProps) {
   const handleDownloadStampPdf = async (ch: HighValueChallan) => {
     setDownloadingPdf(true);
     try {
-      await downloadHighValueStampPdf(ch, stampPageCount);
+      await downloadHighValueStampPdf(ch, stampPageCount, stampTemplate);
     } finally {
       setDownloadingPdf(false);
     }
@@ -939,7 +1001,11 @@ export function VendorHighValueView({ vendor }: VendorHighValueViewProps) {
           </div>
         </div>
 
-        <HighValueStampDocument challan={stampPreview} pageCount={stampPageCount} />
+        <HighValueStampDocument
+          challan={stampPreview}
+          pageCount={stampPageCount}
+          template={stampTemplate}
+        />
       </div>
     );
   }
@@ -947,6 +1013,9 @@ export function VendorHighValueView({ vendor }: VendorHighValueViewProps) {
   if (activeChallan) {
     const canUploadProof =
       activeChallan.status === 'unpaid' || activeChallan.status === 'rejected';
+    const activeFee = activeChallan.serviceFee ?? HIGH_VALUE_SERVICE_FEE;
+    const activeTotalPayable =
+      activeChallan.totalPayable ?? activeChallan.denomination + activeFee;
     return (
       <div className="space-y-4">
         <div className="no-print bg-white border border-neutral-200 rounded-md p-4 flex flex-wrap items-center justify-between gap-3">
@@ -1025,11 +1094,14 @@ export function VendorHighValueView({ vendor }: VendorHighValueViewProps) {
               </div>
               <div className="text-right font-mono tabular-nums">
                 <span className="block text-[10px] uppercase tracking-wider text-white/80">
-                  Stamp Amount
+                  Total Payable (Incl. Rs {activeFee} Fee)
                 </span>
                 <strong className="text-base font-extrabold">
-                  Rs {activeChallan.denomination.toLocaleString()}/-
+                  Rs {activeTotalPayable.toLocaleString()}/-
                 </strong>
+                <span className="block text-[10px] text-white/85">
+                  Stamp Rs {activeChallan.denomination.toLocaleString()} + Fee Rs {activeFee}
+                </span>
               </div>
             </div>
 
@@ -1053,7 +1125,10 @@ export function VendorHighValueView({ vendor }: VendorHighValueViewProps) {
                   </div>
                 )}
                 <p className="font-mono text-base font-extrabold text-[#1a7a3a] tabular-nums">
-                  Rs {activeChallan.denomination.toLocaleString()}/-
+                  Rs {activeTotalPayable.toLocaleString()}/-
+                </p>
+                <p className="text-[11px] font-semibold text-neutral-600 font-mono tabular-nums">
+                  Stamp Rs {activeChallan.denomination.toLocaleString()}/- + Rs {activeFee}/- processing fee
                 </p>
               </div>
 
@@ -1160,7 +1235,7 @@ export function VendorHighValueView({ vendor }: VendorHighValueViewProps) {
                               step="any"
                               value={detectedAmountInput}
                               onChange={(e) => setDetectedAmountInput(e.target.value)}
-                              placeholder={String(activeChallan.denomination)}
+                              placeholder={String(activeTotalPayable)}
                               className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-neutral-300 rounded focus:outline-none focus:border-[#1a7a3a]"
                             />
                           </div>
@@ -1248,7 +1323,7 @@ export function VendorHighValueView({ vendor }: VendorHighValueViewProps) {
                     <Send className="w-3.5 h-3.5" />
                     {paying
                       ? 'Submitting Proof...'
-                      : `Submit Proof (Rs ${activeChallan.denomination.toLocaleString()}/-)`}
+                      : `Submit Proof (Rs ${activeTotalPayable.toLocaleString()}/-)`}
                   </button>
                 </div>
               </form>
@@ -1561,11 +1636,16 @@ export function VendorHighValueView({ vendor }: VendorHighValueViewProps) {
           )}
 
           <div className="bg-white border border-neutral-200 rounded-md p-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="text-xs">
-              <span className="text-neutral-600">Payable Challan Amount:</span>{' '}
-              <strong className="font-mono text-base text-[#1a7a3a] tabular-nums">
-                Rs {Math.max(0, Math.floor(denomination)).toLocaleString()}/-
-              </strong>
+            <div className="text-xs space-y-0.5">
+              <div>
+                <span className="text-neutral-600">Payable Challan Amount:</span>{' '}
+                <strong className="font-mono text-base text-[#1a7a3a] tabular-nums">
+                  Rs {(Math.max(0, Math.floor(denomination)) + HIGH_VALUE_SERVICE_FEE).toLocaleString()}/-
+                </strong>
+              </div>
+              <p className="text-[11px] text-neutral-500 font-mono tabular-nums">
+                Stamp Rs {Math.max(0, Math.floor(denomination)).toLocaleString()}/- + Rs {HIGH_VALUE_SERVICE_FEE}/- processing fee
+              </p>
             </div>
             <button
               type="submit"
@@ -1586,6 +1666,30 @@ export function VendorHighValueView({ vendor }: VendorHighValueViewProps) {
       {/* SUB-TAB 2: My High-Value Challans */}
       {subTab === 'list' && (
         <div className="bg-white border border-neutral-200 rounded-md overflow-hidden">
+          <div className="p-3.5 border-b border-neutral-200 bg-neutral-50 flex flex-wrap items-center gap-2.5">
+            <div className="relative flex-1 min-w-[200px]">
+              <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={listSearch}
+                onChange={(e) => setListSearch(e.target.value)}
+                placeholder="Search Challan ID, PSID, Stamp ID, or Party..."
+                className="w-full pl-8 pr-3 py-1.5 text-xs bg-white border border-neutral-300 rounded focus:outline-none focus:border-[#1a7a3a]"
+              />
+            </div>
+            <select
+              value={listFilterStatus}
+              onChange={(e) => setListFilterStatus(e.target.value)}
+              className="px-2.5 py-1.5 text-xs bg-white border border-neutral-300 rounded"
+            >
+              <option value="all">All Statuses</option>
+              <option value="unpaid">Unpaid</option>
+              <option value="pending">Pending Review</option>
+              <option value="approved">Approved</option>
+              <option value="issued">Issued</option>
+              <option value="rejected">Rejected</option>
+            </select>
+          </div>
           {loadingList ? (
             <div className="p-8 text-center text-xs text-neutral-500">
               <Loader2 className="w-4 h-4 animate-spin inline mr-2" />
@@ -1619,6 +1723,9 @@ export function VendorHighValueView({ vendor }: VendorHighValueViewProps) {
                       <td className="py-2.5 px-3">
                         <p className="font-mono font-bold text-[#1a7a3a]">
                           Rs {ch.denomination.toLocaleString()}/- ({ch.stampType})
+                        </p>
+                        <p className="text-[10.5px] font-mono text-neutral-600 tabular-nums">
+                          Total Payable: Rs {(ch.totalPayable ?? ch.denomination + (ch.serviceFee ?? HIGH_VALUE_SERVICE_FEE)).toLocaleString()}/- (incl. Rs {ch.serviceFee ?? HIGH_VALUE_SERVICE_FEE} fee)
                         </p>
                         <p className="text-[11px] text-neutral-600">
                           {ch.tehsil}, {ch.district}
@@ -1667,6 +1774,14 @@ export function VendorHighValueView({ vendor }: VendorHighValueViewProps) {
                   ))}
                 </tbody>
               </table>
+              <LoadMoreBar
+                shown={challans.length}
+                total={totalChallans}
+                hasMore={hasMoreChallans}
+                loadingMore={loadingMore}
+                onLoadMore={() => void loadChallans(true)}
+                label="high-value challans"
+              />
             </div>
           )}
         </div>
@@ -1733,6 +1848,9 @@ export function VendorHighValueView({ vendor }: VendorHighValueViewProps) {
                   <strong className="font-mono text-[#1a7a3a]">
                     Rs {lookupResult.denomination.toLocaleString()}/- ({lookupResult.stampType})
                   </strong>
+                  <span className="block text-[10.5px] font-mono text-neutral-600 tabular-nums">
+                    Total Payable: Rs {(lookupResult.totalPayable ?? lookupResult.denomination + (lookupResult.serviceFee ?? HIGH_VALUE_SERVICE_FEE)).toLocaleString()}/- (incl. Rs {lookupResult.serviceFee ?? HIGH_VALUE_SERVICE_FEE} fee)
+                  </span>
                 </p>
                 <p>
                   <span className="text-neutral-500">Location:</span> {lookupResult.tehsil},{' '}

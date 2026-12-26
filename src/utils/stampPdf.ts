@@ -1,10 +1,13 @@
 import JsBarcode from 'jsbarcode';
 import { jsPDF } from 'jspdf';
 import QRCode from 'qrcode';
-import { StampRecord } from '../types';
+import {
+  DEFAULT_LOW_STAMP_TEMPLATE,
+  StampRecord,
+  StampTemplateConfig,
+} from '../types';
 
-export const STAMP_URDU_NOTE =
-  'نوٹ : یہ ایک پرائیویٹ آئی ڈی ہے۔ تاریخ اجرا سے سات دنوں تک قابل استعمال اور تصدیق کیو آر کوڈ سے ممکن ہے۔';
+export const STAMP_URDU_NOTE = DEFAULT_LOW_STAMP_TEMPLATE.urduNote;
 
 export function getStampDownloadFileName(stampId: string): string {
   const safeId = String(stampId || 'stamp').replace(/[^A-Za-z0-9_-]/g, '');
@@ -32,7 +35,37 @@ function renderBarcodePng(value: string): string {
   return canvas.toDataURL('image/png');
 }
 
+function imageWithOpacityPng(src: string, opacity01: number): Promise<string> {
+  return new Promise((resolve) => {
+    if (!src) {
+      resolve('');
+      return;
+    }
+    const img = new Image();
+    img.onload = () => {
+      const size = 512;
+      const scale = Math.min(size / img.width, size / img.height);
+      const w = Math.max(1, Math.round(img.width * scale));
+      const h = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve('');
+        return;
+      }
+      ctx.globalAlpha = Math.max(0, Math.min(1, opacity01));
+      ctx.drawImage(img, 0, 0, w, h);
+      resolve(canvas.toDataURL('image/png'));
+    };
+    img.onerror = () => resolve('');
+    img.src = src;
+  });
+}
+
 async function renderUrduNotePng(
+  text: string,
   targetWidthMm: number,
   targetHeightMm: number,
 ): Promise<{ dataUrl: string; heightMm: number }> {
@@ -44,11 +77,10 @@ async function renderUrduNotePng(
         document.fonts.ready,
       ]);
     } catch {
-      // Fallback to currently loaded fonts
+      // Fallback
     }
   }
 
-  // High-DPI canvas matching the bordered box (12 px per mm ≈ 300 DPI)
   const scale = 12;
   const widthPx = Math.round(targetWidthMm * scale);
   const heightPx = Math.round(targetHeightMm * scale);
@@ -72,15 +104,16 @@ async function renderUrduNotePng(
   const padX = Math.round(3.0 * scale);
   const maxTextWidth = widthPx - padX * 2;
   const fontFamily = '"Noto Nastaliq Urdu", "Noto Naskh Arabic", Tahoma, Arial, sans-serif';
+  const noteText = text || STAMP_URDU_NOTE;
 
   let fontSize = Math.round(2.75 * scale);
   ctx.font = `500 ${fontSize}px ${fontFamily}`;
-  while (fontSize > 16 && ctx.measureText(STAMP_URDU_NOTE).width > maxTextWidth) {
+  while (fontSize > 16 && ctx.measureText(noteText).width > maxTextWidth) {
     fontSize -= 2;
     ctx.font = `500 ${fontSize}px ${fontFamily}`;
   }
 
-  ctx.fillText(STAMP_URDU_NOTE, widthPx - padX, Math.round(heightPx * 0.36));
+  ctx.fillText(noteText, widthPx - padX, Math.round(heightPx * 0.36));
 
   return {
     dataUrl: canvas.toDataURL('image/png'),
@@ -88,7 +121,15 @@ async function renderUrduNotePng(
   };
 }
 
-export async function downloadStampPdf(stamp: StampRecord): Promise<void> {
+export async function downloadStampPdf(
+  stamp: StampRecord,
+  template?: StampTemplateConfig,
+): Promise<void> {
+  const tpl: StampTemplateConfig = {
+    ...DEFAULT_LOW_STAMP_TEMPLATE,
+    ...(template || {}),
+  };
+
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -97,13 +138,32 @@ export async function downloadStampPdf(stamp: StampRecord): Promise<void> {
   });
 
   const pageWidth = 210;
+  const pageHeight = 297;
   const marginX = 25;
-  const contentWidth = pageWidth - marginX * 2; // 160mm
-  const valueOffsetX = 36; // Shared alignment column for ID/Type/Amount AND all detail values
+  const contentWidth = pageWidth - marginX * 2;
+  const valueOffsetX = 36;
   const topY = 14;
 
+  // Optional Watermark behind content
+  const wmSrc = tpl.watermarkImage || tpl.logoImage;
+  if (tpl.showWatermark && wmSrc) {
+    const wmPng = await imageWithOpacityPng(wmSrc, (tpl.watermarkOpacity ?? 15) / 100);
+    if (wmPng) {
+      doc.addImage(wmPng, 'PNG', pageWidth / 2 - 48, 80, 96, 96, undefined, 'FAST');
+    }
+  }
+
+  // Optional Custom Logo top-left
+  if (tpl.logoImage) {
+    try {
+      doc.addImage(tpl.logoImage, 'PNG', marginX, topY - 1, 14, 14, undefined, 'FAST');
+    } catch {
+      // skip invalid image
+    }
+  }
+
   // Centered Bold Underlined Heading
-  const titleText = 'E-STAMP';
+  const titleText = tpl.heading || 'E-STAMP';
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(18);
   doc.setTextColor(0, 0, 0);
@@ -118,12 +178,20 @@ export async function downloadStampPdf(stamp: StampRecord): Promise<void> {
     topY + 7.5,
   );
 
-  // Identity band (No horizontal divider lines): Barcode + bold summary on LEFT, QR on RIGHT
-  const bandY = topY + 13;
+  let bandY = topY + 13;
+  if (tpl.subHeading) {
+    doc.setFontSize(9.5);
+    doc.text(tpl.subHeading, pageWidth / 2, topY + 12, { align: 'center' });
+    bandY += 4.5;
+  }
+
+  const isTopQr = tpl.qrPosition === 'top-right' || tpl.qrPosition === 'top-left';
+  const isLeftQr = tpl.qrPosition === 'top-left' || tpl.qrPosition === 'bottom-left';
+  const textStartX = isTopQr && isLeftQr ? marginX + 38 : marginX;
 
   try {
     const barcodeUrl = renderBarcodePng(stamp.id);
-    doc.addImage(barcodeUrl, 'PNG', marginX, bandY, 54, 8.2, undefined, 'FAST');
+    doc.addImage(barcodeUrl, 'PNG', textStartX, bandY, 54, 8.2, undefined, 'FAST');
   } catch (err) {
     console.error('PDF barcode error:', err);
   }
@@ -138,44 +206,41 @@ export async function downloadStampPdf(stamp: StampRecord): Promise<void> {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9.0);
     doc.setTextColor(65, 65, 65);
-    doc.text(label, marginX, sy);
+    doc.text(label, textStartX, sy);
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(9.2);
     doc.setTextColor(0, 0, 0);
-    doc.text(String(value || '—'), marginX + valueOffsetX, sy);
+    doc.text(String(value || '—'), textStartX + valueOffsetX, sy);
     sy += 4.9;
   }
 
-  // QR Code on Right (centered over caption)
+  // QR placement
   const qrSize = 21.5;
-  const qrCenterX = marginX + contentWidth - 18;
+  const qrCenterX = isLeftQr ? marginX + 14 : marginX + contentWidth - 18;
   const qrX = qrCenterX - qrSize / 2;
-  const qrY = bandY;
+  const qrY = isTopQr ? bandY : pageHeight - 40;
   const verifyUrl = getStampVerificationUrl(stamp.id);
   try {
     const qrUrl = await QRCode.toDataURL(verifyUrl, {
       width: 440,
       margin: 0,
       errorCorrectionLevel: 'M',
-      color: {
-        dark: '#000000',
-        light: '#ffffff',
-      },
+      color: { dark: '#000000', light: '#ffffff' },
     });
     doc.addImage(qrUrl, 'PNG', qrX, qrY, qrSize, qrSize, undefined, 'FAST');
   } catch (err) {
     console.error('PDF QR error:', err);
   }
 
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.2);
-  doc.setTextColor(35, 35, 35);
-  doc.text('Scan for online verification', qrCenterX, qrY + qrSize + 4.8, {
-    align: 'center',
-  });
+  if (tpl.qrCaption) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.2);
+    doc.setTextColor(35, 35, 35);
+    doc.text(tpl.qrCaption, qrCenterX, qrY + qrSize + 4.8, { align: 'center' });
+  }
 
-  // Aligned detail rows (No horizontal divider lines, matching reference PDF spacing)
+  // Aligned detail rows
   const detailRows: Array<[string, string]> = [
     ['Description :', stamp.description],
     ['Applicant :', `${stamp.applicantName} [${stamp.applicantCnic}]`],
@@ -209,11 +274,15 @@ export async function downloadStampPdf(stamp: StampRecord): Promise<void> {
     y += lines.length * 3.8 + 1.1;
   }
 
-  // Solid black rectangular Urdu note box (white background, single line near top-right)
+  // Urdu Note Box
   const boxY = y + 4.5;
   const boxHeight = 14.0;
   const innerPad = 0.6;
-  const noteImg = await renderUrduNotePng(contentWidth - innerPad * 2, boxHeight - innerPad * 2);
+  const noteImg = await renderUrduNotePng(
+    tpl.urduNote,
+    contentWidth - innerPad * 2,
+    boxHeight - innerPad * 2,
+  );
 
   doc.setFillColor(255, 255, 255);
   doc.setDrawColor(0, 0, 0);
@@ -233,7 +302,6 @@ export async function downloadStampPdf(stamp: StampRecord): Promise<void> {
     );
   }
 
-  // Cancelled watermark if voided
   if (stamp.status === 'cancelled') {
     doc.saveGraphicsState();
     doc.setFont('helvetica', 'bold');
@@ -246,6 +314,5 @@ export async function downloadStampPdf(stamp: StampRecord): Promise<void> {
     doc.restoreGraphicsState();
   }
 
-  // Lower half of A4 remains completely blank for writing/typing the document text
   doc.save(getStampDownloadFileName(stamp.id));
 }

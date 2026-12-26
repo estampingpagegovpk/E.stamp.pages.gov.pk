@@ -59,7 +59,57 @@ export interface PortalConfig {
   rate200?: number;
   rate300?: number;
   ratesUpdatedAt?: string;
+  lowStampTemplate?: StampTemplateConfig;
+  highStampTemplate?: StampTemplateConfig;
 }
+
+export type QrPosition = 'top-right' | 'top-left' | 'bottom-right' | 'bottom-left';
+
+export interface StampTemplateConfig {
+  heading: string;
+  subHeading: string;
+  urduNote: string;
+  qrPosition: QrPosition;
+  qrCaption: string;
+  logoImage: string;
+  watermarkImage: string;
+  showWatermark: boolean;
+  watermarkOpacity: number;
+  dividerText: string;
+  showPageNumbers: boolean;
+}
+
+export const DEFAULT_LOW_STAMP_TEMPLATE: StampTemplateConfig = {
+  heading: 'E-STAMP',
+  subHeading: '',
+  urduNote:
+    'نوٹ : یہ ایک پرائیویٹ آئی ڈی ہے۔ تاریخ اجرا سے سات دنوں تک قابل استعمال اور تصدیق کیو آر کوڈ سے ممکن ہے۔',
+  qrPosition: 'top-right',
+  qrCaption: 'Scan for online verification',
+  logoImage: '',
+  watermarkImage: '',
+  showWatermark: false,
+  watermarkOpacity: 15,
+  dividerText: '',
+  showPageNumbers: false,
+};
+
+export const DEFAULT_HIGH_STAMP_TEMPLATE: StampTemplateConfig = {
+  heading: 'E-STAMP',
+  subHeading: '(PRIVATE VENDOR ID)',
+  urduNote:
+    'نوٹ : یہ ایک پرائیویٹ آئی ڈی ہے۔ تاریخ اجرا سے سات دنوں تک قابل استعمال اور تصدیق کیو آر کوڈ سے ممکن ہے۔',
+  qrPosition: 'bottom-right',
+  qrCaption: '',
+  logoImage: '',
+  watermarkImage: '',
+  showWatermark: true,
+  watermarkOpacity: 18,
+  dividerText: 'Please Write Below This Line',
+  showPageNumbers: true,
+};
+
+export const HIGH_VALUE_SERVICE_FEE = 15;
 
 export interface EmailSender {
   id: string;
@@ -227,6 +277,8 @@ export interface HighValueChallan {
   adminNote: string;
   printedOnDisplay: string;
   validTillDisplay: string;
+  serviceFee?: number;
+  totalPayable?: number;
   paymentQrForAmount?: string;
   createdAt: string;
   updatedAt: string;

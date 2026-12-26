@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
-import { HighValueChallan, HighValueParty } from '../types';
+import { HIGH_VALUE_SERVICE_FEE, HighValueChallan, HighValueParty } from '../types';
 
 interface HighValueChallanDocumentProps {
   challan: HighValueChallan;
@@ -23,6 +23,8 @@ function renderPartyLines(party: HighValueParty, label: string) {
 
 export function HighValueChallanDocument({ challan }: HighValueChallanDocumentProps) {
   const [idQrUrl, setIdQrUrl] = useState('');
+  const serviceFee = challan.serviceFee ?? HIGH_VALUE_SERVICE_FEE;
+  const totalPayable = challan.totalPayable ?? challan.denomination + serviceFee;
 
   useEffect(() => {
     let active = true;
@@ -158,9 +160,12 @@ export function HighValueChallanDocument({ challan }: HighValueChallanDocumentPr
                   </div>
                 </td>
 
-                {/* Col 4: Amount */}
-                <td className="border border-black p-1.5 text-right font-mono font-bold tabular-nums">
-                  {challan.denomination.toLocaleString()}/-
+                {/* Col 4: Amount + Processing Fee */}
+                <td className="border border-black p-1.5 text-right font-mono tabular-nums space-y-0.5">
+                  <p className="font-bold">{challan.denomination.toLocaleString()}/-</p>
+                  <p className="text-[7.5px] print:text-[5.8pt] text-neutral-600">
+                    + {serviceFee}/- Fee
+                  </p>
                 </td>
 
                 {/* Col 5: Head of Account */}
@@ -176,7 +181,7 @@ export function HighValueChallanDocument({ challan }: HighValueChallanDocumentPr
                   {challan.paymentQrForAmount ? (
                     <img
                       src={challan.paymentQrForAmount}
-                      alt={`Scan to Pay Rs ${challan.denomination}`}
+                      alt={`Scan to Pay Rs ${totalPayable}`}
                       className="w-[74px] h-[74px] print:w-[20mm] print:h-[20mm] mx-auto object-contain border border-neutral-400 p-0.5 bg-white"
                     />
                   ) : (
@@ -185,7 +190,10 @@ export function HighValueChallanDocument({ challan }: HighValueChallanDocumentPr
                     </div>
                   )}
                   <p className="font-mono text-[8px] font-bold">
-                    Rs {challan.denomination.toLocaleString()}/-
+                    Total Payable: Rs {totalPayable.toLocaleString()}/-
+                  </p>
+                  <p className="text-[7px] print:text-[5.4pt] text-neutral-600">
+                    (Incl. Rs {serviceFee} processing fee)
                   </p>
                   <div className="text-[7.5px] print:text-[5.8pt] leading-tight pt-0.5 border-t border-neutral-300 text-left space-y-0.5">
                     <p className="font-mono break-all">
@@ -202,10 +210,10 @@ export function HighValueChallanDocument({ challan }: HighValueChallanDocumentPr
               </tr>
               <tr>
                 <td colSpan={3} className="border border-black py-0.5 px-1.5 text-right font-bold">
-                  Total
+                  Total Payable (Incl. Rs {serviceFee} Fee)
                 </td>
                 <td className="border border-black py-0.5 px-1.5 text-right font-mono font-bold tabular-nums">
-                  {challan.denomination.toLocaleString()}/-
+                  {totalPayable.toLocaleString()}/-
                 </td>
                 <td colSpan={2} className="border border-black py-0.5 px-1.5 text-center text-[8px]">
                   {challan.stampType}
@@ -215,7 +223,11 @@ export function HighValueChallanDocument({ challan }: HighValueChallanDocumentPr
           </table>
 
           <p className="mt-1.5 text-[9px] print:text-[6.8pt]">
-            <strong>Amount in Words:</strong> {challan.amountInWords}
+            <strong>Stamp Amount in Words:</strong> {challan.amountInWords}{' '}
+            <span className="text-neutral-700">
+              (Processing Fee: Rs {serviceFee}/- · Total Payable: Rs{' '}
+              {totalPayable.toLocaleString()}/-)
+            </span>
           </p>
           <p className="mt-0.5 text-[8px] print:text-[6.2pt] text-neutral-700 leading-snug">
             <strong>Note:</strong> Private Vendor ID portal challan. Upload your payment slip for

@@ -7,19 +7,30 @@ import {
   Loader2,
   Printer,
   RefreshCw,
+  Search,
   Trash2,
   XCircle,
 } from 'lucide-react';
 import { apiFetch } from '../api';
-import { HighValueChallan } from '../types';
+import { HIGH_VALUE_SERVICE_FEE, HighValueChallan, StampTemplateConfig } from '../types';
 import { downloadHighValueStampPdf } from '../utils/highValueStampPdf';
 import { HighValueStampDocument } from './HighValueStampDocument';
+import { LoadMoreBar } from './LoadMoreBar';
 
-export function AdminHighValueChallansTab() {
+interface AdminHighValueChallansTabProps {
+  stampTemplate?: StampTemplateConfig;
+}
+
+export function AdminHighValueChallansTab({ stampTemplate }: AdminHighValueChallansTabProps) {
   const [challans, setChallans] = useState<HighValueChallan[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState('');
   const [filter, setFilter] = useState<'all' | 'pending' | 'unpaid' | 'approved' | 'issued' | 'rejected'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [total, setTotal] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+  const [nextOffset, setNextOffset] = useState(0);
   const [busyId, setBusyId] = useState('');
   const [slipModal, setSlipModal] = useState('');
   const [rejectId, setRejectId] = useState('');
@@ -27,22 +38,46 @@ export function AdminHighValueChallansTab() {
   const [previewStamp, setPreviewStamp] = useState<HighValueChallan | null>(null);
   const [stampPageCount, setStampPageCount] = useState<number>(1);
 
-  const load = async () => {
-    setLoading(true);
+  const load = async (opts?: { append?: boolean; offsetOverride?: number; filterOverride?: string; qOverride?: string }) => {
+    const append = Boolean(opts?.append);
+    const offset = append ? (opts?.offsetOverride ?? nextOffset) : 0;
+    const activeFilter = opts?.filterOverride ?? filter;
+    const activeQ = (opts?.qOverride ?? searchQuery).trim();
+    if (append) {
+      setLoadingMore(true);
+    } else {
+      setLoading(true);
+    }
     setError('');
     try {
-      const res = await apiFetch<{ challans: HighValueChallan[] }>('/api/admin/high-value-challans');
-      setChallans(res.challans);
+      const qs = new URLSearchParams({ limit: '25', offset: String(offset) });
+      if (activeFilter !== 'all') qs.set('status', activeFilter);
+      if (activeQ) qs.set('q', activeQ);
+      const res = await apiFetch<{
+        challans: HighValueChallan[];
+        total?: number;
+        hasMore?: boolean;
+        nextOffset?: number;
+      }>(`/api/admin/high-value-challans?${qs.toString()}`);
+      setChallans((prev) => (append ? [...prev, ...res.challans] : res.challans));
+      setTotal(res.total ?? (append ? challans.length + res.challans.length : res.challans.length));
+      setHasMore(Boolean(res.hasMore));
+      setNextOffset(res.nextOffset ?? offset + res.challans.length);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load high-value challans.');
     } finally {
       setLoading(false);
+      setLoadingMore(false);
     }
   };
 
   useEffect(() => {
-    void load();
-  }, []);
+    const id = window.setTimeout(() => {
+      void load({ append: false, filterOverride: filter, qOverride: searchQuery });
+    }, searchQuery.trim() ? 250 : 0);
+    return () => window.clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filter, searchQuery]);
 
   const handleApprove = async (id: string) => {
     setBusyId(id);
@@ -93,7 +128,7 @@ export function AdminHighValueChallansTab() {
     }
   };
 
-  const filtered = challans.filter((c) => (filter === 'all' ? true : c.status === filter));
+  const filtered = challans;
 
   if (previewStamp) {
     return (
@@ -124,7 +159,7 @@ export function AdminHighValueChallansTab() {
             </label>
             <button
               type="button"
-              onClick={() => void downloadHighValueStampPdf(previewStamp, stampPageCount)}
+              onClick={() => void downloadHighValueStampPdf(previewStamp, stampPageCount, stampTemplate)}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-[#1a7a3a] bg-[#eef7f0] border border-[#1a7a3a] rounded cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
@@ -140,7 +175,11 @@ export function AdminHighValueChallansTab() {
             </button>
           </div>
         </div>
-        <HighValueStampDocument challan={previewStamp} pageCount={stampPageCount} />
+        <HighValueStampDocument
+          challan={previewStamp}
+          pageCount={stampPageCount}
+          template={stampTemplate}
+        />
       </div>
     );
   }
@@ -198,12 +237,22 @@ export function AdminHighValueChallansTab() {
           ))}
           <button
             type="button"
-            onClick={() => void load()}
+            onClick={() => void load({ append: false })}
             className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold bg-neutral-100 border border-neutral-300 rounded cursor-pointer"
           >
             <RefreshCw className="w-3 h-3" />
             Refresh
           </button>
+        </div>
+        <div className="w-full pt-2 border-t border-neutral-100 relative">
+          <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-[calc(50%+4px)] -translate-y-1/2" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search Challan ID, PSID, Stamp ID, Vendor, or Party Name / CNIC..."
+            className="w-full sm:max-w-md pl-8 pr-3 py-1.5 text-xs bg-white border border-neutral-300 rounded focus:outline-none focus:border-[#1a7a3a]"
+          />
         </div>
       </div>
 
@@ -251,6 +300,17 @@ export function AdminHighValueChallansTab() {
                   <td className="py-2.5 px-3 space-y-0.5">
                     <p className="font-bold text-[#1a7a3a] font-mono">
                       Rs {c.denomination.toLocaleString()}/- ({c.stampType})
+                    </p>
+                    <p className="text-[10.5px] font-mono text-neutral-700 tabular-nums">
+                      + Rs {c.serviceFee ?? HIGH_VALUE_SERVICE_FEE} fee ={' '}
+                      <strong>
+                        Rs{' '}
+                        {(
+                          c.totalPayable ??
+                          c.denomination + (c.serviceFee ?? HIGH_VALUE_SERVICE_FEE)
+                        ).toLocaleString()}
+                        /-
+                      </strong>
                     </p>
                     <p className="text-[11px]">
                       {c.tehsil}, {c.district} · {c.headOfAccount}
@@ -405,6 +465,14 @@ export function AdminHighValueChallansTab() {
               ))}
             </tbody>
           </table>
+          <LoadMoreBar
+            shown={filtered.length}
+            total={total}
+            hasMore={hasMore}
+            loadingMore={loadingMore}
+            onLoadMore={() => void load({ append: true })}
+            label="high-value challans"
+          />
         </div>
       )}
     </div>

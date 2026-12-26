@@ -34,6 +34,7 @@ import {
 } from '../utils/statementPdf';
 import { extractSlipDetailsWithOcr } from '../utils/parseSlipOcr';
 import { ChallanSlipDocument } from './ChallanSlipDocument';
+import { LoadMoreBar } from './LoadMoreBar';
 
 interface VendorChallanViewProps {
   vendor: VendorProfile;
@@ -135,25 +136,54 @@ export function VendorChallanView({
   const [trackFrom, setTrackFrom] = useState('');
   const [trackTo, setTrackTo] = useState('');
 
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [totalChallans, setTotalChallans] = useState(0);
+  const [hasMoreChallans, setHasMoreChallans] = useState(false);
+  const [nextOffsetChallans, setNextOffsetChallans] = useState(0);
+
   useEffect(() => {
     setMode(initialMode);
   }, [initialMode]);
 
-  const loadChallans = async () => {
-    setLoadingList(true);
+  const loadChallans = async (append = false) => {
+    const offset = append ? nextOffsetChallans : 0;
+    if (append) {
+      setLoadingMore(true);
+    } else {
+      setLoadingList(true);
+    }
     try {
-      const res = await apiFetch<{ challans: ChallanRequest[] }>('/api/vendor/challans');
-      setChallans(res.challans);
+      const qs = new URLSearchParams({ limit: '25', offset: String(offset) });
+      if (trackStatus !== 'all') qs.set('status', trackStatus);
+      if (trackQuery.trim()) qs.set('q', trackQuery.trim());
+      if (trackFrom) qs.set('from', trackFrom);
+      if (trackTo) qs.set('to', trackTo);
+      const res = await apiFetch<{
+        challans: ChallanRequest[];
+        total?: number;
+        hasMore?: boolean;
+        nextOffset?: number;
+      }>(`/api/vendor/challans?${qs.toString()}`);
+      setChallans((prev) => (append ? [...prev, ...res.challans] : res.challans));
+      setTotalChallans(res.total ?? (append ? challans.length + res.challans.length : res.challans.length));
+      setHasMoreChallans(Boolean(res.hasMore));
+      setNextOffsetChallans(res.nextOffset ?? offset + res.challans.length);
     } catch (err) {
       console.error(err);
     } finally {
       setLoadingList(false);
+      setLoadingMore(false);
     }
   };
 
   useEffect(() => {
-    void loadChallans();
-  }, []);
+    const delay = trackQuery.trim() ? 250 : 0;
+    const id = window.setTimeout(() => {
+      void loadChallans(false);
+    }, delay);
+    return () => window.clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [trackStatus, trackQuery, trackFrom, trackTo]);
 
   const rate100 = config.rate100 && config.rate100 > 0 ? config.rate100 : CHALLAN_RATES[100];
   const rate200 = config.rate200 && config.rate200 > 0 ? config.rate200 : CHALLAN_RATES[200];
@@ -1443,6 +1473,14 @@ export function VendorChallanView({
                       ))}
                     </tbody>
                   </table>
+                  <LoadMoreBar
+                    shown={filteredChallans.length}
+                    total={totalChallans}
+                    hasMore={hasMoreChallans}
+                    loadingMore={loadingMore}
+                    onLoadMore={() => void loadChallans(true)}
+                    label="challans"
+                  />
                 </div>
               )}
             </div>

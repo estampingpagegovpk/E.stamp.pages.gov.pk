@@ -2,16 +2,21 @@ import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Download, Printer, Search, ShieldAlert, XCircle } from 'lucide-react';
 import { apiFetch } from '../api';
 import { COPY } from '../i18n';
-import { Language, StampRecord } from '../types';
+import { Language, StampRecord, StampTemplateConfig } from '../types';
 import { downloadStampPdf } from '../utils/stampPdf';
 import { StampDocument } from './StampDocument';
 
 interface VerifyStampViewProps {
   initialStampId?: string;
   lang: Language;
+  stampTemplate?: StampTemplateConfig;
 }
 
-export function VerifyStampView({ initialStampId = '', lang }: VerifyStampViewProps) {
+export function VerifyStampView({
+  initialStampId = '',
+  lang,
+  stampTemplate,
+}: VerifyStampViewProps) {
   const t = COPY[lang];
   const [queryId, setQueryId] = useState(initialStampId);
   const [loading, setLoading] = useState(false);
@@ -68,7 +73,7 @@ export function VerifyStampView({ initialStampId = '', lang }: VerifyStampViewPr
     if (!stamp || downloadingPdf) return;
     setDownloadingPdf(true);
     try {
-      await downloadStampPdf(stamp);
+      await downloadStampPdf(stamp, stampTemplate);
     } finally {
       setDownloadingPdf(false);
     }
@@ -180,7 +185,7 @@ export function VerifyStampView({ initialStampId = '', lang }: VerifyStampViewPr
             </div>
           </div>
 
-          <StampDocument stamp={stamp} />
+          <StampDocument stamp={stamp} template={stampTemplate} />
         </div>
       )}
     </div>
