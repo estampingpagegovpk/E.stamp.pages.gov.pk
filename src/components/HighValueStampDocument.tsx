@@ -150,6 +150,9 @@ export function HighValueStampDocument({
   const qrPos = tpl.qrPosition || 'bottom-right';
   const qrIsTop = qrPos === 'top-right' || qrPos === 'top-left';
   const qrIsLeft = qrPos === 'top-left' || qrPos === 'bottom-left';
+  const qrXmm = qrIsLeft ? 16 : 210 - 16 - 23;
+  const qrYmm = qrIsTop ? 12 : 297 - 39;
+
   const wmImage = tpl.watermarkImage || tpl.logoImage;
   const wmOpacity = Math.max(0, Math.min(1, (tpl.watermarkOpacity ?? 18) / 100));
   const wmBoxP1 = computeWatermarkRectMm(tpl, 108, 178);
@@ -158,7 +161,7 @@ export function HighValueStampDocument({
   const logoPos = tpl.logoPosition || 'left';
   const logoOff = getElementOffsetMm(tpl, 'logo');
 
-  // Anchor Logo independently in A4 mm so moving/resizing it NEVER reflows any text!
+  // Anchor Logo independently in A4 mm (exact match with highValueStampPdf.ts!)
   const logoBaseXmm =
     logoPos === 'right'
       ? 210 - 16 - logoSizeMm
@@ -166,6 +169,12 @@ export function HighValueStampDocument({
       ? 105 - logoSizeMm / 2
       : 18;
   const logoBaseYmm = 31;
+
+  // Fixed Summary & Details anchors in A4 mm (matching highValueStampPdf.ts!)
+  const sumLeftMm = logoPos === 'right' ? 18 : logoPos === 'center' ? 16 : 64;
+  const sumTopMm = logoPos === 'center' ? 67 : 35;
+  const sumWidthMm = logoPos === 'center' ? 178 : 130;
+  const detailsTopMm = logoPos === 'center' ? 97 : 68;
 
   const wmDrag = getDragProps('watermark', 'Watermark');
   const logoDrag = getDragProps('logo', 'Logo');
@@ -176,30 +185,48 @@ export function HighValueStampDocument({
   const qrDrag = getDragProps('qr', 'QR Code');
   const pageNumDrag = getDragProps('pageNumber', 'Page Number');
 
-  const qrWidget = (
+  const mm = (val: number) => `calc(var(--mm, 3.619px) * ${val})`;
+
+  const renderQrWidget = (interactive: boolean) => (
     <div
-      onPointerDown={qrDrag.onPointerDown}
-      style={translateStyle('qr')}
-      className={`relative flex flex-col items-center shrink-0 ${qrDrag.className}`}
+      style={{
+        left: mm(qrXmm),
+        top: mm(qrYmm),
+        width: mm(23),
+      }}
+      className={`absolute ${interactive ? 'z-30' : 'z-20 pointer-events-none'}`}
     >
-      {qrDrag.badge}
-      {qrDataUrl ? (
-        <img
-          src={qrDataUrl}
-          alt={`Verification QR for ${stampId}`}
-          draggable={false}
-          className="w-[82px] h-[82px] print:w-[22mm] print:h-[22mm] object-contain"
-        />
-      ) : (
-        <div className="w-[82px] h-[82px] border border-neutral-300 flex items-center justify-center text-[9px] text-neutral-400">
-          QR
-        </div>
-      )}
-      {tpl.qrCaption && (
-        <span className="text-[9px] print:text-[7pt] text-neutral-700 mt-1 text-center whitespace-nowrap">
-          {tpl.qrCaption}
-        </span>
-      )}
+      <div
+        onPointerDown={interactive ? qrDrag.onPointerDown : undefined}
+        style={interactive ? translateStyle('qr') : undefined}
+        className={`relative flex flex-col items-center ${interactive ? qrDrag.className : ''}`}
+      >
+        {interactive && qrDrag.badge}
+        {qrDataUrl ? (
+          <img
+            src={qrDataUrl}
+            alt={`Verification QR for ${stampId}`}
+            draggable={false}
+            style={{ width: mm(23), height: mm(23) }}
+            className="object-contain block"
+          />
+        ) : (
+          <div
+            style={{ width: mm(23), height: mm(23) }}
+            className="border border-neutral-300 flex items-center justify-center text-[9px] text-neutral-400"
+          >
+            QR
+          </div>
+        )}
+        {tpl.qrCaption && (
+          <span
+            style={{ fontSize: mm(2.5), marginTop: mm(1) }}
+            className="text-neutral-700 text-center whitespace-nowrap leading-tight"
+          >
+            {tpl.qrCaption}
+          </span>
+        )}
+      </div>
     </div>
   );
 
@@ -216,11 +243,11 @@ export function HighValueStampDocument({
             ref={isFirstPage ? sheetRef : undefined}
             style={sheetStyle}
             onPointerDown={isFirstPage ? clearSelection : undefined}
-            className={`print-only-sheet relative bg-white text-black w-full max-w-[760px] mx-auto border border-neutral-300 shadow-xs px-8 sm:px-11 py-8 min-h-[1040px] flex flex-col justify-between overflow-hidden print:border-none print:shadow-none print:max-w-none print:w-[210mm] print:min-h-[296mm] print:px-[14mm] print:py-[12mm] print:[--mm:1mm] ${
+            className={`print-only-sheet relative bg-white text-black w-full max-w-[760px] mx-auto aspect-[210/297] border border-neutral-300 shadow-xs overflow-hidden print:border-none print:shadow-none print:max-w-none print:w-[210mm] print:h-[297mm] print:aspect-auto print:[--mm:1mm] ${
               pageNum < totalPages ? 'print:break-after-page' : ''
             }`}
           >
-            {/* Full-Page Customizable Watermark Layer */}
+            {/* Full-Page Customizable Watermark Layer (exact 210x297mm A4 ratio!) */}
             {tpl.showWatermark && (() => {
               const box = isFirstPage ? wmBoxP1 : wmBoxPn;
               return (
@@ -268,10 +295,10 @@ export function HighValueStampDocument({
                   editMode ? 'z-30' : 'z-10 pointer-events-none'
                 } ${logoDrag.className}`}
                 style={{
-                  left: `calc(var(--mm, 3.619px) * ${logoBaseXmm + logoOff.x})`,
-                  top: `calc(var(--mm, 3.619px) * ${logoBaseYmm + logoOff.y})`,
-                  width: `calc(var(--mm, 3.619px) * ${logoSizeMm})`,
-                  height: `calc(var(--mm, 3.619px) * ${logoSizeMm})`,
+                  left: mm(logoBaseXmm + logoOff.x),
+                  top: mm(logoBaseYmm + logoOff.y),
+                  width: mm(logoSizeMm),
+                  height: mm(logoSizeMm),
                 }}
               >
                 {logoDrag.badge}
@@ -288,147 +315,158 @@ export function HighValueStampDocument({
               </div>
             )}
 
-            {isFirstPage ? (
-              <div className="relative z-20 pointer-events-none">
-                {/* Centered Header */}
-                <div className="relative text-center mb-5 min-h-[38px]">
+            {isFirstPage && (
+              <>
+                {/* Centered Heading (anchored at top: 12mm matching PDF baseline 18mm) */}
+                <div
+                  style={{ top: mm(12), left: mm(16), right: mm(16) }}
+                  className="absolute text-center z-20 pointer-events-none"
+                >
                   <div
                     onPointerDown={headingDrag.onPointerDown}
                     style={translateStyle('heading')}
-                    className={`relative inline-block ${editMode ? 'pointer-events-auto' : ''} ${headingDrag.className}`}
+                    className={`relative inline-block ${
+                      editMode ? 'pointer-events-auto' : ''
+                    } ${headingDrag.className}`}
                   >
                     {headingDrag.badge}
-                    <h1 className="text-[22px] print:text-[18pt] font-extrabold tracking-[0.03em] leading-[1.18] text-black">
+                    <h1
+                      style={{ fontSize: mm(6.17) }}
+                      className="font-extrabold tracking-[0.02em] leading-[1.12] text-black"
+                    >
                       {tpl.heading || 'E-STAMP'}
                     </h1>
                     {tpl.subHeading && (
-                      <p className="text-[16px] print:text-[13pt] font-extrabold tracking-[0.02em] leading-[1.2] text-black mt-0.5">
+                      <p
+                        style={{ fontSize: mm(4.58), marginTop: mm(0.8) }}
+                        className="font-extrabold tracking-[0.01em] leading-[1.15] text-black"
+                      >
                         {tpl.subHeading}
                       </p>
                     )}
                   </div>
-                  {qrIsTop && (
-                    <div
-                      className={`absolute top-0 ${qrIsLeft ? 'left-0' : 'right-0'} ${
-                        editMode ? 'pointer-events-auto' : ''
-                      }`}
-                    >
-                      {qrWidget}
-                    </div>
-                  )}
                 </div>
 
-                {/* Stacked Stamp Summary (Fixed Anchor — stays still when Logo moves!) */}
+                {/* Stacked Stamp Summary (fixed mm anchor matching highValueStampPdf.ts) */}
                 <div
-                  className={`flex mb-5 ${
-                    logoPos === 'right'
-                      ? 'justify-start min-h-[118px] print:min-h-[34mm]'
-                      : logoPos === 'center'
-                      ? 'justify-center pt-[124px] print:pt-[36mm] text-center'
-                      : 'justify-start pl-[162px] print:pl-[46mm] min-h-[118px] print:min-h-[34mm]'
+                  style={{
+                    left: mm(sumLeftMm),
+                    top: mm(sumTopMm),
+                    width: mm(sumWidthMm),
+                  }}
+                  className={`absolute z-20 pointer-events-none ${
+                    logoPos === 'center' ? 'text-center' : 'text-left'
                   }`}
                 >
                   <div
                     onPointerDown={summaryDrag.onPointerDown}
                     style={translateStyle('summary')}
-                    className={`relative pt-2 space-y-2 text-[12px] print:text-[9.8pt] leading-[1.35] text-black font-normal ${
+                    className={`relative inline-block w-full text-black font-normal ${
                       editMode ? 'pointer-events-auto' : ''
                     } ${summaryDrag.className}`}
                   >
                     {summaryDrag.badge}
-                    <p className="font-semibold tracking-tight tabular-nums">{stampId}</p>
-                    <p className="tabular-nums">PSID-{challan.psid}</p>
-                    <p className="tabular-nums">Rs {challan.denomination.toLocaleString()}/-</p>
-                    <p>{challan.amountInWords}</p>
-                  </div>
-                </div>
-
-                {/* Colon-Aligned Details Table (No Divider Lines) */}
-                <div
-                  onPointerDown={detailsDrag.onPointerDown}
-                  style={translateStyle('details')}
-                  className={`relative space-y-[4px] text-[11.5px] print:text-[9.3pt] leading-[1.42] text-black mt-3 ${
-                    editMode ? 'pointer-events-auto' : ''
-                  } ${detailsDrag.className}`}
-                >
-                  {detailsDrag.badge}
-                  {detailRows.map(([label, value]) => (
-                    <div
-                      key={label}
-                      className="grid grid-cols-[155px_12px_1fr] print:grid-cols-[44mm_4mm_1fr] items-start"
+                    <p
+                      style={{ fontSize: mm(3.7), lineHeight: mm(7) }}
+                      className="font-semibold tracking-tight tabular-nums"
                     >
-                      <span className="text-black font-normal">{label}</span>
-                      <span className="text-black text-center">:</span>
-                      <span className="text-black break-words">{value || '—'}</span>
-                    </div>
-                  ))}
+                      {stampId}
+                    </p>
+                    <p style={{ fontSize: mm(3.5), lineHeight: mm(7) }} className="tabular-nums">
+                      PSID-{challan.psid}
+                    </p>
+                    <p style={{ fontSize: mm(3.5), lineHeight: mm(7) }} className="tabular-nums">
+                      Rs {challan.denomination.toLocaleString()}/-
+                    </p>
+                    <p style={{ fontSize: mm(3.5), lineHeight: mm(5.2) }}>
+                      {challan.amountInWords}
+                    </p>
+                  </div>
                 </div>
 
-                {/* Divider Line with Centered Label */}
-                {dividerLabel !== '' && (
+                {/* Colon-Aligned Details Table + Divider (fixed mm anchor matching PDF) */}
+                <div
+                  style={{ left: mm(16), right: mm(16), top: mm(detailsTopMm) }}
+                  className="absolute z-20 pointer-events-none"
+                >
                   <div
-                    onPointerDown={dividerDrag.onPointerDown}
-                    style={translateStyle('divider')}
-                    className={`relative mt-6 flex items-center gap-3 ${
+                    onPointerDown={detailsDrag.onPointerDown}
+                    style={translateStyle('details')}
+                    className={`relative text-black ${
                       editMode ? 'pointer-events-auto' : ''
-                    } ${dividerDrag.className}`}
+                    } ${detailsDrag.className}`}
                   >
-                    {dividerDrag.badge}
-                    <div className="flex-1 h-[1px] bg-neutral-400" />
-                    <span className="text-[8.5px] print:text-[7pt] font-semibold text-neutral-700 whitespace-nowrap tracking-wide">
-                      {dividerLabel}
-                    </span>
-                    <div className="flex-1 h-[1px] bg-neutral-400" />
+                    {detailsDrag.badge}
+                    {detailRows.map(([label, value]) => (
+                      <div
+                        key={label}
+                        style={{
+                          gridTemplateColumns: `${mm(45)} ${mm(4)} 1fr`,
+                          fontSize: mm(3.35),
+                          lineHeight: mm(4.9),
+                        }}
+                        className="grid items-start"
+                      >
+                        <span className="text-black font-normal">{label}</span>
+                        <span className="text-black text-center">:</span>
+                        <span className="text-black break-words">{value || '—'}</span>
+                      </div>
+                    ))}
                   </div>
-                )}
-              </div>
-            ) : (
-              <div className="relative z-10 h-4">
-                {qrIsTop && (
-                  <div
-                    className={`absolute top-0 ${qrIsLeft ? 'left-0' : 'right-0'}`}
+
+                  {/* Divider Line with Centered Label */}
+                  {dividerLabel !== '' && (
+                    <div
+                      onPointerDown={dividerDrag.onPointerDown}
+                      style={{
+                        marginTop: mm(8),
+                        ...translateStyle('divider'),
+                      }}
+                      className={`relative flex items-center ${
+                        editMode ? 'pointer-events-auto' : ''
+                      } ${dividerDrag.className}`}
+                    >
+                      {dividerDrag.badge}
+                      <div className="flex-1 h-[1px] bg-neutral-400" />
+                      <span
+                        style={{ fontSize: mm(2.65), margin: `0 ${mm(3)}` }}
+                        className="font-bold text-neutral-700 whitespace-nowrap tracking-wide"
+                      >
+                        {dividerLabel}
+                      </span>
+                      <div className="flex-1 h-[1px] bg-neutral-400" />
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+
+            {/* Bottom-Center Page Number (exact 13mm baseline from bottom) */}
+            {tpl.showPageNumbers && (
+              <div
+                style={{ bottom: mm(11.5), left: 0, right: 0 }}
+                className="absolute text-center z-20 pointer-events-none"
+              >
+                <div
+                  onPointerDown={isFirstPage ? pageNumDrag.onPointerDown : undefined}
+                  style={isFirstPage ? translateStyle('pageNumber') : undefined}
+                  className={`relative inline-block ${
+                    editMode && isFirstPage ? 'pointer-events-auto' : ''
+                  } ${isFirstPage ? pageNumDrag.className : ''}`}
+                >
+                  {isFirstPage && pageNumDrag.badge}
+                  <span
+                    style={{ fontSize: mm(3) }}
+                    className="font-bold text-neutral-700 tabular-nums whitespace-nowrap"
                   >
-                    {qrWidget}
-                  </div>
-                )}
+                    Page {pageNum} of {totalPages}
+                  </span>
+                </div>
               </div>
             )}
 
-            {/* Lower Blank Writing Area with Page Number + QR */}
-            <div
-              className={`relative z-20 flex-1 pointer-events-none ${
-                isFirstPage ? 'min-h-[400px] print:min-h-[115mm]' : 'min-h-[880px] print:min-h-[250mm]'
-              }`}
-            >
-              {/* Bottom-Center Page Number */}
-              {tpl.showPageNumbers && (
-                <div className="absolute bottom-1 left-1/2 -translate-x-1/2 text-center">
-                  <div
-                    onPointerDown={isFirstPage ? pageNumDrag.onPointerDown : undefined}
-                    style={translateStyle('pageNumber')}
-                    className={`relative inline-block ${
-                      editMode && isFirstPage ? 'pointer-events-auto' : ''
-                    } ${isFirstPage ? pageNumDrag.className : ''}`}
-                  >
-                    {isFirstPage && pageNumDrag.badge}
-                    <span className="text-[10.5px] print:text-[8.5pt] font-semibold text-neutral-700 tabular-nums whitespace-nowrap">
-                      Page {pageNum} of {totalPages}
-                    </span>
-                  </div>
-                </div>
-              )}
-
-              {/* Bottom QR Code */}
-              {!qrIsTop && (
-                <div
-                  className={`absolute bottom-0 ${qrIsLeft ? 'left-0' : 'right-0'} ${
-                    editMode && isFirstPage ? 'pointer-events-auto' : ''
-                  }`}
-                >
-                  {qrWidget}
-                </div>
-              )}
-            </div>
+            {/* QR Code (exact mm position matching highValueStampPdf.ts) */}
+            {renderQrWidget(isFirstPage)}
           </div>
         );
       })}

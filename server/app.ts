@@ -1059,7 +1059,7 @@ async function buildApiApp(): Promise<express.Express> {
 
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '3mb' }));
+  app.use(express.json({ limit: '6mb' }));
   app.use('/api', verifyMutationHeader);
 
   // Public portal config + bootstrap status
@@ -4741,7 +4741,8 @@ async function buildApiApp(): Promise<express.Express> {
         'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value',
         ['portal_config', JSON.stringify(nextConfig)],
       );
-      res.json({ ok: true, config: nextConfig });
+      const saved = await getPortalConfig();
+      res.json({ ok: true, config: saved });
     }),
   );
 

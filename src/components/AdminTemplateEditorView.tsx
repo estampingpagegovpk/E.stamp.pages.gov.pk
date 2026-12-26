@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
+  Download,
   Image as ImageIcon,
   Loader2,
   Move,
@@ -23,6 +24,8 @@ import {
   StampTemplateConfig,
   WatermarkPosition,
 } from '../types';
+import { downloadHighValueStampPdf } from '../utils/highValueStampPdf';
+import { downloadStampPdf } from '../utils/stampPdf';
 import { HighValueStampDocument } from './HighValueStampDocument';
 import { StampDocument } from './StampDocument';
 
@@ -173,24 +176,41 @@ export function AdminTemplateEditorView({
   onConfigUpdated,
 }: AdminTemplateEditorViewProps) {
   const [activeTab, setActiveTab] = useState<'low' | 'high'>('high');
-  const [lowDraft, setLowDraft] = useState<StampTemplateConfig>(() => ({
-    ...DEFAULT_LOW_STAMP_TEMPLATE,
-    ...(config.lowStampTemplate || {}),
-  }));
-  const [highDraft, setHighDraft] = useState<StampTemplateConfig>(() => ({
-    ...DEFAULT_HIGH_STAMP_TEMPLATE,
-    ...(config.highStampTemplate || {}),
-  }));
+  const mergeTemplate = (
+    base: StampTemplateConfig,
+    incoming?: StampTemplateConfig,
+  ): StampTemplateConfig => ({
+    ...base,
+    ...(incoming || {}),
+    layoutOffsets: { ...(incoming?.layoutOffsets || {}) },
+  });
+
+  const [lowDraft, setLowDraft] = useState<StampTemplateConfig>(() =>
+    mergeTemplate(DEFAULT_LOW_STAMP_TEMPLATE, config.lowStampTemplate),
+  );
+  const [highDraft, setHighDraft] = useState<StampTemplateConfig>(() =>
+    mergeTemplate(DEFAULT_HIGH_STAMP_TEMPLATE, config.highStampTemplate),
+  );
+  const [isDirty, setIsDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [downloadingTest, setDownloadingTest] = useState(false);
   const [dragMode, setDragMode] = useState(false);
   const [selectedElement, setSelectedElement] = useState<StampElementId | null>('logo');
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
 
+  // Keep drafts synced when config arrives/refreshes from server (unless admin has unsaved edits)
+  useEffect(() => {
+    if (isDirty) return;
+    setLowDraft(mergeTemplate(DEFAULT_LOW_STAMP_TEMPLATE, config.lowStampTemplate));
+    setHighDraft(mergeTemplate(DEFAULT_HIGH_STAMP_TEMPLATE, config.highStampTemplate));
+  }, [config.lowStampTemplate, config.highStampTemplate, isDirty]);
+
   const draft = activeTab === 'low' ? lowDraft : highDraft;
   const setDraft = (updater: (prev: StampTemplateConfig) => StampTemplateConfig) => {
     setMsg('');
     setErr('');
+    setIsDirty(true);
     if (activeTab === 'low') {
       setLowDraft(updater);
     } else {
@@ -285,10 +305,11 @@ export function AdminTemplateEditorView({
   const handleResetCurrent = () => {
     setMsg('');
     setErr('');
+    setIsDirty(true);
     if (activeTab === 'low') {
-      setLowDraft({ ...DEFAULT_LOW_STAMP_TEMPLATE });
+      setLowDraft({ ...DEFAULT_LOW_STAMP_TEMPLATE, layoutOffsets: {} });
     } else {
-      setHighDraft({ ...DEFAULT_HIGH_STAMP_TEMPLATE });
+      setHighDraft({ ...DEFAULT_HIGH_STAMP_TEMPLATE, layoutOffsets: {} });
     }
   };
 
@@ -304,12 +325,33 @@ export function AdminTemplateEditorView({
           highStampTemplate: highDraft,
         }),
       });
+      const savedLow = mergeTemplate(DEFAULT_LOW_STAMP_TEMPLATE, res.config.lowStampTemplate);
+      const savedHigh = mergeTemplate(DEFAULT_HIGH_STAMP_TEMPLATE, res.config.highStampTemplate);
+      setLowDraft(savedLow);
+      setHighDraft(savedHigh);
+      setIsDirty(false);
       onConfigUpdated(res.config);
-      setMsg('Both E-Stamp templates saved! All stamps will now use these saved settings.');
+      setMsg('Both E-Stamp templates saved! All stamps & PDF downloads now use these exact positions.');
     } catch (saveErr) {
       setErr(saveErr instanceof Error ? saveErr.message : 'Failed to save templates.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleTestDownload = async () => {
+    setDownloadingTest(true);
+    setErr('');
+    try {
+      if (activeTab === 'low') {
+        await downloadStampPdf(SAMPLE_LOW_STAMP, lowDraft);
+      } else {
+        await downloadHighValueStampPdf(SAMPLE_HIGH_CHALLAN, 1, highDraft);
+      }
+    } catch (dlErr) {
+      setErr(dlErr instanceof Error ? dlErr.message : 'Failed to generate test PDF.');
+    } finally {
+      setDownloadingTest(false);
     }
   };
 
@@ -789,21 +831,41 @@ export function AdminTemplateEditorView({
               Live Preview —{' '}
               {activeTab === 'low' ? 'Low Denomination E-Stamp' : 'High-Value E-Stamp (Page 1)'}
             </p>
-            <button
-              type="button"
-              onClick={() => {
-                setDragMode((v) => !v);
-                if (!dragMode) setSelectedElement('logo');
-              }}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded border cursor-pointer transition-colors ${
-                dragMode
-                  ? 'bg-[#1a7a3a] text-white border-[#145c2c]'
-                  : 'bg-white text-neutral-800 border-neutral-300 hover:bg-neutral-50'
-              }`}
-            >
-              <Move className="w-3.5 h-3.5" />
-              {dragMode ? 'Drag & Drop: ON' : 'Enable Drag & Drop Edit'}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {isDirty && (
+                <span className="text-[11px] font-bold text-amber-800 bg-amber-100 border border-amber-300 px-2 py-1 rounded">
+                  Unsaved changes
+                </span>
+              )}
+              <button
+                type="button"
+                disabled={downloadingTest}
+                onClick={() => void handleTestDownload()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded border border-neutral-300 bg-white text-neutral-800 hover:bg-neutral-50 cursor-pointer disabled:opacity-50"
+              >
+                {downloadingTest ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Download className="w-3.5 h-3.5 text-[#1a7a3a]" />
+                )}
+                Test PDF
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDragMode((v) => !v);
+                  if (!dragMode) setSelectedElement('logo');
+                }}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded border cursor-pointer transition-colors ${
+                  dragMode
+                    ? 'bg-[#1a7a3a] text-white border-[#145c2c]'
+                    : 'bg-white text-neutral-800 border-neutral-300 hover:bg-neutral-50'
+                }`}
+              >
+                <Move className="w-3.5 h-3.5" />
+                {dragMode ? 'Drag & Drop: ON' : 'Enable Drag & Drop Edit'}
+              </button>
+            </div>
           </div>
 
           {dragMode && (
