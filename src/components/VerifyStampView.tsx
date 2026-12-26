@@ -3,19 +3,23 @@ import { CheckCircle2, Download, Printer, Search, ShieldAlert, XCircle } from 'l
 import { apiFetch } from '../api';
 import { COPY } from '../i18n';
 import { Language, StampRecord, StampTemplateConfig } from '../types';
+import { downloadHighValueStampPdf } from '../utils/highValueStampPdf';
 import { downloadStampPdf } from '../utils/stampPdf';
+import { HighValueStampDocument } from './HighValueStampDocument';
 import { StampDocument } from './StampDocument';
 
 interface VerifyStampViewProps {
   initialStampId?: string;
   lang: Language;
   stampTemplate?: StampTemplateConfig;
+  highStampTemplate?: StampTemplateConfig;
 }
 
 export function VerifyStampView({
   initialStampId = '',
   lang,
   stampTemplate,
+  highStampTemplate,
 }: VerifyStampViewProps) {
   const t = COPY[lang];
   const [queryId, setQueryId] = useState(initialStampId);
@@ -24,6 +28,7 @@ export function VerifyStampView({
   const [stamp, setStamp] = useState<StampRecord | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [hvPageCount, setHvPageCount] = useState(1);
   const [validationError, setValidationError] = useState('');
 
   const lookupStamp = async (rawId: string) => {
@@ -73,7 +78,11 @@ export function VerifyStampView({
     if (!stamp || downloadingPdf) return;
     setDownloadingPdf(true);
     try {
-      await downloadStampPdf(stamp, stampTemplate);
+      if (stamp.isHighValue && stamp.highValueChallan) {
+        await downloadHighValueStampPdf(stamp.highValueChallan, hvPageCount, highStampTemplate);
+      } else {
+        await downloadStampPdf(stamp, stampTemplate);
+      }
     } finally {
       setDownloadingPdf(false);
     }
@@ -142,7 +151,11 @@ export function VerifyStampView({
       )}
 
       {!loading && stamp && (
-        <div className="max-w-[700px] mx-auto space-y-3">
+        <div
+          className={`${
+            stamp.isHighValue && stamp.highValueChallan ? 'max-w-[760px]' : 'max-w-[700px]'
+          } mx-auto space-y-3`}
+        >
           <div className="no-print bg-white border border-neutral-200 rounded p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-start gap-3">
               {stamp.status === 'valid' ? (
@@ -159,12 +172,28 @@ export function VerifyStampView({
                   {stamp.status === 'valid' ? t.validBadge : t.cancelledBadge}
                 </p>
                 <p className="text-xs text-neutral-600 mt-0.5 font-mono tabular-nums">
-                  {stamp.id} · Rs {stamp.amount}/- · {stamp.applicantName} · {stamp.issueDateDisplay}
+                  {stamp.id} · Rs {stamp.amount.toLocaleString()}/- · {stamp.applicantName} ·{' '}
+                  {stamp.issueDateDisplay}
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {stamp.isHighValue && stamp.highValueChallan && (
+                <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-700 bg-neutral-50 border border-neutral-300 rounded px-2 py-1">
+                  <span>Pages:</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={20}
+                    value={hvPageCount}
+                    onChange={(e) =>
+                      setHvPageCount(Math.max(1, Math.min(20, Math.floor(Number(e.target.value) || 1))))
+                    }
+                    className="w-11 text-center font-mono font-bold text-neutral-900 bg-white border border-neutral-300 rounded px-1 py-0.5 focus:outline-none focus:border-[#1a7a3a]"
+                  />
+                </label>
+              )}
               <button
                 type="button"
                 disabled={downloadingPdf}
@@ -185,7 +214,15 @@ export function VerifyStampView({
             </div>
           </div>
 
-          <StampDocument stamp={stamp} template={stampTemplate} />
+          {stamp.isHighValue && stamp.highValueChallan ? (
+            <HighValueStampDocument
+              challan={stamp.highValueChallan}
+              pageCount={hvPageCount}
+              template={highStampTemplate}
+            />
+          ) : (
+            <StampDocument stamp={stamp} template={stampTemplate} />
+          )}
         </div>
       )}
     </div>

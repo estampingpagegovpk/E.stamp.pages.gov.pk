@@ -617,7 +617,11 @@ function PortalApp() {
               <h1 className="no-print text-center text-[22px] sm:text-[24px] font-bold text-[#222]">
                 Verify / Re-print Issued E-Stamp
               </h1>
-              <VerifyStampView lang="en" stampTemplate={config.lowStampTemplate} />
+              <VerifyStampView
+                lang="en"
+                stampTemplate={config.lowStampTemplate}
+                highStampTemplate={config.highStampTemplate}
+              />
             </div>
           ) : (
             <div className="space-y-5 pt-1">
@@ -834,7 +838,11 @@ function PortalApp() {
               onVendorUpdated={setVendor}
             />
           ) : page === 'verify' ? (
-            <VerifyStampView lang="en" stampTemplate={config.lowStampTemplate} />
+            <VerifyStampView
+              lang="en"
+              stampTemplate={config.lowStampTemplate}
+              highStampTemplate={config.highStampTemplate}
+            />
           ) : page === 'profile' ? (
             <VendorProfileView
               vendor={vendor}
@@ -932,7 +940,11 @@ function PortalApp() {
               </div>
             </div>
           ) : page === 'verify' ? (
-            <VerifyStampView lang="en" stampTemplate={config.lowStampTemplate} />
+            <VerifyStampView
+              lang="en"
+              stampTemplate={config.lowStampTemplate}
+              highStampTemplate={config.highStampTemplate}
+            />
           ) : (
             <AdminDashboardView
               section={adminSection}

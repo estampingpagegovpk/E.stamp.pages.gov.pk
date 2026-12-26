@@ -15,6 +15,7 @@ import {
   DEFAULT_HIGH_STAMP_TEMPLATE,
   DEFAULT_LOW_STAMP_TEMPLATE,
   getElementOffsetMm,
+  getElementScalePct,
   HighValueChallan,
   LogoPosition,
   PortalConfig,
@@ -183,6 +184,7 @@ export function AdminTemplateEditorView({
     ...base,
     ...(incoming || {}),
     layoutOffsets: { ...(incoming?.layoutOffsets || {}) },
+    layoutScales: { ...(incoming?.layoutScales || {}) },
   });
 
   const [lowDraft, setLowDraft] = useState<StampTemplateConfig>(() =>
@@ -247,19 +249,59 @@ export function AdminTemplateEditorView({
     });
   };
 
+  const handleResizeElement = (id: StampElementId, value: number) => {
+    setDraft((prev) => {
+      if (id === 'logo') {
+        return { ...prev, logoSize: Math.max(10, Math.min(65, Math.round(value))) };
+      }
+      if (id === 'watermark') {
+        return { ...prev, watermarkSize: Math.max(30, Math.min(190, Math.round(value))) };
+      }
+      const max = id === 'qr' ? 220 : 200;
+      const pct = Math.max(50, Math.min(max, Math.round(value)));
+      return {
+        ...prev,
+        layoutScales: {
+          ...(prev.layoutScales || {}),
+          [id]: pct,
+        },
+      };
+    });
+  };
+
   const handleResetElementPos = (id: StampElementId) => {
     handleMoveElement(id, 0, 0);
+    if (id === 'logo') {
+      handleResizeElement(id, activeTab === 'low' ? 14 : 32);
+    } else if (id === 'watermark') {
+      handleResizeElement(id, activeTab === 'low' ? 88 : 108);
+    } else {
+      handleResizeElement(id, 100);
+    }
   };
 
   const handleResetAllPositions = () => {
     setDraft((prev) => ({
       ...prev,
+      logoSize: activeTab === 'low' ? 14 : 32,
       logoOffsetX: 0,
       logoOffsetY: 0,
+      watermarkSize: activeTab === 'low' ? 88 : 108,
       watermarkOffsetX: 0,
       watermarkOffsetY: activeTab === 'high' ? 18 : 0,
       layoutOffsets: {},
+      layoutScales: {},
     }));
+  };
+
+  const getSizeMeta = (id: StampElementId): { min: number; max: number; value: number; unit: string } => {
+    if (id === 'logo') {
+      return { min: 10, max: 65, value: draft.logoSize ?? (activeTab === 'low' ? 14 : 32), unit: 'mm' };
+    }
+    if (id === 'watermark') {
+      return { min: 30, max: 190, value: draft.watermarkSize ?? (activeTab === 'low' ? 88 : 108), unit: 'mm' };
+    }
+    return { min: 50, max: id === 'qr' ? 220 : 200, value: getElementScalePct(draft, id), unit: '%' };
   };
 
   const draggableItems: Array<{ id: StampElementId; label: string }> =
@@ -822,6 +864,53 @@ export function AdminTemplateEditorView({
               </>
             )}
           </div>
+
+          {/* Element Sizes (Resize Everything!) */}
+          <div className="space-y-2.5 pt-2 border-t border-neutral-200">
+            <div className="flex items-center justify-between">
+              <label className="font-bold text-neutral-800">All Element Sizes</label>
+              <button
+                type="button"
+                onClick={() =>
+                  setDraft((p) => ({
+                    ...p,
+                    logoSize: activeTab === 'low' ? 14 : 32,
+                    watermarkSize: activeTab === 'low' ? 88 : 108,
+                    layoutScales: {},
+                  }))
+                }
+                className="text-[10.5px] font-semibold text-[#1a7a3a] hover:underline cursor-pointer"
+              >
+                Reset Sizes
+              </button>
+            </div>
+            {draggableItems
+              .filter((item) => item.id !== 'logo' && item.id !== 'watermark')
+              .map((item) => {
+                const meta = getSizeMeta(item.id);
+                return (
+                  <div key={item.id}>
+                    <div className="flex items-center justify-between mb-0.5">
+                      <span className="text-[11px] font-semibold text-neutral-700">
+                        {item.label} Size
+                      </span>
+                      <span className="font-mono text-[10.5px] font-bold text-[#1a7a3a] tabular-nums">
+                        {meta.value}
+                        {meta.unit}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={meta.min}
+                      max={meta.max}
+                      value={meta.value}
+                      onChange={(e) => handleResizeElement(item.id, Number(e.target.value))}
+                      className="w-full accent-[#1a7a3a] cursor-pointer"
+                    />
+                  </div>
+                );
+              })}
+          </div>
         </div>
 
         {/* Live Preview Pane */}
@@ -894,10 +983,36 @@ export function AdminTemplateEditorView({
                     onClick={handleResetAllPositions}
                     className="px-2 py-1 text-[11px] font-semibold text-red-700 bg-red-50 border border-red-200 rounded hover:bg-red-100 cursor-pointer"
                   >
-                    Reset All Positions
+                    Reset All
                   </button>
                 </div>
               </div>
+              {selectedElement && (() => {
+                const meta = getSizeMeta(selectedElement);
+                const selLabel =
+                  draggableItems.find((d) => d.id === selectedElement)?.label || selectedElement;
+                return (
+                  <div className="flex flex-wrap items-center gap-2 pt-1.5 border-t border-emerald-200">
+                    <span className="font-bold text-neutral-800 whitespace-nowrap">
+                      {selLabel} Size:
+                    </span>
+                    <input
+                      type="range"
+                      min={meta.min}
+                      max={meta.max}
+                      value={meta.value}
+                      onChange={(e) =>
+                        handleResizeElement(selectedElement, Number(e.target.value))
+                      }
+                      className="flex-1 min-w-[140px] accent-[#1a7a3a] cursor-pointer"
+                    />
+                    <span className="font-mono font-bold text-[#1a7a3a] tabular-nums w-14 text-right">
+                      {meta.value}
+                      {meta.unit}
+                    </span>
+                  </div>
+                );
+              })()}
               <div className="flex flex-wrap items-center gap-1.5">
                 {draggableItems.map((item) => (
                   <button

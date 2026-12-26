@@ -113,6 +113,12 @@ export function PublicQrVerifyPage({ stampId }: PublicQrVerifyPageProps) {
                 <span className="text-xs font-semibold text-neutral-500">e-Stamp ID</span>
                 <span className="font-mono font-bold text-neutral-900">{stamp.id}</span>
               </div>
+              {stamp.psid && (
+                <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr] px-6 py-3">
+                  <span className="text-xs font-semibold text-neutral-500">PSID</span>
+                  <span className="font-mono text-neutral-900">PSID-{stamp.psid}</span>
+                </div>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr] px-6 py-3">
                 <span className="text-xs font-semibold text-neutral-500">Denomination Type</span>
                 <span className="font-medium text-neutral-900">{stamp.type}</span>
@@ -120,11 +126,13 @@ export function PublicQrVerifyPage({ stampId }: PublicQrVerifyPageProps) {
               <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr] px-6 py-3">
                 <span className="text-xs font-semibold text-neutral-500">Amount</span>
                 <span className="font-bold text-neutral-900 tabular-nums">
-                  Rs {stamp.amount}/- ({stamp.amountInWords})
+                  Rs {stamp.amount.toLocaleString()}/- ({stamp.amountInWords})
                 </span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr] px-6 py-3">
-                <span className="text-xs font-semibold text-neutral-500">Description</span>
+                <span className="text-xs font-semibold text-neutral-500">
+                  {stamp.isHighValue ? 'Purpose' : 'Description'}
+                </span>
                 <span className="text-neutral-900">{stamp.description}</span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr] px-6 py-3">
@@ -145,10 +153,12 @@ export function PublicQrVerifyPage({ stampId }: PublicQrVerifyPageProps) {
                   <span className="font-mono text-neutral-900">{stamp.applicantContact}</span>
                 </div>
               )}
-              <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr] px-6 py-3">
-                <span className="text-xs font-semibold text-neutral-500">Agent</span>
-                <span className="text-neutral-900">{stamp.agent}</span>
-              </div>
+              {!stamp.isHighValue && (
+                <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr] px-6 py-3">
+                  <span className="text-xs font-semibold text-neutral-500">Agent</span>
+                  <span className="text-neutral-900">{stamp.agent}</span>
+                </div>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr] px-6 py-3">
                 <span className="text-xs font-semibold text-neutral-500">Address</span>
                 <span className="text-neutral-900">{stamp.address}</span>
@@ -163,16 +173,26 @@ export function PublicQrVerifyPage({ stampId }: PublicQrVerifyPageProps) {
                 </span>
                 <span className="text-neutral-900 tabular-nums">{stamp.validityDateDisplay}</span>
               </div>
+              {stamp.paidThroughChallan && (
+                <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr] px-6 py-3">
+                  <span className="text-xs font-semibold text-neutral-500">
+                    Paid Through Challan
+                  </span>
+                  <span className="font-mono text-neutral-900">{stamp.paidThroughChallan}</span>
+                </div>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr] px-6 py-3">
                 <span className="text-xs font-semibold text-neutral-500">Reason</span>
                 <span className="text-neutral-900">{stamp.reason}</span>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr] px-6 py-3">
-                <span className="text-xs font-semibold text-neutral-500">
-                  Vendor Information
-                </span>
-                <span className="text-neutral-900">{stamp.vendorInformation}</span>
-              </div>
+              {!stamp.isHighValue && (
+                <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr] px-6 py-3">
+                  <span className="text-xs font-semibold text-neutral-500">
+                    Vendor Information
+                  </span>
+                  <span className="text-neutral-900">{stamp.vendorInformation}</span>
+                </div>
+              )}
             </div>
           </div>
         )}

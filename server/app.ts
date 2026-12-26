@@ -110,6 +110,7 @@ const DEFAULT_CONFIG = {
     dividerText: '',
     showPageNumbers: false,
     layoutOffsets: {} as Record<string, { x: number; y: number }>,
+    layoutScales: {} as Record<string, number>,
   },
   highStampTemplate: {
     heading: 'E-STAMP',
@@ -142,6 +143,7 @@ const DEFAULT_CONFIG = {
     dividerText: 'Please Write Below This Line',
     showPageNumbers: true,
     layoutOffsets: {} as Record<string, { x: number; y: number }>,
+    layoutScales: {} as Record<string, number>,
   },
 };
 
@@ -3104,9 +3106,34 @@ async function buildApiApp(): Promise<express.Express> {
       const validPkt = new Date(pkt.getTime() + 7 * 24 * 60 * 60 * 1000);
       const validityDisplay = `${pad(validPkt.getUTCDate())}-${months[validPkt.getUTCMonth()]}-${validPkt.getUTCFullYear()}`;
 
+      const stampIdOut = String(hvRow.stamp_id || cleanId);
+      const psidOut = String(hvRow.psid || '');
+      const challanIdOut = String(hvRow.id || '');
+      const issuedIso = String(hvRow.issued_at || hvRow.created_at || '');
+      const createdIso = String(hvRow.created_at || issuedIso);
+      const updatedIso = String(hvRow.updated_at || issuedIso);
+      const firstPartySafe = {
+        name: String(firstParty.name || ''),
+        relationType: (String(firstParty.relationType || 'S/O') as 'S/O' | 'D/O' | 'W/O' | 'F/O' | 'Guardian' | 'Representative From'),
+        relationName: String(firstParty.relationName || ''),
+        cnic: String(firstParty.cnic || ''),
+        phone: '',
+        email: '',
+        address: String(firstParty.address || ''),
+      };
+      const secondPartySafe = {
+        name: String(secondParty.name || ''),
+        relationType: (String(secondParty.relationType || 'S/O') as 'S/O' | 'D/O' | 'W/O' | 'F/O' | 'Guardian' | 'Representative From'),
+        relationName: String(secondParty.relationName || ''),
+        cnic: String(secondParty.cnic || ''),
+        phone: '',
+        email: '',
+        address: String(secondParty.address || ''),
+      };
+
       res.json({
         stamp: {
-          id: String(hvRow.stamp_id || cleanId),
+          id: stampIdOut,
           serialNo: 0,
           vendorUid: String(hvRow.vendor_uid || ''),
           vendorInformation: `${String(hvRow.vendor_name || '')} | ${String(hvRow.vendor_code || '')} | ${String(hvRow.tehsil || '')}, ${String(hvRow.district || '')}`,
@@ -3114,19 +3141,56 @@ async function buildApiApp(): Promise<express.Express> {
           amount: Number(hvRow.denomination) || 0,
           amountInWords: String(hvRow.amount_in_words || ''),
           description: String(hvRow.purpose || ''),
-          applicantName: String(firstParty.name || ''),
-          applicantCnic: String(firstParty.cnic || ''),
-          relationType: String(firstParty.relationType || 'S/O'),
-          relationName: String(firstParty.relationName || ''),
-          applicantContact: String(firstParty.phone || ''),
-          applicantEmail: String(firstParty.email || ''),
+          applicantName: firstPartySafe.name,
+          applicantCnic: firstPartySafe.cnic,
+          relationType: firstPartySafe.relationType,
+          relationName: firstPartySafe.relationName,
+          applicantContact: '',
+          applicantEmail: '',
           agent: String(hvRow.tendered_by || 'Self'),
-          address: String(firstParty.address || ''),
-          reason: `in the favour of ${String(secondParty.name || '')} [${String(secondParty.cnic || '')}]`,
+          address: firstPartySafe.address,
+          reason: `in the favour of ${secondPartySafe.name}`,
           issueDateDisplay: issueDisplay,
           validityDateDisplay: validityDisplay,
           status: 'valid',
-          createdAt: String(hvRow.issued_at || hvRow.created_at || ''),
+          createdAt: issuedIso,
+          isHighValue: true,
+          psid: psidOut,
+          paidThroughChallan: challanIdOut,
+          highValueChallan: {
+            id: challanIdOut,
+            psid: psidOut,
+            vendorUid: String(hvRow.vendor_uid || ''),
+            vendorName: String(hvRow.vendor_name || ''),
+            vendorCode: String(hvRow.vendor_code || ''),
+            vendorPhone: '',
+            vendorCnic: '',
+            stampType: String(hvRow.stamp_type || 'Non-Judicial') === 'Judicial' ? 'Judicial' : 'Non-Judicial',
+            headOfAccount: String(hvRow.head_of_account || ''),
+            district: String(hvRow.district || ''),
+            tehsil: String(hvRow.tehsil || ''),
+            denomination: Number(hvRow.denomination) || 0,
+            amountInWords: String(hvRow.amount_in_words || ''),
+            purpose: String(hvRow.purpose || ''),
+            contractAmount: 0,
+            propertyAddress: String(hvRow.property_address || ''),
+            tenderedBy: String(hvRow.tendered_by || 'Self') === 'Agent' ? 'Agent' : 'Self',
+            agent: null,
+            firstParty: firstPartySafe,
+            secondParty: secondPartySafe,
+            paymentMethod: '',
+            transactionId: '',
+            senderAccount: '',
+            slipImage: '',
+            status: 'issued',
+            stampId: stampIdOut,
+            issuedAt: issuedIso,
+            adminNote: '',
+            printedOnDisplay: issueDisplay,
+            validTillDisplay: validityDisplay,
+            createdAt: createdIso,
+            updatedAt: updatedIso,
+          },
         },
       });
     }),
@@ -4660,6 +4724,20 @@ async function buildApiApp(): Promise<express.Express> {
     return out;
   }
 
+  function sanitizeLayoutScales(raw: unknown): Record<string, number> {
+    if (!raw || typeof raw !== 'object') return {};
+    const out: Record<string, number> = {};
+    for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+      if (!VALID_LAYOUT_IDS.has(key)) continue;
+      const max = key === 'qr' ? 220 : 200;
+      const pct = clampNum(val, 50, max, 100);
+      if (pct !== 100) {
+        out[key] = pct;
+      }
+    }
+    return out;
+  }
+
   function sanitizeStampTemplate(
     raw: unknown,
     fallback: typeof DEFAULT_CONFIG.highStampTemplate,
@@ -4704,6 +4782,7 @@ async function buildApiApp(): Promise<express.Express> {
       showPageNumbers:
         typeof obj.showPageNumbers === 'boolean' ? obj.showPageNumbers : fallback.showPageNumbers,
       layoutOffsets: sanitizeLayoutOffsets(obj.layoutOffsets),
+      layoutScales: sanitizeLayoutScales(obj.layoutScales),
     };
   }
 

@@ -5,6 +5,7 @@ import {
   computeWatermarkRectMm,
   DEFAULT_LOW_STAMP_TEMPLATE,
   getElementOffsetMm,
+  getElementScale,
   StampRecord,
   StampTemplateConfig,
 } from '../types';
@@ -97,6 +98,12 @@ export function StampDocument({
     ['Vendor Information :', stamp.vendorInformation],
   ];
 
+  const sHeading = getElementScale(tpl, 'heading');
+  const sSummary = getElementScale(tpl, 'summary');
+  const sDetails = getElementScale(tpl, 'details');
+  const sNote = getElementScale(tpl, 'note');
+  const sQr = getElementScale(tpl, 'qr');
+
   const isTopQr = tpl.qrPosition === 'top-right' || tpl.qrPosition === 'top-left';
   const isLeftQr = tpl.qrPosition === 'top-left' || tpl.qrPosition === 'bottom-left';
   const wmImage = tpl.watermarkImage || tpl.logoImage;
@@ -118,8 +125,9 @@ export function StampDocument({
   const headingTopMm = tpl.logoImage && logoPos === 'center' ? 32 : 14;
   const bandYmm = headingTopMm + 13 + (tpl.subHeading ? 4.5 : 0);
   const textStartXmm = isTopQr && isLeftQr ? 63 : 25;
+  const qrSizeMm = 21.5 * sQr;
   const qrCenterXmm = isLeftQr ? 39 : 167;
-  const qrXmm = qrCenterXmm - 10.75;
+  const qrXmm = qrCenterXmm - qrSizeMm / 2;
   const qrYmm = isTopQr ? bandYmm : 257;
   const detailsTopMm = bandYmm + 34.2;
 
@@ -215,14 +223,14 @@ export function StampDocument({
         >
           {headingDrag.badge}
           <h1
-            style={{ fontSize: mm(6.35), paddingBottom: mm(0.4) }}
+            style={{ fontSize: mm(6.35 * sHeading), paddingBottom: mm(0.4 * sHeading) }}
             className="inline-block font-extrabold tracking-[0.03em] text-black leading-none border-b-[2px] border-black"
           >
             {tpl.heading || 'E-STAMP'}
           </h1>
           {tpl.subHeading && (
             <p
-              style={{ fontSize: mm(3.35), marginTop: mm(1) }}
+              style={{ fontSize: mm(3.35 * sHeading), marginTop: mm(1 * sHeading) }}
               className="font-bold text-black leading-tight"
             >
               {tpl.subHeading}
@@ -246,10 +254,10 @@ export function StampDocument({
           className={`relative ${editMode ? 'pointer-events-auto' : ''} ${summaryDrag.className}`}
         >
           {summaryDrag.badge}
-          <div style={{ marginBottom: mm(2.6) }} className="overflow-hidden">
+          <div style={{ marginBottom: mm(2.6 * sSummary) }} className="overflow-hidden">
             <svg
               ref={barcodeRef}
-              style={{ width: mm(54), height: mm(8.2) }}
+              style={{ width: mm(54 * sSummary), height: mm(8.2 * sSummary) }}
               className="block"
             />
           </div>
@@ -259,9 +267,9 @@ export function StampDocument({
               <div
                 key={label}
                 style={{
-                  gridTemplateColumns: `${mm(36)} 1fr`,
-                  fontSize: mm(3.2),
-                  lineHeight: mm(4.9),
+                  gridTemplateColumns: `${mm(36 * sSummary)} 1fr`,
+                  fontSize: mm(3.2 * sSummary),
+                  lineHeight: mm(4.9 * sSummary),
                 }}
                 className="grid items-start"
               >
@@ -280,7 +288,7 @@ export function StampDocument({
         style={{
           left: mm(qrXmm),
           top: mm(qrYmm),
-          width: mm(21.5),
+          width: mm(qrSizeMm),
         }}
         className={`absolute ${editMode ? 'z-30' : 'z-20 pointer-events-none'}`}
       >
@@ -295,12 +303,12 @@ export function StampDocument({
               src={qrDataUrl}
               alt={`QR Code for ${stamp.id}`}
               draggable={false}
-              style={{ width: mm(21.5), height: mm(21.5) }}
+              style={{ width: mm(qrSizeMm), height: mm(qrSizeMm) }}
               className="object-contain block"
             />
           ) : (
             <div
-              style={{ width: mm(21.5), height: mm(21.5) }}
+              style={{ width: mm(qrSizeMm), height: mm(qrSizeMm) }}
               className="bg-neutral-100 flex items-center justify-center text-[10px] text-neutral-500"
             >
               QR
@@ -308,7 +316,7 @@ export function StampDocument({
           )}
           {tpl.qrCaption && (
             <span
-              style={{ fontSize: mm(2.85), marginTop: mm(1.4) }}
+              style={{ fontSize: mm(2.85 * sQr), marginTop: mm(1.4 * sQr) }}
               className="text-neutral-800 text-center leading-tight whitespace-nowrap"
             >
               {tpl.qrCaption}
@@ -332,9 +340,9 @@ export function StampDocument({
             <div
               key={label}
               style={{
-                gridTemplateColumns: `${mm(36)} 1fr`,
-                fontSize: mm(3.1),
-                lineHeight: mm(4.7),
+                gridTemplateColumns: `${mm(36 * sDetails)} 1fr`,
+                fontSize: mm(3.1 * sDetails),
+                lineHeight: mm(4.7 * sDetails),
               }}
               className="grid items-start"
             >
@@ -349,8 +357,8 @@ export function StampDocument({
           onPointerDown={noteDrag.onPointerDown}
           style={{
             marginTop: mm(4.5),
-            minHeight: mm(14),
-            padding: `${mm(1.2)} ${mm(3)}`,
+            minHeight: mm(14 * sNote),
+            padding: `${mm(1.2 * sNote)} ${mm(3 * sNote)}`,
             ...translateStyle('note'),
           }}
           className={`relative border-[1.5px] border-black bg-white/95 text-right flex items-center justify-end ${
@@ -361,7 +369,7 @@ export function StampDocument({
           <p
             dir="rtl"
             lang="ur"
-            style={{ fontSize: mm(2.85) }}
+            style={{ fontSize: mm(2.85 * sNote) }}
             className="font-urdu leading-[1.8] text-black w-full"
           >
             {tpl.urduNote || DEFAULT_LOW_STAMP_TEMPLATE.urduNote}

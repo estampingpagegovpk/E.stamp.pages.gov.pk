@@ -5,6 +5,7 @@ import {
   computeWatermarkRectMm,
   DEFAULT_LOW_STAMP_TEMPLATE,
   getElementOffsetMm,
+  getElementScale,
   StampRecord,
   StampTemplateConfig,
 } from '../types';
@@ -122,6 +123,7 @@ async function renderUrduNotePng(
   text: string,
   targetWidthMm: number,
   targetHeightMm: number,
+  fontScale = 1,
 ): Promise<{ dataUrl: string; heightMm: number }> {
   if (typeof document !== 'undefined' && document.fonts?.ready) {
     try {
@@ -155,19 +157,19 @@ async function renderUrduNotePng(
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
 
-  const padX = Math.round(3.0 * scale);
+  const padX = Math.round(3.0 * fontScale * scale);
   const maxTextWidth = widthPx - padX * 2;
   const fontFamily = '"Noto Nastaliq Urdu", "Noto Naskh Arabic", Tahoma, Arial, sans-serif';
   const noteText = text || STAMP_URDU_NOTE;
 
-  let fontSize = Math.round(2.75 * scale);
+  let fontSize = Math.round(2.75 * fontScale * scale);
   ctx.font = `500 ${fontSize}px ${fontFamily}`;
-  while (fontSize > 16 && ctx.measureText(noteText).width > maxTextWidth) {
+  while (fontSize > 12 && ctx.measureText(noteText).width > maxTextWidth) {
     fontSize -= 2;
     ctx.font = `500 ${fontSize}px ${fontFamily}`;
   }
 
-  ctx.fillText(noteText, widthPx - padX, Math.round(heightPx * 0.36));
+  ctx.fillText(noteText, widthPx - padX, Math.round(heightPx * 0.42));
 
   return {
     dataUrl: canvas.toDataURL('image/png'),
@@ -223,6 +225,12 @@ export async function downloadStampPdf(
   }
 
   // Optional Custom Logo (size, left/center/right, X/Y offset & natural aspect ratio preserved)
+  const sHeading = getElementScale(tpl, 'heading');
+  const sSummary = getElementScale(tpl, 'summary');
+  const sDetails = getElementScale(tpl, 'details');
+  const sNote = getElementScale(tpl, 'note');
+  const sQr = getElementScale(tpl, 'qr');
+
   const logoSizeMm = Math.max(10, Math.min(65, Number(tpl.logoSize ?? 14) || 14));
   const logoPos = tpl.logoPosition || 'left';
   const logoOff = getElementOffsetMm(tpl, 'logo');
@@ -263,26 +271,27 @@ export async function downloadStampPdf(
 
   // Centered Bold Underlined Heading
   const titleText = tpl.heading || 'E-STAMP';
+  const baseTitleY = headingTopY + 6.5 * sHeading + headingOff.y;
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(18);
+  doc.setFontSize(18 * sHeading);
   doc.setTextColor(0, 0, 0);
-  doc.text(titleText, pageWidth / 2 + headingOff.x, headingTopY + 6.5 + headingOff.y, {
+  doc.text(titleText, pageWidth / 2 + headingOff.x, baseTitleY, {
     align: 'center',
   });
   const titleWidth = doc.getTextWidth(titleText);
   doc.setDrawColor(0, 0, 0);
-  doc.setLineWidth(0.55);
+  doc.setLineWidth(Math.max(0.35, 0.55 * sHeading));
   doc.line(
     pageWidth / 2 - titleWidth / 2 + headingOff.x,
-    headingTopY + 7.5 + headingOff.y,
+    baseTitleY + 1.0 * sHeading,
     pageWidth / 2 + titleWidth / 2 + headingOff.x,
-    headingTopY + 7.5 + headingOff.y,
+    baseTitleY + 1.0 * sHeading,
   );
 
   let bandY = headingTopY + 13;
   if (tpl.subHeading) {
-    doc.setFontSize(9.5);
-    doc.text(tpl.subHeading, pageWidth / 2 + headingOff.x, headingTopY + 12 + headingOff.y, {
+    doc.setFontSize(9.5 * sHeading);
+    doc.text(tpl.subHeading, pageWidth / 2 + headingOff.x, baseTitleY + 5.5 * sHeading, {
       align: 'center',
     });
     bandY += 4.5;
@@ -299,8 +308,8 @@ export async function downloadStampPdf(
       'PNG',
       textStartX + summaryOff.x,
       bandY + summaryOff.y,
-      54,
-      8.2,
+      54 * sSummary,
+      8.2 * sSummary,
       undefined,
       'FAST',
     );
@@ -313,22 +322,26 @@ export async function downloadStampPdf(
     ['Type :', stamp.type],
     ['Amount :', `Rs ${stamp.amount}/-`],
   ];
-  let sy = bandY + 13.5;
+  let sy = bandY + 13.5 * sSummary;
   for (const [label, value] of topRows) {
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(9.0);
+    doc.setFontSize(9.0 * sSummary);
     doc.setTextColor(65, 65, 65);
     doc.text(label, textStartX + summaryOff.x, sy + summaryOff.y);
 
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9.2);
+    doc.setFontSize(9.2 * sSummary);
     doc.setTextColor(0, 0, 0);
-    doc.text(String(value || '—'), textStartX + valueOffsetX + summaryOff.x, sy + summaryOff.y);
-    sy += 4.9;
+    doc.text(
+      String(value || '—'),
+      textStartX + valueOffsetX * sSummary + summaryOff.x,
+      sy + summaryOff.y,
+    );
+    sy += 4.9 * sSummary;
   }
 
   // QR placement
-  const qrSize = 21.5;
+  const qrSize = 21.5 * sQr;
   const qrCenterX = (isLeftQr ? marginX + 14 : marginX + contentWidth - 18) + qrOff.x;
   const qrX = qrCenterX - qrSize / 2;
   const qrY = (isTopQr ? bandY : pageHeight - 40) + qrOff.y;
@@ -347,12 +360,12 @@ export async function downloadStampPdf(
 
   if (tpl.qrCaption) {
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8.2);
+    doc.setFontSize(8.2 * sQr);
     doc.setTextColor(35, 35, 35);
-    doc.text(tpl.qrCaption, qrCenterX, qrY + qrSize + 4.8, { align: 'center' });
+    doc.text(tpl.qrCaption, qrCenterX, qrY + qrSize + 4.8 * sQr, { align: 'center' });
   }
 
-  // Aligned detail rows
+  // Aligned detail rows (fixed top anchor matching StampDocument.tsx!)
   const detailRows: Array<[string, string]> = [
     ['Description :', stamp.description],
     ['Applicant :', `${stamp.applicantName} [${stamp.applicantCnic}]`],
@@ -366,12 +379,12 @@ export async function downloadStampPdf(
     ['Vendor Information :', stamp.vendorInformation],
   ];
 
-  let y = sy + 6.0;
-  const valX = marginX + valueOffsetX;
-  const valMaxW = contentWidth - valueOffsetX;
+  let y = bandY + 34.2;
+  const valX = marginX + valueOffsetX * sDetails;
+  const valMaxW = Math.max(40, contentWidth - valueOffsetX * sDetails);
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.8);
+  doc.setFontSize(8.8 * sDetails);
 
   for (const [label, rawValue] of detailRows) {
     const val = String(rawValue || '—');
@@ -383,18 +396,19 @@ export async function downloadStampPdf(
     doc.setTextColor(20, 20, 20);
     doc.text(lines, valX + detailsOff.x, y + detailsOff.y);
 
-    y += lines.length * 3.8 + 1.1;
+    y += (lines.length * 3.8 + 1.1) * sDetails;
   }
 
   // Urdu Note Box
   const boxY = y + 4.5 + noteOff.y;
   const boxX = marginX + noteOff.x;
-  const boxHeight = 14.0;
-  const innerPad = 0.6;
+  const boxHeight = 14.0 * sNote;
+  const innerPad = 0.6 * sNote;
   const noteImg = await renderUrduNotePng(
     tpl.urduNote,
     contentWidth - innerPad * 2,
     boxHeight - innerPad * 2,
+    sNote,
   );
 
   doc.setFillColor(255, 255, 255);

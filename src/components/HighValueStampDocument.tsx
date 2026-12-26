@@ -4,6 +4,7 @@ import {
   computeWatermarkRectMm,
   DEFAULT_HIGH_STAMP_TEMPLATE,
   getElementOffsetMm,
+  getElementScale,
   HighValueChallan,
   StampTemplateConfig,
 } from '../types';
@@ -144,14 +145,22 @@ export function HighValueStampDocument({
     ['Issue Date', issueDisplay],
     ['Delisted On/Validity', validityDisplay],
     ['Paid Through Challan', challan.id],
-    ['Reason', `in the favour of ${challan.secondParty.name} [${challan.secondParty.cnic}]`],
+    ['Reason', `in the favour of ${challan.secondParty.name}`],
   ];
 
+  const sHeading = getElementScale(tpl, 'heading');
+  const sSummary = getElementScale(tpl, 'summary');
+  const sDetails = getElementScale(tpl, 'details');
+  const sDivider = getElementScale(tpl, 'divider');
+  const sQr = getElementScale(tpl, 'qr');
+  const sPageNum = getElementScale(tpl, 'pageNumber');
+
+  const qrSizeMm = 23 * sQr;
   const qrPos = tpl.qrPosition || 'bottom-right';
   const qrIsTop = qrPos === 'top-right' || qrPos === 'top-left';
   const qrIsLeft = qrPos === 'top-left' || qrPos === 'bottom-left';
-  const qrXmm = qrIsLeft ? 16 : 210 - 16 - 23;
-  const qrYmm = qrIsTop ? 12 : 297 - 39;
+  const qrXmm = qrIsLeft ? 16 : 210 - 16 - qrSizeMm;
+  const qrYmm = qrIsTop ? 12 : 297 - 16 - qrSizeMm;
 
   const wmImage = tpl.watermarkImage || tpl.logoImage;
   const wmOpacity = Math.max(0, Math.min(1, (tpl.watermarkOpacity ?? 18) / 100));
@@ -192,7 +201,7 @@ export function HighValueStampDocument({
       style={{
         left: mm(qrXmm),
         top: mm(qrYmm),
-        width: mm(23),
+        width: mm(qrSizeMm),
       }}
       className={`absolute ${interactive ? 'z-30' : 'z-20 pointer-events-none'}`}
     >
@@ -207,12 +216,12 @@ export function HighValueStampDocument({
             src={qrDataUrl}
             alt={`Verification QR for ${stampId}`}
             draggable={false}
-            style={{ width: mm(23), height: mm(23) }}
+            style={{ width: mm(qrSizeMm), height: mm(qrSizeMm) }}
             className="object-contain block"
           />
         ) : (
           <div
-            style={{ width: mm(23), height: mm(23) }}
+            style={{ width: mm(qrSizeMm), height: mm(qrSizeMm) }}
             className="border border-neutral-300 flex items-center justify-center text-[9px] text-neutral-400"
           >
             QR
@@ -220,7 +229,7 @@ export function HighValueStampDocument({
         )}
         {tpl.qrCaption && (
           <span
-            style={{ fontSize: mm(2.5), marginTop: mm(1) }}
+            style={{ fontSize: mm(2.5 * sQr), marginTop: mm(1 * sQr) }}
             className="text-neutral-700 text-center whitespace-nowrap leading-tight"
           >
             {tpl.qrCaption}
@@ -331,14 +340,14 @@ export function HighValueStampDocument({
                   >
                     {headingDrag.badge}
                     <h1
-                      style={{ fontSize: mm(6.17) }}
+                      style={{ fontSize: mm(6.17 * sHeading) }}
                       className="font-extrabold tracking-[0.02em] leading-[1.12] text-black"
                     >
                       {tpl.heading || 'E-STAMP'}
                     </h1>
                     {tpl.subHeading && (
                       <p
-                        style={{ fontSize: mm(4.58), marginTop: mm(0.8) }}
+                        style={{ fontSize: mm(4.58 * sHeading), marginTop: mm(0.8 * sHeading) }}
                         className="font-extrabold tracking-[0.01em] leading-[1.15] text-black"
                       >
                         {tpl.subHeading}
@@ -367,18 +376,24 @@ export function HighValueStampDocument({
                   >
                     {summaryDrag.badge}
                     <p
-                      style={{ fontSize: mm(3.7), lineHeight: mm(7) }}
-                      className="font-semibold tracking-tight tabular-nums"
+                      style={{ fontSize: mm(3.5 * sSummary), lineHeight: mm(7 * sSummary) }}
+                      className="font-normal tracking-tight tabular-nums"
                     >
                       {stampId}
                     </p>
-                    <p style={{ fontSize: mm(3.5), lineHeight: mm(7) }} className="tabular-nums">
+                    <p
+                      style={{ fontSize: mm(3.5 * sSummary), lineHeight: mm(7 * sSummary) }}
+                      className="tabular-nums"
+                    >
                       PSID-{challan.psid}
                     </p>
-                    <p style={{ fontSize: mm(3.5), lineHeight: mm(7) }} className="tabular-nums">
+                    <p
+                      style={{ fontSize: mm(3.5 * sSummary), lineHeight: mm(7 * sSummary) }}
+                      className="tabular-nums"
+                    >
                       Rs {challan.denomination.toLocaleString()}/-
                     </p>
-                    <p style={{ fontSize: mm(3.5), lineHeight: mm(5.2) }}>
+                    <p style={{ fontSize: mm(3.5 * sSummary), lineHeight: mm(5.2 * sSummary) }}>
                       {challan.amountInWords}
                     </p>
                   </div>
@@ -401,9 +416,9 @@ export function HighValueStampDocument({
                       <div
                         key={label}
                         style={{
-                          gridTemplateColumns: `${mm(45)} ${mm(4)} 1fr`,
-                          fontSize: mm(3.35),
-                          lineHeight: mm(4.9),
+                          gridTemplateColumns: `${mm(45 * sDetails)} ${mm(4 * sDetails)} 1fr`,
+                          fontSize: mm(3.35 * sDetails),
+                          lineHeight: mm(4.9 * sDetails),
                         }}
                         className="grid items-start"
                       >
@@ -429,7 +444,7 @@ export function HighValueStampDocument({
                       {dividerDrag.badge}
                       <div className="flex-1 h-[1px] bg-neutral-400" />
                       <span
-                        style={{ fontSize: mm(2.65), margin: `0 ${mm(3)}` }}
+                        style={{ fontSize: mm(2.65 * sDivider), margin: `0 ${mm(3 * sDivider)}` }}
                         className="font-bold text-neutral-700 whitespace-nowrap tracking-wide"
                       >
                         {dividerLabel}
@@ -456,7 +471,7 @@ export function HighValueStampDocument({
                 >
                   {isFirstPage && pageNumDrag.badge}
                   <span
-                    style={{ fontSize: mm(3) }}
+                    style={{ fontSize: mm(3 * sPageNum) }}
                     className="font-bold text-neutral-700 tabular-nums whitespace-nowrap"
                   >
                     Page {pageNum} of {totalPages}

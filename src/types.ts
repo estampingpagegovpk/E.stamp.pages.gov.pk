@@ -93,6 +93,7 @@ export interface StampElementOffset {
 }
 
 export type StampLayoutOffsets = Partial<Record<StampElementId, StampElementOffset>>;
+export type StampLayoutScales = Partial<Record<StampElementId, number>>; // percentage (50..220, default 100)
 
 export interface StampTemplateConfig {
   heading: string;
@@ -115,6 +116,7 @@ export interface StampTemplateConfig {
   dividerText: string;
   showPageNumbers: boolean;
   layoutOffsets?: StampLayoutOffsets;
+  layoutScales?: StampLayoutScales;
 }
 
 export const DEFAULT_LOW_STAMP_TEMPLATE: StampTemplateConfig = {
@@ -138,6 +140,8 @@ export const DEFAULT_LOW_STAMP_TEMPLATE: StampTemplateConfig = {
   watermarkOffsetY: 0,
   dividerText: '',
   showPageNumbers: false,
+  layoutOffsets: {},
+  layoutScales: {},
 };
 
 export const DEFAULT_HIGH_STAMP_TEMPLATE: StampTemplateConfig = {
@@ -162,7 +166,25 @@ export const DEFAULT_HIGH_STAMP_TEMPLATE: StampTemplateConfig = {
   dividerText: 'Please Write Below This Line',
   showPageNumbers: true,
   layoutOffsets: {},
+  layoutScales: {},
 };
+
+export function getElementScalePct(
+  tpl: StampTemplateConfig | undefined,
+  id: StampElementId,
+): number {
+  const raw = Number(tpl?.layoutScales?.[id] ?? 100);
+  if (!Number.isFinite(raw)) return 100;
+  const max = id === 'qr' ? 220 : 200;
+  return Math.max(50, Math.min(max, Math.round(raw)));
+}
+
+export function getElementScale(
+  tpl: StampTemplateConfig | undefined,
+  id: StampElementId,
+): number {
+  return getElementScalePct(tpl, id) / 100;
+}
 
 export function getElementOffsetMm(
   tpl: StampTemplateConfig | undefined,
@@ -342,6 +364,10 @@ export interface StampRecord {
   validityDateDisplay: string;
   status: 'valid' | 'cancelled';
   createdAt: string;
+  isHighValue?: boolean;
+  psid?: string;
+  paidThroughChallan?: string;
+  highValueChallan?: HighValueChallan;
 }
 
 export interface HighValueParty {
