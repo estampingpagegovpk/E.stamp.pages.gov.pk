@@ -660,20 +660,22 @@ export function AdminTemplateEditorView({
               />
             </div>
 
-            <div>
-              <label className="block font-semibold text-neutral-700 mb-1">
-                Urdu Note (Inside Box)
-              </label>
-              <textarea
-                dir="rtl"
-                lang="ur"
-                rows={3}
-                maxLength={400}
-                value={draft.urduNote}
-                onChange={(e) => setDraft((p) => ({ ...p, urduNote: e.target.value }))}
-                className="w-full px-2.5 py-1.5 font-urdu text-xs leading-relaxed border border-neutral-300 rounded focus:outline-none focus:border-[#1a7a3a]"
-              />
-            </div>
+            {activeTab === 'low' && (
+              <div>
+                <label className="block font-semibold text-neutral-700 mb-1">
+                  Urdu Note (Inside Box)
+                </label>
+                <textarea
+                  dir="rtl"
+                  lang="ur"
+                  rows={3}
+                  maxLength={400}
+                  value={draft.urduNote}
+                  onChange={(e) => setDraft((p) => ({ ...p, urduNote: e.target.value }))}
+                  className="w-full px-2.5 py-1.5 font-urdu text-xs leading-relaxed border border-neutral-300 rounded focus:outline-none focus:border-[#1a7a3a]"
+                />
+              </div>
+            )}
 
             {activeTab === 'high' && (
               <>

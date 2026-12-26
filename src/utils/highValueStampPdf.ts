@@ -7,7 +7,12 @@ import {
   StampTemplateConfig,
 } from '../types';
 import { formatHvIssueDate, formatHvValidityDate } from '../components/HighValueStampDocument';
-import { getStampVerificationUrl } from './stampPdf';
+import {
+  fitImageInSquareMm,
+  getStampVerificationUrl,
+  prepareContainedPdfImage,
+  PreparedPdfImage,
+} from './stampPdf';
 
 function renderSealPng(opacity01 = 1, muted = false): string {
   const size = 512;
@@ -92,78 +97,6 @@ function renderSealPng(opacity01 = 1, muted = false): string {
   return canvas.toDataURL('image/png');
 }
 
-function imageWithOpacityPng(src: string, opacity01: number): Promise<string> {
-  return new Promise((resolve) => {
-    if (!src) {
-      resolve('');
-      return;
-    }
-    const img = new Image();
-    img.onload = () => {
-      const size = 512;
-      const scale = Math.min(size / img.width, size / img.height);
-      const w = Math.max(1, Math.round(img.width * scale));
-      const h = Math.max(1, Math.round(img.height * scale));
-      const canvas = document.createElement('canvas');
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        resolve('');
-        return;
-      }
-      ctx.globalAlpha = Math.max(0, Math.min(1, opacity01));
-      ctx.drawImage(img, 0, 0, w, h);
-      resolve(canvas.toDataURL('image/png'));
-    };
-    img.onerror = () => resolve('');
-    img.src = src;
-  });
-}
-
-async function renderUrduBoxPng(
-  text: string,
-  widthMm: number,
-): Promise<{ dataUrl: string; heightMm: number }> {
-  if (typeof document !== 'undefined' && document.fonts?.ready) {
-    try {
-      await document.fonts.ready;
-    } catch {
-      // continue
-    }
-  }
-  const pxPerMm = 10;
-  const w = Math.round(widthMm * pxPerMm);
-  const h = Math.round(16 * pxPerMm);
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return { dataUrl: '', heightMm: 16 };
-
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, w, h);
-  ctx.strokeStyle = '#000000';
-  ctx.lineWidth = 4;
-  ctx.strokeRect(2, 2, w - 4, h - 4);
-
-  const noteText = text || DEFAULT_HIGH_STAMP_TEMPLATE.urduNote;
-  ctx.fillStyle = '#000000';
-  ctx.direction = 'rtl';
-  ctx.textAlign = 'right';
-  ctx.textBaseline = 'middle';
-  let fontSize = Math.round(3.6 * pxPerMm);
-  const maxW = w - 68;
-  ctx.font = `400 ${fontSize}px "Noto Nastaliq Urdu", Arial, sans-serif`;
-  while (fontSize > 16 && ctx.measureText(noteText).width > maxW) {
-    fontSize -= 2;
-    ctx.font = `400 ${fontSize}px "Noto Nastaliq Urdu", Arial, sans-serif`;
-  }
-  ctx.fillText(noteText, w - 34, h / 2 + 4);
-
-  return { dataUrl: canvas.toDataURL('image/png'), heightMm: 16 };
-}
-
 export async function downloadHighValueStampPdf(
   challan: HighValueChallan,
   pageCount = 1,
@@ -197,13 +130,15 @@ export async function downloadHighValueStampPdf(
 
   const wmOpacity01 = Math.max(0, Math.min(1, (tpl.watermarkOpacity ?? 18) / 100));
   const wmSource = tpl.watermarkImage || tpl.logoImage;
-  const watermarkPng = tpl.showWatermark
+  const watermarkPrepared: PreparedPdfImage | null = tpl.showWatermark
     ? wmSource
-      ? await imageWithOpacityPng(wmSource, wmOpacity01)
-      : renderSealPng(wmOpacity01, true)
-    : '';
+      ? await prepareContainedPdfImage(wmSource, wmOpacity01, 900)
+      : { dataUrl: renderSealPng(wmOpacity01, true), aspectRatio: 1 }
+    : null;
 
-  const logoPng = tpl.logoImage ? tpl.logoImage : renderSealPng(1, false);
+  const logoPrepared: PreparedPdfImage | null = tpl.logoImage
+    ? await prepareContainedPdfImage(tpl.logoImage, 1, 800)
+    : { dataUrl: renderSealPng(1, false), aspectRatio: 1 };
 
   const drawQr = () => {
     doc.addImage(qrDataUrl, 'PNG', qrX, qrY, qrSize, qrSize);
@@ -222,9 +157,24 @@ export async function downloadHighValueStampPdf(
   const logoOffX = Math.max(-40, Math.min(40, Number(tpl.logoOffsetX ?? 0) || 0));
   const logoOffY = Math.max(-20, Math.min(40, Number(tpl.logoOffsetY ?? 0) || 0));
 
-  // Page 1 Watermark (drawn FIRST so it sits cleanly behind all text!)
-  if (watermarkPng) {
-    doc.addImage(watermarkPng, 'PNG', wmBoxP1.xMm, wmBoxP1.yMm, wmBoxP1.sizeMm, wmBoxP1.sizeMm);
+  // Page 1 Watermark (drawn FIRST behind all text, exact aspect ratio preserved)
+  if (watermarkPrepared?.dataUrl) {
+    const wmDrawP1 = fitImageInSquareMm(
+      wmBoxP1.xMm,
+      wmBoxP1.yMm,
+      wmBoxP1.sizeMm,
+      watermarkPrepared.aspectRatio,
+    );
+    doc.addImage(
+      watermarkPrepared.dataUrl,
+      'PNG',
+      wmDrawP1.x,
+      wmDrawP1.y,
+      wmDrawP1.w,
+      wmDrawP1.h,
+      undefined,
+      'FAST',
+    );
   }
 
   // Page 1 Header
@@ -237,7 +187,7 @@ export async function downloadHighValueStampPdf(
     doc.text(tpl.subHeading, pageW / 2, 25, { align: 'center' });
   }
 
-  // Logo / Seal (Left / Center / Right + custom size & X/Y offset)
+  // Logo / Seal (Left / Center / Right + custom size, X/Y offset & natural aspect ratio preserved)
   const logoX =
     logoPos === 'right'
       ? pageW - marginX - logoSizeMm + logoOffX
@@ -245,9 +195,24 @@ export async function downloadHighValueStampPdf(
       ? pageW / 2 - logoSizeMm / 2 + logoOffX
       : marginX + 2 + logoOffX;
   const logoY = 31 + logoOffY;
-  if (logoPng) {
+  if (logoPrepared?.dataUrl) {
     try {
-      doc.addImage(logoPng, 'PNG', logoX, logoY, logoSizeMm, logoSizeMm);
+      const drawLogo = fitImageInSquareMm(
+        logoX,
+        logoY,
+        logoSizeMm,
+        logoPrepared.aspectRatio,
+      );
+      doc.addImage(
+        logoPrepared.dataUrl,
+        'PNG',
+        drawLogo.x,
+        drawLogo.y,
+        drawLogo.w,
+        drawLogo.h,
+        undefined,
+        'FAST',
+      );
     } catch {
       // skip invalid image
     }
@@ -299,25 +264,21 @@ export async function downloadHighValueStampPdf(
     y += Math.max(1, wrapped.length) * 4.9;
   }
 
-  // Urdu Note Box
-  y += 4;
-  const noteImg = await renderUrduBoxPng(tpl.urduNote, contentW);
-  if (noteImg.dataUrl) {
-    doc.addImage(noteImg.dataUrl, 'PNG', marginX, y, contentW, noteImg.heightMm);
-  }
-  y += noteImg.heightMm + 11;
+  // Keep exact original divider spacing with only the middle Urdu note box removed
+  y += 11;
 
   // Divider text
-  if (tpl.dividerText) {
+  const dividerLabel = tpl.dividerText ?? DEFAULT_HIGH_STAMP_TEMPLATE.dividerText;
+  if (dividerLabel) {
     doc.setDrawColor(140, 140, 140);
     doc.setLineWidth(0.35);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.5);
     doc.setTextColor(60, 60, 60);
-    const labelHalf = doc.getTextWidth(tpl.dividerText) / 2 + 3;
+    const labelHalf = doc.getTextWidth(dividerLabel) / 2 + 3;
     doc.line(marginX, y, pageW / 2 - labelHalf, y);
     doc.line(pageW / 2 + labelHalf, y, pageW - marginX, y);
-    doc.text(tpl.dividerText, pageW / 2, y + 1, { align: 'center' });
+    doc.text(dividerLabel, pageW / 2, y + 1, { align: 'center' });
   }
 
   // Page 1 Page Number + QR
@@ -332,8 +293,23 @@ export async function downloadHighValueStampPdf(
   // Continuation Pages (2..N)
   for (let p = 2; p <= totalPages; p++) {
     doc.addPage('a4', 'portrait');
-    if (watermarkPng) {
-      doc.addImage(watermarkPng, 'PNG', wmBoxPn.xMm, wmBoxPn.yMm, wmBoxPn.sizeMm, wmBoxPn.sizeMm);
+    if (watermarkPrepared?.dataUrl) {
+      const wmDrawPn = fitImageInSquareMm(
+        wmBoxPn.xMm,
+        wmBoxPn.yMm,
+        wmBoxPn.sizeMm,
+        watermarkPrepared.aspectRatio,
+      );
+      doc.addImage(
+        watermarkPrepared.dataUrl,
+        'PNG',
+        wmDrawPn.x,
+        wmDrawPn.y,
+        wmDrawPn.w,
+        wmDrawPn.h,
+        undefined,
+        'FAST',
+      );
     }
     if (tpl.showPageNumbers) {
       doc.setFont('helvetica', 'bold');

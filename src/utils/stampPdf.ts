@@ -36,33 +36,85 @@ function renderBarcodePng(value: string): string {
   return canvas.toDataURL('image/png');
 }
 
-function imageWithOpacityPng(src: string, opacity01: number): Promise<string> {
+export interface PreparedPdfImage {
+  dataUrl: string;
+  aspectRatio: number; // naturalWidth / naturalHeight
+}
+
+/**
+ * Loads an image source, optionally applies opacity, preserves its exact natural
+ * aspect ratio (preventing circular logos/watermarks from stretching into ovals),
+ * and outputs a clean PNG data URL ready for jsPDF.
+ */
+export function prepareContainedPdfImage(
+  src: string,
+  opacity01 = 1,
+  maxDim = 800,
+): Promise<PreparedPdfImage | null> {
   return new Promise((resolve) => {
     if (!src) {
-      resolve('');
+      resolve(null);
       return;
     }
     const img = new Image();
+    if (!src.startsWith('data:')) {
+      img.crossOrigin = 'anonymous';
+    }
     img.onload = () => {
-      const size = 512;
-      const scale = Math.min(size / img.width, size / img.height);
-      const w = Math.max(1, Math.round(img.width * scale));
-      const h = Math.max(1, Math.round(img.height * scale));
+      const natW = img.naturalWidth || img.width;
+      const natH = img.naturalHeight || img.height;
+      if (!natW || !natH) {
+        resolve(null);
+        return;
+      }
+      const scale = Math.max(natW, natH) > maxDim ? maxDim / Math.max(natW, natH) : 1;
+      const w = Math.max(1, Math.round(natW * scale));
+      const h = Math.max(1, Math.round(natH * scale));
       const canvas = document.createElement('canvas');
       canvas.width = w;
       canvas.height = h;
       const ctx = canvas.getContext('2d');
       if (!ctx) {
-        resolve('');
+        resolve({ dataUrl: src, aspectRatio: natW / natH });
         return;
       }
+      ctx.clearRect(0, 0, w, h);
       ctx.globalAlpha = Math.max(0, Math.min(1, opacity01));
       ctx.drawImage(img, 0, 0, w, h);
-      resolve(canvas.toDataURL('image/png'));
+      resolve({
+        dataUrl: canvas.toDataURL('image/png'),
+        aspectRatio: natW / natH,
+      });
     };
-    img.onerror = () => resolve('');
+    img.onerror = () => resolve(null);
     img.src = src;
   });
+}
+
+/**
+ * Fits an image inside a square bounding box preserving its natural aspect ratio
+ * and centering it cleanly inside that box.
+ */
+export function fitImageInSquareMm(
+  boxX: number,
+  boxY: number,
+  boxSize: number,
+  aspectRatio: number,
+): { x: number; y: number; w: number; h: number } {
+  const safeRatio = Number.isFinite(aspectRatio) && aspectRatio > 0 ? aspectRatio : 1;
+  let w = boxSize;
+  let h = boxSize;
+  if (safeRatio > 1) {
+    h = boxSize / safeRatio;
+  } else if (safeRatio < 1) {
+    w = boxSize * safeRatio;
+  }
+  return {
+    x: boxX + (boxSize - w) / 2,
+    y: boxY + (boxSize - h) / 2,
+    w,
+    h,
+  };
 }
 
 async function renderUrduNotePng(
@@ -145,17 +197,31 @@ export async function downloadStampPdf(
   const valueOffsetX = 36;
   const topY = 14;
 
-  // Optional Watermark behind content (size & position customizable)
+  // Optional Watermark behind content (size, position & natural aspect ratio preserved)
   const wmSrc = tpl.watermarkImage || tpl.logoImage;
   if (tpl.showWatermark && wmSrc) {
-    const wmPng = await imageWithOpacityPng(wmSrc, (tpl.watermarkOpacity ?? 15) / 100);
-    if (wmPng) {
+    const wmPrepared = await prepareContainedPdfImage(
+      wmSrc,
+      (tpl.watermarkOpacity ?? 15) / 100,
+      900,
+    );
+    if (wmPrepared) {
       const box = computeWatermarkRectMm(tpl, 88, 128);
-      doc.addImage(wmPng, 'PNG', box.xMm, box.yMm, box.sizeMm, box.sizeMm, undefined, 'FAST');
+      const drawBox = fitImageInSquareMm(box.xMm, box.yMm, box.sizeMm, wmPrepared.aspectRatio);
+      doc.addImage(
+        wmPrepared.dataUrl,
+        'PNG',
+        drawBox.x,
+        drawBox.y,
+        drawBox.w,
+        drawBox.h,
+        undefined,
+        'FAST',
+      );
     }
   }
 
-  // Optional Custom Logo (size, left/center/right & X/Y offset customizable)
+  // Optional Custom Logo (size, left/center/right, X/Y offset & natural aspect ratio preserved)
   const logoSizeMm = Math.max(10, Math.min(65, Number(tpl.logoSize ?? 14) || 14));
   const logoPos = tpl.logoPosition || 'left';
   const logoOffX = Math.max(-40, Math.min(40, Number(tpl.logoOffsetX ?? 0) || 0));
@@ -163,16 +229,29 @@ export async function downloadStampPdf(
   let headingTopY = topY;
   if (tpl.logoImage) {
     try {
-      const logoX =
-        logoPos === 'right'
-          ? marginX + contentWidth - logoSizeMm + logoOffX
-          : logoPos === 'center'
-          ? pageWidth / 2 - logoSizeMm / 2 + logoOffX
-          : marginX + logoOffX;
-      const logoY = topY - 1 + logoOffY;
-      doc.addImage(tpl.logoImage, 'PNG', logoX, logoY, logoSizeMm, logoSizeMm, undefined, 'FAST');
-      if (logoPos === 'center') {
-        headingTopY = logoY + logoSizeMm + 2;
+      const logoPrepared = await prepareContainedPdfImage(tpl.logoImage, 1, 800);
+      if (logoPrepared) {
+        const logoX =
+          logoPos === 'right'
+            ? marginX + contentWidth - logoSizeMm + logoOffX
+            : logoPos === 'center'
+            ? pageWidth / 2 - logoSizeMm / 2 + logoOffX
+            : marginX + logoOffX;
+        const logoY = topY - 1 + logoOffY;
+        const drawLogo = fitImageInSquareMm(logoX, logoY, logoSizeMm, logoPrepared.aspectRatio);
+        doc.addImage(
+          logoPrepared.dataUrl,
+          'PNG',
+          drawLogo.x,
+          drawLogo.y,
+          drawLogo.w,
+          drawLogo.h,
+          undefined,
+          'FAST',
+        );
+        if (logoPos === 'center') {
+          headingTopY = drawLogo.y + drawLogo.h + 2;
+        }
       }
     } catch {
       // skip invalid image

@@ -192,7 +192,7 @@ export function HighValueStampDocument({
                   style={{ opacity: wmOpacity }}
                 >
                   <div
-                    className="absolute -translate-x-1/2 -translate-y-1/2"
+                    className="absolute -translate-x-1/2 -translate-y-1/2 aspect-square flex items-center justify-center"
                     style={{
                       left: `${box.centerXPercent}%`,
                       top: `${box.centerYPercent}%`,
@@ -204,10 +204,10 @@ export function HighValueStampDocument({
                         src={wmImage}
                         alt=""
                         aria-hidden="true"
-                        className="w-full h-auto object-contain"
+                        className="max-w-full max-h-full w-auto h-auto object-contain"
                       />
                     ) : (
-                      <PrivateIdSeal muted className="w-full h-auto" />
+                      <PrivateIdSeal muted className="w-full h-full" />
                     )}
                   </div>
                 </div>
@@ -286,23 +286,12 @@ export function HighValueStampDocument({
                   ))}
                 </div>
 
-                {/* Bordered White Urdu Note Box */}
-                <div className="mt-5 border-[1.4px] border-black bg-white/95 px-4 py-3 text-right">
-                  <p
-                    dir="rtl"
-                    lang="ur"
-                    className="font-urdu text-[11.5px] print:text-[9.5pt] leading-[1.9] text-black"
-                  >
-                    {tpl.urduNote || DEFAULT_HIGH_STAMP_TEMPLATE.urduNote}
-                  </p>
-                </div>
-
                 {/* Divider Line with Centered Label */}
-                {tpl.dividerText !== '' && (
+                {(tpl.dividerText ?? DEFAULT_HIGH_STAMP_TEMPLATE.dividerText) !== '' && (
                   <div className="mt-6 flex items-center gap-3">
                     <div className="flex-1 h-[1px] bg-neutral-400" />
                     <span className="text-[8.5px] print:text-[7pt] font-semibold text-neutral-700 whitespace-nowrap tracking-wide">
-                      {tpl.dividerText}
+                      {tpl.dividerText ?? DEFAULT_HIGH_STAMP_TEMPLATE.dividerText}
                     </span>
                     <div className="flex-1 h-[1px] bg-neutral-400" />
                   </div>

@@ -123,19 +123,21 @@ export function StampDocument({ stamp, template }: StampDocumentProps) {
           className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
           style={{ opacity: wmOpacity }}
         >
-          <img
-            src={wmImage}
-            alt=""
-            aria-hidden="true"
-            className="absolute object-contain select-none -translate-x-1/2 -translate-y-1/2"
+          <div
+            className="absolute -translate-x-1/2 -translate-y-1/2 aspect-square flex items-center justify-center"
             style={{
               left: `${wmBox.centerXPercent}%`,
               top: `${wmBox.centerYPercent}%`,
               width: `${wmBox.widthPercent}%`,
-              height: 'auto',
-              maxWidth: 'none',
             }}
-          />
+          >
+            <img
+              src={wmImage}
+              alt=""
+              aria-hidden="true"
+              className="max-w-full max-h-full w-auto h-auto object-contain select-none"
+            />
+          </div>
         </div>
       )}
 
