@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import {
+  computeWatermarkRectMm,
   DEFAULT_HIGH_STAMP_TEMPLATE,
   HighValueChallan,
   StampTemplateConfig,
@@ -140,6 +141,13 @@ export function HighValueStampDocument({
   const qrIsLeft = qrPos === 'top-left' || qrPos === 'bottom-left';
   const wmImage = tpl.watermarkImage || tpl.logoImage;
   const wmOpacity = Math.max(0, Math.min(1, (tpl.watermarkOpacity ?? 18) / 100));
+  const wmBoxP1 = computeWatermarkRectMm(tpl, 108, 178);
+  const wmBoxPn = computeWatermarkRectMm(tpl, 128, 148.5);
+  const logoSizeMm = Math.max(10, Math.min(65, Number(tpl.logoSize ?? 32) || 32));
+  const logoPos = tpl.logoPosition || 'left';
+  const logoOffX = Math.max(-40, Math.min(40, Number(tpl.logoOffsetX ?? 0) || 0));
+  const logoOffY = Math.max(-20, Math.min(40, Number(tpl.logoOffsetY ?? 0) || 0));
+  const logoPx = Math.round(logoSizeMm * 3.6);
 
   const qrWidget = (
     <div className="flex flex-col items-center shrink-0">
@@ -171,10 +179,41 @@ export function HighValueStampDocument({
         return (
           <div
             key={pageNum}
-            className={`print-only-sheet relative bg-white text-black w-full max-w-[760px] mx-auto border border-neutral-300 shadow-xs px-8 sm:px-11 py-8 min-h-[1040px] flex flex-col justify-between print:border-none print:shadow-none print:max-w-none print:w-[210mm] print:min-h-[296mm] print:px-[14mm] print:py-[12mm] ${
+            className={`print-only-sheet relative bg-white text-black w-full max-w-[760px] mx-auto border border-neutral-300 shadow-xs px-8 sm:px-11 py-8 min-h-[1040px] flex flex-col justify-between overflow-hidden print:border-none print:shadow-none print:max-w-none print:w-[210mm] print:min-h-[296mm] print:px-[14mm] print:py-[12mm] ${
               pageNum < totalPages ? 'print:break-after-page' : ''
             }`}
           >
+            {/* Full-Page Customizable Watermark Layer (matches PDF coordinates) */}
+            {tpl.showWatermark && (() => {
+              const box = isFirstPage ? wmBoxP1 : wmBoxPn;
+              return (
+                <div
+                  className="pointer-events-none select-none absolute inset-0 z-0 overflow-hidden"
+                  style={{ opacity: wmOpacity }}
+                >
+                  <div
+                    className="absolute -translate-x-1/2 -translate-y-1/2"
+                    style={{
+                      left: `${box.centerXPercent}%`,
+                      top: `${box.centerYPercent}%`,
+                      width: `${box.widthPercent}%`,
+                    }}
+                  >
+                    {wmImage ? (
+                      <img
+                        src={wmImage}
+                        alt=""
+                        aria-hidden="true"
+                        className="w-full h-auto object-contain"
+                      />
+                    ) : (
+                      <PrivateIdSeal muted className="w-full h-auto" />
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
+
             {isFirstPage ? (
               <div className="relative z-10">
                 {/* Centered Header */}
@@ -196,9 +235,24 @@ export function HighValueStampDocument({
                   )}
                 </div>
 
-                {/* Logo / Seal Left + Stacked Stamp Summary Right */}
-                <div className="flex items-start gap-8 sm:gap-12 mb-5">
-                  <div className="w-[122px] h-[122px] print:w-[32mm] print:h-[32mm] shrink-0 flex items-center justify-center">
+                {/* Logo / Seal (Left / Center / Right) + Stacked Stamp Summary */}
+                <div
+                  className={`flex gap-6 sm:gap-10 mb-5 ${
+                    logoPos === 'right'
+                      ? 'flex-row-reverse items-start justify-between'
+                      : logoPos === 'center'
+                      ? 'flex-col items-center text-center'
+                      : 'flex-row items-start'
+                  }`}
+                >
+                  <div
+                    className="shrink-0 flex items-center justify-center"
+                    style={{
+                      width: `${logoPx}px`,
+                      height: `${logoPx}px`,
+                      transform: `translate(${Math.round(logoOffX * 3.6)}px, ${Math.round(logoOffY * 3.6)}px)`,
+                    }}
+                  >
                     {tpl.logoImage ? (
                       <img
                         src={tpl.logoImage}
@@ -266,41 +320,12 @@ export function HighValueStampDocument({
               </div>
             )}
 
-            {/* Lower Blank Writing Area with Customizable Watermark + Page Number + QR */}
+            {/* Lower Blank Writing Area with Page Number + QR */}
             <div
-              className={`relative flex-1 ${
+              className={`relative z-10 flex-1 ${
                 isFirstPage ? 'min-h-[400px] print:min-h-[115mm]' : 'min-h-[880px] print:min-h-[250mm]'
-              } flex items-center justify-center`}
+              }`}
             >
-              {tpl.showWatermark && (
-                <div
-                  className="pointer-events-none select-none flex items-center justify-center"
-                  style={{ opacity: wmOpacity }}
-                >
-                  {wmImage ? (
-                    <img
-                      src={wmImage}
-                      alt=""
-                      aria-hidden="true"
-                      className={`${
-                        isFirstPage
-                          ? 'w-[330px] h-[330px] print:w-[106mm] print:h-[106mm]'
-                          : 'w-[400px] h-[400px] print:w-[128mm] print:h-[128mm]'
-                      } object-contain`}
-                    />
-                  ) : (
-                    <PrivateIdSeal
-                      muted
-                      className={
-                        isFirstPage
-                          ? 'w-[330px] h-[330px] print:w-[106mm] print:h-[106mm]'
-                          : 'w-[400px] h-[400px] print:w-[128mm] print:h-[128mm]'
-                      }
-                    />
-                  )}
-                </div>
-              )}
-
               {/* Bottom-Center Page Number */}
               {tpl.showPageNumbers && (
                 <div className="absolute bottom-1 left-1/2 -translate-x-1/2 text-center">

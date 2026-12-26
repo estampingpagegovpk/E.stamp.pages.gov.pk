@@ -64,6 +64,17 @@ export interface PortalConfig {
 }
 
 export type QrPosition = 'top-right' | 'top-left' | 'bottom-right' | 'bottom-left';
+export type LogoPosition = 'left' | 'center' | 'right';
+export type WatermarkPosition =
+  | 'top-left'
+  | 'top-center'
+  | 'top-right'
+  | 'center-left'
+  | 'center'
+  | 'center-right'
+  | 'bottom-left'
+  | 'bottom-center'
+  | 'bottom-right';
 
 export interface StampTemplateConfig {
   heading: string;
@@ -72,9 +83,17 @@ export interface StampTemplateConfig {
   qrPosition: QrPosition;
   qrCaption: string;
   logoImage: string;
+  logoSize?: number; // mm (10..65)
+  logoPosition?: LogoPosition;
+  logoOffsetX?: number; // mm (-40..40)
+  logoOffsetY?: number; // mm (-20..40)
   watermarkImage: string;
   showWatermark: boolean;
   watermarkOpacity: number;
+  watermarkSize?: number; // mm (30..190)
+  watermarkPosition?: WatermarkPosition;
+  watermarkOffsetX?: number; // mm (-80..80)
+  watermarkOffsetY?: number; // mm (-120..120)
   dividerText: string;
   showPageNumbers: boolean;
 }
@@ -87,9 +106,17 @@ export const DEFAULT_LOW_STAMP_TEMPLATE: StampTemplateConfig = {
   qrPosition: 'top-right',
   qrCaption: 'Scan for online verification',
   logoImage: '',
+  logoSize: 14,
+  logoPosition: 'left',
+  logoOffsetX: 0,
+  logoOffsetY: 0,
   watermarkImage: '',
   showWatermark: false,
   watermarkOpacity: 15,
+  watermarkSize: 88,
+  watermarkPosition: 'center',
+  watermarkOffsetX: 0,
+  watermarkOffsetY: 0,
   dividerText: '',
   showPageNumbers: false,
 };
@@ -102,12 +129,58 @@ export const DEFAULT_HIGH_STAMP_TEMPLATE: StampTemplateConfig = {
   qrPosition: 'bottom-right',
   qrCaption: '',
   logoImage: '',
+  logoSize: 32,
+  logoPosition: 'left',
+  logoOffsetX: 0,
+  logoOffsetY: 0,
   watermarkImage: '',
   showWatermark: true,
   watermarkOpacity: 18,
+  watermarkSize: 108,
+  watermarkPosition: 'center',
+  watermarkOffsetX: 0,
+  watermarkOffsetY: 18,
   dividerText: 'Please Write Below This Line',
   showPageNumbers: true,
 };
+
+/**
+ * Shared A4 (210mm x 297mm) watermark box calculation so Live Preview, Print, and PDF match.
+ */
+export function computeWatermarkRectMm(
+  tpl: StampTemplateConfig,
+  defaultSizeMm: number,
+  defaultCenterYMm = 148.5,
+): { xMm: number; yMm: number; sizeMm: number; centerXPercent: number; centerYPercent: number; widthPercent: number } {
+  const pageW = 210;
+  const pageH = 297;
+  const sizeMm = Math.max(30, Math.min(190, Number(tpl.watermarkSize ?? defaultSizeMm) || defaultSizeMm));
+  const pos: WatermarkPosition = tpl.watermarkPosition || 'center';
+  const offsetX = Math.max(-80, Math.min(80, Number(tpl.watermarkOffsetX ?? 0) || 0));
+  const offsetY = Math.max(-120, Math.min(120, Number(tpl.watermarkOffsetY ?? 0) || 0));
+
+  const margin = 16;
+  let cx = pageW / 2;
+  if (pos.endsWith('left')) cx = margin + sizeMm / 2;
+  else if (pos.endsWith('right')) cx = pageW - margin - sizeMm / 2;
+
+  let cy = defaultCenterYMm;
+  if (pos.startsWith('top-')) cy = margin + sizeMm / 2;
+  else if (pos.startsWith('bottom-')) cy = pageH - margin - sizeMm / 2;
+  else cy = defaultCenterYMm;
+
+  cx += offsetX;
+  cy += offsetY;
+
+  return {
+    xMm: cx - sizeMm / 2,
+    yMm: cy - sizeMm / 2,
+    sizeMm,
+    centerXPercent: (cx / pageW) * 100,
+    centerYPercent: (cy / pageH) * 100,
+    widthPercent: (sizeMm / pageW) * 100,
+  };
+}
 
 export const HIGH_VALUE_SERVICE_FEE = 15;
 

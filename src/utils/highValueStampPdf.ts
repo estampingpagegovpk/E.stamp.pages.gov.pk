@@ -1,6 +1,7 @@
 import { jsPDF } from 'jspdf';
 import QRCode from 'qrcode';
 import {
+  computeWatermarkRectMm,
   DEFAULT_HIGH_STAMP_TEMPLATE,
   HighValueChallan,
   StampTemplateConfig,
@@ -214,6 +215,18 @@ export async function downloadHighValueStampPdf(
     }
   };
 
+  const wmBoxP1 = computeWatermarkRectMm(tpl, 108, 178);
+  const wmBoxPn = computeWatermarkRectMm(tpl, 128, 148.5);
+  const logoSizeMm = Math.max(10, Math.min(65, Number(tpl.logoSize ?? 32) || 32));
+  const logoPos = tpl.logoPosition || 'left';
+  const logoOffX = Math.max(-40, Math.min(40, Number(tpl.logoOffsetX ?? 0) || 0));
+  const logoOffY = Math.max(-20, Math.min(40, Number(tpl.logoOffsetY ?? 0) || 0));
+
+  // Page 1 Watermark (drawn FIRST so it sits cleanly behind all text!)
+  if (watermarkPng) {
+    doc.addImage(watermarkPng, 'PNG', wmBoxP1.xMm, wmBoxP1.yMm, wmBoxP1.sizeMm, wmBoxP1.sizeMm);
+  }
+
   // Page 1 Header
   doc.setTextColor(0, 0, 0);
   doc.setFont('helvetica', 'bold');
@@ -224,25 +237,37 @@ export async function downloadHighValueStampPdf(
     doc.text(tpl.subHeading, pageW / 2, 25, { align: 'center' });
   }
 
-  // Top-left logo / seal
+  // Logo / Seal (Left / Center / Right + custom size & X/Y offset)
+  const logoX =
+    logoPos === 'right'
+      ? pageW - marginX - logoSizeMm + logoOffX
+      : logoPos === 'center'
+      ? pageW / 2 - logoSizeMm / 2 + logoOffX
+      : marginX + 2 + logoOffX;
+  const logoY = 31 + logoOffY;
   if (logoPng) {
     try {
-      doc.addImage(logoPng, 'PNG', marginX + 2, 31, 32, 32);
+      doc.addImage(logoPng, 'PNG', logoX, logoY, logoSizeMm, logoSizeMm);
     } catch {
       // skip invalid image
     }
   }
 
-  // Right summary block
-  const sumX = marginX + 48;
+  // Summary block aligned opposite to logo
+  const sumX = logoPos === 'right' ? marginX + 2 : logoPos === 'center' ? pageW / 2 : Math.max(marginX + 48, marginX + logoSizeMm + 12);
+  const sumAlign = logoPos === 'center' ? 'center' : 'left';
+  const sumBaseY = logoPos === 'center' ? logoY + logoSizeMm + 8 : 39;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10.5);
-  doc.text(stampId, sumX, 39);
+  doc.text(stampId, sumX, sumBaseY, { align: sumAlign });
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(10);
-  doc.text(`PSID-${challan.psid}`, sumX, 46);
-  doc.text(`Rs ${challan.denomination.toLocaleString()}/-`, sumX, 53);
-  doc.text(challan.amountInWords, sumX, 60, { maxWidth: pageW - marginX - sumX });
+  doc.text(`PSID-${challan.psid}`, sumX, sumBaseY + 7, { align: sumAlign });
+  doc.text(`Rs ${challan.denomination.toLocaleString()}/-`, sumX, sumBaseY + 14, { align: sumAlign });
+  doc.text(challan.amountInWords, sumX, sumBaseY + 21, {
+    align: sumAlign,
+    maxWidth: logoPos === 'center' ? contentW : pageW - marginX - sumX,
+  });
 
   // Colon-aligned details
   const issueDisplay = formatHvIssueDate(challan.issuedAt || challan.createdAt);
@@ -258,7 +283,7 @@ export async function downloadHighValueStampPdf(
     ['Reason', `in the favour of ${challan.secondParty.name} [${challan.secondParty.cnic}]`],
   ];
 
-  let y = 72;
+  let y = Math.max(72, logoPos === 'center' ? sumBaseY + 30 : Math.max(72, logoY + logoSizeMm + 8));
   const labelW = 45;
   const colonX = marginX + labelW;
   const valX = colonX + 4;
@@ -295,11 +320,6 @@ export async function downloadHighValueStampPdf(
     doc.text(tpl.dividerText, pageW / 2, y + 1, { align: 'center' });
   }
 
-  // Page 1 Watermark
-  if (watermarkPng) {
-    doc.addImage(watermarkPng, 'PNG', pageW / 2 - 54, 142, 108, 108);
-  }
-
   // Page 1 Page Number + QR
   if (tpl.showPageNumbers) {
     doc.setFont('helvetica', 'bold');
@@ -313,7 +333,7 @@ export async function downloadHighValueStampPdf(
   for (let p = 2; p <= totalPages; p++) {
     doc.addPage('a4', 'portrait');
     if (watermarkPng) {
-      doc.addImage(watermarkPng, 'PNG', pageW / 2 - 64, pageH / 2 - 64, 128, 128);
+      doc.addImage(watermarkPng, 'PNG', wmBoxPn.xMm, wmBoxPn.yMm, wmBoxPn.sizeMm, wmBoxPn.sizeMm);
     }
     if (tpl.showPageNumbers) {
       doc.setFont('helvetica', 'bold');

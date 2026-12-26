@@ -87,9 +87,26 @@ const DEFAULT_CONFIG = {
     qrPosition: 'top-right' as 'top-right' | 'top-left' | 'bottom-right' | 'bottom-left',
     qrCaption: 'Scan for online verification',
     logoImage: '',
+    logoSize: 14,
+    logoPosition: 'left' as 'left' | 'center' | 'right',
+    logoOffsetX: 0,
+    logoOffsetY: 0,
     watermarkImage: '',
     showWatermark: false,
     watermarkOpacity: 15,
+    watermarkSize: 88,
+    watermarkPosition: 'center' as
+      | 'top-left'
+      | 'top-center'
+      | 'top-right'
+      | 'center-left'
+      | 'center'
+      | 'center-right'
+      | 'bottom-left'
+      | 'bottom-center'
+      | 'bottom-right',
+    watermarkOffsetX: 0,
+    watermarkOffsetY: 0,
     dividerText: '',
     showPageNumbers: false,
   },
@@ -101,9 +118,26 @@ const DEFAULT_CONFIG = {
     qrPosition: 'bottom-right' as 'top-right' | 'top-left' | 'bottom-right' | 'bottom-left',
     qrCaption: '',
     logoImage: '',
+    logoSize: 32,
+    logoPosition: 'left' as 'left' | 'center' | 'right',
+    logoOffsetX: 0,
+    logoOffsetY: 0,
     watermarkImage: '',
     showWatermark: true,
     watermarkOpacity: 18,
+    watermarkSize: 108,
+    watermarkPosition: 'center' as
+      | 'top-left'
+      | 'top-center'
+      | 'top-right'
+      | 'center-left'
+      | 'center'
+      | 'center-right'
+      | 'bottom-left'
+      | 'bottom-center'
+      | 'bottom-right',
+    watermarkOffsetX: 0,
+    watermarkOffsetY: 18,
     dividerText: 'Please Write Below This Line',
     showPageNumbers: true,
   },
@@ -4562,6 +4596,18 @@ async function buildApiApp(): Promise<express.Express> {
   );
 
   const VALID_QR_POS = new Set(['top-right', 'top-left', 'bottom-right', 'bottom-left']);
+  const VALID_LOGO_POS = new Set(['left', 'center', 'right']);
+  const VALID_WM_POS = new Set([
+    'top-left',
+    'top-center',
+    'top-right',
+    'center-left',
+    'center',
+    'center-right',
+    'bottom-left',
+    'bottom-center',
+    'bottom-right',
+  ]);
 
   function sanitizeTemplateImage(raw: unknown): string {
     const val = String(raw || '').trim();
@@ -4575,6 +4621,12 @@ async function buildApiApp(): Promise<express.Express> {
     return val;
   }
 
+  function clampNum(raw: unknown, min: number, max: number, fallback: number): number {
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(min, Math.min(max, Math.round(n)));
+  }
+
   function sanitizeStampTemplate(
     raw: unknown,
     fallback: typeof DEFAULT_CONFIG.highStampTemplate,
@@ -4586,10 +4638,15 @@ async function buildApiApp(): Promise<express.Express> {
       | 'top-left'
       | 'bottom-right'
       | 'bottom-left';
-    const rawOpacity = Number(obj.watermarkOpacity);
-    const watermarkOpacity = Number.isFinite(rawOpacity)
-      ? Math.max(0, Math.min(100, Math.round(rawOpacity)))
-      : fallback.watermarkOpacity;
+    const logoPosRaw = String(obj.logoPosition || fallback.logoPosition).trim();
+    const logoPosition = (VALID_LOGO_POS.has(logoPosRaw) ? logoPosRaw : fallback.logoPosition) as
+      | 'left'
+      | 'center'
+      | 'right';
+    const wmPosRaw = String(obj.watermarkPosition || fallback.watermarkPosition).trim();
+    const watermarkPosition = (
+      VALID_WM_POS.has(wmPosRaw) ? wmPosRaw : fallback.watermarkPosition
+    ) as typeof fallback.watermarkPosition;
 
     return {
       heading: String(obj.heading ?? fallback.heading).trim().slice(0, 80) || fallback.heading,
@@ -4598,10 +4655,18 @@ async function buildApiApp(): Promise<express.Express> {
       qrPosition,
       qrCaption: String(obj.qrCaption ?? fallback.qrCaption).trim().slice(0, 80),
       logoImage: sanitizeTemplateImage(obj.logoImage ?? fallback.logoImage),
+      logoSize: clampNum(obj.logoSize, 10, 65, fallback.logoSize),
+      logoPosition,
+      logoOffsetX: clampNum(obj.logoOffsetX, -40, 40, fallback.logoOffsetX),
+      logoOffsetY: clampNum(obj.logoOffsetY, -20, 40, fallback.logoOffsetY),
       watermarkImage: sanitizeTemplateImage(obj.watermarkImage ?? fallback.watermarkImage),
       showWatermark:
         typeof obj.showWatermark === 'boolean' ? obj.showWatermark : fallback.showWatermark,
-      watermarkOpacity,
+      watermarkOpacity: clampNum(obj.watermarkOpacity, 0, 100, fallback.watermarkOpacity),
+      watermarkSize: clampNum(obj.watermarkSize, 30, 190, fallback.watermarkSize),
+      watermarkPosition,
+      watermarkOffsetX: clampNum(obj.watermarkOffsetX, -80, 80, fallback.watermarkOffsetX),
+      watermarkOffsetY: clampNum(obj.watermarkOffsetY, -120, 120, fallback.watermarkOffsetY),
       dividerText: String(obj.dividerText ?? fallback.dividerText).trim().slice(0, 80),
       showPageNumbers:
         typeof obj.showPageNumbers === 'boolean' ? obj.showPageNumbers : fallback.showPageNumbers,

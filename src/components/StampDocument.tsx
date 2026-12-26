@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import JsBarcode from 'jsbarcode';
 import QRCode from 'qrcode';
 import {
+  computeWatermarkRectMm,
   DEFAULT_LOW_STAMP_TEMPLATE,
   StampRecord,
   StampTemplateConfig,
@@ -107,20 +108,33 @@ export function StampDocument({ stamp, template }: StampDocumentProps) {
   const isLeftQr = tpl.qrPosition === 'top-left' || tpl.qrPosition === 'bottom-left';
   const wmImage = tpl.watermarkImage || tpl.logoImage;
   const wmOpacity = Math.max(0, Math.min(1, (tpl.watermarkOpacity ?? 15) / 100));
+  const wmBox = computeWatermarkRectMm(tpl, 88, 128);
+  const logoSizeMm = Math.max(10, Math.min(65, Number(tpl.logoSize ?? 14) || 14));
+  const logoPos = tpl.logoPosition || 'left';
+  const logoOffX = Math.max(-40, Math.min(40, Number(tpl.logoOffsetX ?? 0) || 0));
+  const logoOffY = Math.max(-20, Math.min(40, Number(tpl.logoOffsetY ?? 0) || 0));
+  const logoPx = Math.round(logoSizeMm * 3.15);
 
   return (
     <div className="print-only-sheet stamp-print-sheet relative bg-white text-black w-full max-w-[700px] mx-auto border border-neutral-300 shadow-xs px-7 sm:px-10 py-6 sm:py-7 overflow-hidden">
       {/* Optional Custom Watermark */}
       {tpl.showWatermark && wmImage && (
         <div
-          className="pointer-events-none absolute inset-0 flex items-center justify-center z-0"
+          className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
           style={{ opacity: wmOpacity }}
         >
           <img
             src={wmImage}
             alt=""
             aria-hidden="true"
-            className="w-[260px] h-[260px] print:w-[88mm] print:h-[88mm] object-contain select-none"
+            className="absolute object-contain select-none -translate-x-1/2 -translate-y-1/2"
+            style={{
+              left: `${wmBox.centerXPercent}%`,
+              top: `${wmBox.centerYPercent}%`,
+              width: `${wmBox.widthPercent}%`,
+              height: 'auto',
+              maxWidth: 'none',
+            }}
           />
         </div>
       )}
@@ -135,12 +149,31 @@ export function StampDocument({ stamp, template }: StampDocumentProps) {
 
       <div className="relative z-10">
         {/* Centered Bold Underlined Heading + Optional Custom Logo */}
-        <div className="relative flex items-center justify-center mb-4 min-h-[42px]">
-          {tpl.logoImage && (
+        <div className="relative flex flex-col items-center justify-center mb-4 min-h-[42px]">
+          {tpl.logoImage && logoPos === 'center' && (
             <img
               src={tpl.logoImage}
               alt="Custom logo"
-              className="absolute left-0 top-0 h-[44px] w-[44px] print:h-[14mm] print:w-[14mm] object-contain"
+              className="object-contain mb-1.5"
+              style={{
+                width: `${logoPx}px`,
+                height: `${logoPx}px`,
+                transform: `translate(${Math.round(logoOffX * 3.15)}px, ${Math.round(logoOffY * 3.15)}px)`,
+              }}
+            />
+          )}
+          {tpl.logoImage && logoPos !== 'center' && (
+            <img
+              src={tpl.logoImage}
+              alt="Custom logo"
+              className={`absolute top-0 object-contain ${
+                logoPos === 'right' ? 'right-0' : 'left-0'
+              }`}
+              style={{
+                width: `${logoPx}px`,
+                height: `${logoPx}px`,
+                transform: `translate(${Math.round(logoOffX * 3.15)}px, ${Math.round(logoOffY * 3.15)}px)`,
+              }}
             />
           )}
           <div className="text-center">

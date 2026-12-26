@@ -2,6 +2,7 @@ import JsBarcode from 'jsbarcode';
 import { jsPDF } from 'jspdf';
 import QRCode from 'qrcode';
 import {
+  computeWatermarkRectMm,
   DEFAULT_LOW_STAMP_TEMPLATE,
   StampRecord,
   StampTemplateConfig,
@@ -144,19 +145,35 @@ export async function downloadStampPdf(
   const valueOffsetX = 36;
   const topY = 14;
 
-  // Optional Watermark behind content
+  // Optional Watermark behind content (size & position customizable)
   const wmSrc = tpl.watermarkImage || tpl.logoImage;
   if (tpl.showWatermark && wmSrc) {
     const wmPng = await imageWithOpacityPng(wmSrc, (tpl.watermarkOpacity ?? 15) / 100);
     if (wmPng) {
-      doc.addImage(wmPng, 'PNG', pageWidth / 2 - 48, 80, 96, 96, undefined, 'FAST');
+      const box = computeWatermarkRectMm(tpl, 88, 128);
+      doc.addImage(wmPng, 'PNG', box.xMm, box.yMm, box.sizeMm, box.sizeMm, undefined, 'FAST');
     }
   }
 
-  // Optional Custom Logo top-left
+  // Optional Custom Logo (size, left/center/right & X/Y offset customizable)
+  const logoSizeMm = Math.max(10, Math.min(65, Number(tpl.logoSize ?? 14) || 14));
+  const logoPos = tpl.logoPosition || 'left';
+  const logoOffX = Math.max(-40, Math.min(40, Number(tpl.logoOffsetX ?? 0) || 0));
+  const logoOffY = Math.max(-20, Math.min(40, Number(tpl.logoOffsetY ?? 0) || 0));
+  let headingTopY = topY;
   if (tpl.logoImage) {
     try {
-      doc.addImage(tpl.logoImage, 'PNG', marginX, topY - 1, 14, 14, undefined, 'FAST');
+      const logoX =
+        logoPos === 'right'
+          ? marginX + contentWidth - logoSizeMm + logoOffX
+          : logoPos === 'center'
+          ? pageWidth / 2 - logoSizeMm / 2 + logoOffX
+          : marginX + logoOffX;
+      const logoY = topY - 1 + logoOffY;
+      doc.addImage(tpl.logoImage, 'PNG', logoX, logoY, logoSizeMm, logoSizeMm, undefined, 'FAST');
+      if (logoPos === 'center') {
+        headingTopY = logoY + logoSizeMm + 2;
+      }
     } catch {
       // skip invalid image
     }
@@ -167,21 +184,21 @@ export async function downloadStampPdf(
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(18);
   doc.setTextColor(0, 0, 0);
-  doc.text(titleText, pageWidth / 2, topY + 6.5, { align: 'center' });
+  doc.text(titleText, pageWidth / 2, headingTopY + 6.5, { align: 'center' });
   const titleWidth = doc.getTextWidth(titleText);
   doc.setDrawColor(0, 0, 0);
   doc.setLineWidth(0.55);
   doc.line(
     pageWidth / 2 - titleWidth / 2,
-    topY + 7.5,
+    headingTopY + 7.5,
     pageWidth / 2 + titleWidth / 2,
-    topY + 7.5,
+    headingTopY + 7.5,
   );
 
-  let bandY = topY + 13;
+  let bandY = headingTopY + 13;
   if (tpl.subHeading) {
     doc.setFontSize(9.5);
-    doc.text(tpl.subHeading, pageWidth / 2, topY + 12, { align: 'center' });
+    doc.text(tpl.subHeading, pageWidth / 2, headingTopY + 12, { align: 'center' });
     bandY += 4.5;
   }
 

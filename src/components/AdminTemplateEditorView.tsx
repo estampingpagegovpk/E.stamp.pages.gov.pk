@@ -13,10 +13,12 @@ import {
   DEFAULT_HIGH_STAMP_TEMPLATE,
   DEFAULT_LOW_STAMP_TEMPLATE,
   HighValueChallan,
+  LogoPosition,
   PortalConfig,
   QrPosition,
   StampRecord,
   StampTemplateConfig,
+  WatermarkPosition,
 } from '../types';
 import { HighValueStampDocument } from './HighValueStampDocument';
 import { StampDocument } from './StampDocument';
@@ -143,6 +145,24 @@ const QR_POSITIONS: Array<{ id: QrPosition; label: string }> = [
   { id: 'top-left', label: 'Top Left' },
   { id: 'bottom-right', label: 'Bottom Right' },
   { id: 'bottom-left', label: 'Bottom Left' },
+];
+
+const LOGO_POSITIONS: Array<{ id: LogoPosition; label: string }> = [
+  { id: 'left', label: 'Left' },
+  { id: 'center', label: 'Center' },
+  { id: 'right', label: 'Right' },
+];
+
+const WM_POSITIONS: Array<{ id: WatermarkPosition; label: string }> = [
+  { id: 'top-left', label: '↖ Top L' },
+  { id: 'top-center', label: '↑ Top' },
+  { id: 'top-right', label: '↗ Top R' },
+  { id: 'center-left', label: '← Left' },
+  { id: 'center', label: '• Center' },
+  { id: 'center-right', label: '→ Right' },
+  { id: 'bottom-left', label: '↙ Bot L' },
+  { id: 'bottom-center', label: '↓ Bot' },
+  { id: 'bottom-right', label: '↘ Bot R' },
 ];
 
 export function AdminTemplateEditorView({
@@ -305,8 +325,8 @@ export function AdminTemplateEditorView({
             {activeTab === 'low' ? 'Low-Denomination Stamp Controls' : 'High-Value Stamp Controls'}
           </h3>
 
-          {/* Custom Logo Upload */}
-          <div className="space-y-1.5">
+          {/* Custom Logo Upload, Size & Position */}
+          <div className="space-y-2.5">
             <label className="block font-bold text-neutral-800">Custom Logo (Corner / Seal)</label>
             <div className="flex items-center gap-2">
               {draft.logoImage ? (
@@ -341,12 +361,90 @@ export function AdminTemplateEditorView({
                 </button>
               )}
             </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <span className="font-semibold text-neutral-700">Logo Size</span>
+                <span className="font-mono font-bold text-[#1a7a3a] tabular-nums">
+                  {draft.logoSize ?? (activeTab === 'low' ? 14 : 32)} mm
+                </span>
+              </div>
+              <input
+                type="range"
+                min={10}
+                max={65}
+                value={draft.logoSize ?? (activeTab === 'low' ? 14 : 32)}
+                onChange={(e) =>
+                  setDraft((p) => ({ ...p, logoSize: Number(e.target.value) }))
+                }
+                className="w-full accent-[#1a7a3a] cursor-pointer"
+              />
+            </div>
+
+            <div>
+              <span className="block font-semibold text-neutral-700 mb-1">Logo Position</span>
+              <div className="grid grid-cols-3 gap-1.5">
+                {LOGO_POSITIONS.map((pos) => (
+                  <button
+                    key={pos.id}
+                    type="button"
+                    onClick={() => setDraft((p) => ({ ...p, logoPosition: pos.id }))}
+                    className={`px-2 py-1 text-[11px] font-semibold rounded border cursor-pointer ${
+                      (draft.logoPosition || 'left') === pos.id
+                        ? 'bg-[#1a7a3a] text-white border-[#145c2c]'
+                        : 'bg-white text-neutral-700 border-neutral-300 hover:bg-neutral-50'
+                    }`}
+                  >
+                    {pos.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <div className="flex items-center justify-between mb-0.5">
+                  <span className="text-[10.5px] font-semibold text-neutral-600">Move X</span>
+                  <span className="font-mono text-[10px] text-neutral-700 tabular-nums">
+                    {draft.logoOffsetX ?? 0} mm
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={-40}
+                  max={40}
+                  value={draft.logoOffsetX ?? 0}
+                  onChange={(e) =>
+                    setDraft((p) => ({ ...p, logoOffsetX: Number(e.target.value) }))
+                  }
+                  className="w-full accent-[#1a7a3a] cursor-pointer"
+                />
+              </div>
+              <div>
+                <div className="flex items-center justify-between mb-0.5">
+                  <span className="text-[10.5px] font-semibold text-neutral-600">Move Y</span>
+                  <span className="font-mono text-[10px] text-neutral-700 tabular-nums">
+                    {draft.logoOffsetY ?? 0} mm
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={-20}
+                  max={40}
+                  value={draft.logoOffsetY ?? 0}
+                  onChange={(e) =>
+                    setDraft((p) => ({ ...p, logoOffsetY: Number(e.target.value) }))
+                  }
+                  className="w-full accent-[#1a7a3a] cursor-pointer"
+                />
+              </div>
+            </div>
           </div>
 
-          {/* Watermark Upload & Opacity */}
-          <div className="space-y-2 pt-2 border-t border-neutral-200">
+          {/* Watermark Upload, Size, Position & Opacity */}
+          <div className="space-y-2.5 pt-2 border-t border-neutral-200">
             <div className="flex items-center justify-between">
-              <label className="font-bold text-neutral-800">Watermark Settings</label>
+              <label className="font-bold text-neutral-800">Watermark (Background Logo)</label>
               <label className="inline-flex items-center gap-1.5 font-semibold text-neutral-700 cursor-pointer">
                 <input
                   type="checkbox"
@@ -354,7 +452,7 @@ export function AdminTemplateEditorView({
                   onChange={(e) => setDraft((p) => ({ ...p, showWatermark: e.target.checked }))}
                   className="accent-[#1a7a3a]"
                 />
-                <span>Show Watermark</span>
+                <span>Show</span>
               </label>
             </div>
 
@@ -397,6 +495,25 @@ export function AdminTemplateEditorView({
 
             <div>
               <div className="flex items-center justify-between mb-1">
+                <span className="font-semibold text-neutral-700">Watermark Size</span>
+                <span className="font-mono font-bold text-[#1a7a3a] tabular-nums">
+                  {draft.watermarkSize ?? (activeTab === 'low' ? 88 : 108)} mm
+                </span>
+              </div>
+              <input
+                type="range"
+                min={30}
+                max={190}
+                value={draft.watermarkSize ?? (activeTab === 'low' ? 88 : 108)}
+                onChange={(e) =>
+                  setDraft((p) => ({ ...p, watermarkSize: Number(e.target.value) }))
+                }
+                className="w-full accent-[#1a7a3a] cursor-pointer"
+              />
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-1">
                 <span className="font-semibold text-neutral-700">Watermark Opacity</span>
                 <span className="font-mono font-bold text-[#1a7a3a] tabular-nums">
                   {draft.watermarkOpacity}%
@@ -412,6 +529,72 @@ export function AdminTemplateEditorView({
                 }
                 className="w-full accent-[#1a7a3a] cursor-pointer"
               />
+            </div>
+
+            <div>
+              <span className="block font-semibold text-neutral-700 mb-1">Watermark Position</span>
+              <div className="grid grid-cols-3 gap-1">
+                {WM_POSITIONS.map((pos) => (
+                  <button
+                    key={pos.id}
+                    type="button"
+                    onClick={() =>
+                      setDraft((p) => ({
+                        ...p,
+                        watermarkPosition: pos.id,
+                        watermarkOffsetX: 0,
+                        watermarkOffsetY: 0,
+                      }))
+                    }
+                    className={`px-1.5 py-1 text-[10.5px] font-semibold rounded border cursor-pointer ${
+                      (draft.watermarkPosition || 'center') === pos.id
+                        ? 'bg-[#1a7a3a] text-white border-[#145c2c]'
+                        : 'bg-white text-neutral-700 border-neutral-300 hover:bg-neutral-50'
+                    }`}
+                  >
+                    {pos.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <div className="flex items-center justify-between mb-0.5">
+                  <span className="text-[10.5px] font-semibold text-neutral-600">Move X (L/R)</span>
+                  <span className="font-mono text-[10px] text-neutral-700 tabular-nums">
+                    {draft.watermarkOffsetX ?? 0} mm
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={-80}
+                  max={80}
+                  value={draft.watermarkOffsetX ?? 0}
+                  onChange={(e) =>
+                    setDraft((p) => ({ ...p, watermarkOffsetX: Number(e.target.value) }))
+                  }
+                  className="w-full accent-[#1a7a3a] cursor-pointer"
+                />
+              </div>
+              <div>
+                <div className="flex items-center justify-between mb-0.5">
+                  <span className="text-[10.5px] font-semibold text-neutral-600">Move Y (U/D)</span>
+                  <span className="font-mono text-[10px] text-neutral-700 tabular-nums">
+                    {draft.watermarkOffsetY ?? 0} mm
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={-120}
+                  max={120}
+                  value={draft.watermarkOffsetY ?? 0}
+                  onChange={(e) =>
+                    setDraft((p) => ({ ...p, watermarkOffsetY: Number(e.target.value) }))
+                  }
+                  className="w-full accent-[#1a7a3a] cursor-pointer"
+                />
+              </div>
             </div>
           </div>
 
