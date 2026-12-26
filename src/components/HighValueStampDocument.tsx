@@ -390,14 +390,14 @@ export function HighValueStampDocument({
                   <div
                     onPointerDown={summaryDrag.onPointerDown}
                     style={translateStyle('summary')}
-                    className={`relative inline-block w-full text-black font-normal ${
+                    className={`relative inline-block w-full text-black font-bold ${
                       editMode ? 'pointer-events-auto' : ''
                     } ${summaryDrag.className}`}
                   >
                     {summaryDrag.badge}
                     <p
                       style={{ fontSize: mm(3.5 * sSummary), lineHeight: mm(7 * sSummary) }}
-                      className="font-normal tracking-tight tabular-nums"
+                      className="tracking-tight tabular-nums"
                     >
                       {stampId}
                     </p>

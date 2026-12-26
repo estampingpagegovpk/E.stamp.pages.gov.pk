@@ -249,7 +249,7 @@ export async function downloadHighValueStampPdf(
     summaryOff.x;
   const sumAlign = logoPos === 'center' ? 'center' : 'left';
   const sumBaseY = (logoPos === 'center' ? 71 : 39) + summaryOff.y;
-  doc.setFont('helvetica', 'normal');
+  doc.setFont('helvetica', 'bold');
   doc.setFontSize(10 * sSummary);
   doc.text(stampId, sumX, sumBaseY, { align: sumAlign });
   doc.text(`PSID-${challan.psid}`, sumX, sumBaseY + 7 * sSummary, { align: sumAlign });
