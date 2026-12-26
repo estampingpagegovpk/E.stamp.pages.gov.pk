@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   Image as ImageIcon,
   Loader2,
+  Move,
   RotateCcw,
   Save,
   Trash2,
@@ -12,10 +13,12 @@ import { apiFetch } from '../api';
 import {
   DEFAULT_HIGH_STAMP_TEMPLATE,
   DEFAULT_LOW_STAMP_TEMPLATE,
+  getElementOffsetMm,
   HighValueChallan,
   LogoPosition,
   PortalConfig,
   QrPosition,
+  StampElementId,
   StampRecord,
   StampTemplateConfig,
   WatermarkPosition,
@@ -179,6 +182,8 @@ export function AdminTemplateEditorView({
     ...(config.highStampTemplate || {}),
   }));
   const [saving, setSaving] = useState(false);
+  const [dragMode, setDragMode] = useState(false);
+  const [selectedElement, setSelectedElement] = useState<StampElementId | null>('logo');
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
 
@@ -192,6 +197,74 @@ export function AdminTemplateEditorView({
       setHighDraft(updater);
     }
   };
+
+  const handleMoveElement = (id: StampElementId, xMm: number, yMm: number) => {
+    setDraft((prev) => {
+      if (id === 'logo') {
+        return {
+          ...prev,
+          logoOffsetX: Math.max(-160, Math.min(160, xMm)),
+          logoOffsetY: Math.max(-100, Math.min(220, yMm)),
+        };
+      }
+      if (id === 'watermark') {
+        return {
+          ...prev,
+          watermarkOffsetX: Math.max(-120, Math.min(120, xMm)),
+          watermarkOffsetY: Math.max(-160, Math.min(160, yMm)),
+        };
+      }
+      return {
+        ...prev,
+        layoutOffsets: {
+          ...(prev.layoutOffsets || {}),
+          [id]: {
+            x: Math.max(-160, Math.min(160, xMm)),
+            y: Math.max(-220, Math.min(220, yMm)),
+          },
+        },
+      };
+    });
+  };
+
+  const handleResetElementPos = (id: StampElementId) => {
+    handleMoveElement(id, 0, 0);
+  };
+
+  const handleResetAllPositions = () => {
+    setDraft((prev) => ({
+      ...prev,
+      logoOffsetX: 0,
+      logoOffsetY: 0,
+      watermarkOffsetX: 0,
+      watermarkOffsetY: activeTab === 'high' ? 18 : 0,
+      layoutOffsets: {},
+    }));
+  };
+
+  const draggableItems: Array<{ id: StampElementId; label: string }> =
+    activeTab === 'low'
+      ? [
+          { id: 'logo', label: 'Logo' },
+          { id: 'watermark', label: 'Watermark' },
+          { id: 'heading', label: 'Heading' },
+          { id: 'summary', label: 'Barcode & ID' },
+          { id: 'details', label: 'Details' },
+          { id: 'note', label: 'Urdu Note' },
+          { id: 'qr', label: 'QR' },
+        ]
+      : [
+          { id: 'logo', label: 'Logo' },
+          { id: 'watermark', label: 'Watermark' },
+          { id: 'heading', label: 'Heading' },
+          { id: 'summary', label: 'ID & Amount' },
+          { id: 'details', label: 'Details' },
+          { id: 'divider', label: 'Divider Line' },
+          { id: 'qr', label: 'QR' },
+          { id: 'pageNumber', label: 'Page #' },
+        ];
+
+  const selectedOff = selectedElement ? getElementOffsetMm(draft, selectedElement) : { x: 0, y: 0 };
 
   const handleImageUpload = async (
     field: 'logoImage' | 'watermarkImage',
@@ -411,8 +484,8 @@ export function AdminTemplateEditorView({
                 </div>
                 <input
                   type="range"
-                  min={-40}
-                  max={40}
+                  min={-120}
+                  max={120}
                   value={draft.logoOffsetX ?? 0}
                   onChange={(e) =>
                     setDraft((p) => ({ ...p, logoOffsetX: Number(e.target.value) }))
@@ -429,8 +502,8 @@ export function AdminTemplateEditorView({
                 </div>
                 <input
                   type="range"
-                  min={-20}
-                  max={40}
+                  min={-60}
+                  max={180}
                   value={draft.logoOffsetY ?? 0}
                   onChange={(e) =>
                     setDraft((p) => ({ ...p, logoOffsetY: Number(e.target.value) }))
@@ -568,8 +641,8 @@ export function AdminTemplateEditorView({
                 </div>
                 <input
                   type="range"
-                  min={-80}
-                  max={80}
+                  min={-120}
+                  max={120}
                   value={draft.watermarkOffsetX ?? 0}
                   onChange={(e) =>
                     setDraft((p) => ({ ...p, watermarkOffsetX: Number(e.target.value) }))
@@ -586,8 +659,8 @@ export function AdminTemplateEditorView({
                 </div>
                 <input
                   type="range"
-                  min={-120}
-                  max={120}
+                  min={-160}
+                  max={160}
                   value={draft.watermarkOffsetY ?? 0}
                   onChange={(e) =>
                     setDraft((p) => ({ ...p, watermarkOffsetY: Number(e.target.value) }))
@@ -711,16 +784,95 @@ export function AdminTemplateEditorView({
 
         {/* Live Preview Pane */}
         <div className="bg-neutral-100 border border-neutral-300 rounded-md p-3 sm:p-5 overflow-x-auto">
-          <p className="text-[11px] font-bold uppercase tracking-wider text-neutral-600 mb-3">
-            Live Preview — {activeTab === 'low' ? 'Low Denomination E-Stamp' : 'High-Value E-Stamp (Page 1)'}
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-neutral-600">
+              Live Preview —{' '}
+              {activeTab === 'low' ? 'Low Denomination E-Stamp' : 'High-Value E-Stamp (Page 1)'}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setDragMode((v) => !v);
+                if (!dragMode) setSelectedElement('logo');
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded border cursor-pointer transition-colors ${
+                dragMode
+                  ? 'bg-[#1a7a3a] text-white border-[#145c2c]'
+                  : 'bg-white text-neutral-800 border-neutral-300 hover:bg-neutral-50'
+              }`}
+            >
+              <Move className="w-3.5 h-3.5" />
+              {dragMode ? 'Drag & Drop: ON' : 'Enable Drag & Drop Edit'}
+            </button>
+          </div>
+
+          {dragMode && (
+            <div className="mb-3 bg-white border border-emerald-300 rounded-md p-2.5 space-y-2 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-emerald-950">
+                  Drag any logo, watermark, or text block freely — other text stays fixed in place.
+                </span>
+                <div className="flex items-center gap-2">
+                  {selectedElement && (
+                    <span className="font-mono text-[11px] font-bold text-[#1a7a3a] tabular-nums">
+                      X: {selectedOff.x}mm · Y: {selectedOff.y}mm
+                    </span>
+                  )}
+                  {selectedElement && (
+                    <button
+                      type="button"
+                      onClick={() => handleResetElementPos(selectedElement)}
+                      className="px-2 py-1 text-[11px] font-semibold text-neutral-700 bg-neutral-100 border border-neutral-300 rounded hover:bg-neutral-200 cursor-pointer"
+                    >
+                      Reset Selected
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleResetAllPositions}
+                    className="px-2 py-1 text-[11px] font-semibold text-red-700 bg-red-50 border border-red-200 rounded hover:bg-red-100 cursor-pointer"
+                  >
+                    Reset All Positions
+                  </button>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {draggableItems.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setSelectedElement(item.id)}
+                    className={`px-2 py-1 text-[11px] font-semibold rounded border cursor-pointer ${
+                      selectedElement === item.id
+                        ? 'bg-[#1a7a3a] text-white border-[#145c2c]'
+                        : 'bg-neutral-50 text-neutral-700 border-neutral-300 hover:bg-neutral-100'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           {activeTab === 'low' ? (
-            <StampDocument stamp={SAMPLE_LOW_STAMP} template={lowDraft} />
+            <StampDocument
+              stamp={SAMPLE_LOW_STAMP}
+              template={lowDraft}
+              editMode={dragMode}
+              selectedElement={selectedElement}
+              onSelectElement={setSelectedElement}
+              onMoveElement={handleMoveElement}
+            />
           ) : (
             <HighValueStampDocument
               challan={SAMPLE_HIGH_CHALLAN}
               pageCount={1}
               template={highDraft}
+              editMode={dragMode}
+              selectedElement={selectedElement}
+              onSelectElement={setSelectedElement}
+              onMoveElement={handleMoveElement}
             />
           )}
         </div>

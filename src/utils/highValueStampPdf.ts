@@ -3,6 +3,7 @@ import QRCode from 'qrcode';
 import {
   computeWatermarkRectMm,
   DEFAULT_HIGH_STAMP_TEMPLATE,
+  getElementOffsetMm,
   HighValueChallan,
   StampTemplateConfig,
 } from '../types';
@@ -140,13 +141,22 @@ export async function downloadHighValueStampPdf(
     ? await prepareContainedPdfImage(tpl.logoImage, 1, 800)
     : { dataUrl: renderSealPng(1, false), aspectRatio: 1 };
 
-  const drawQr = () => {
-    doc.addImage(qrDataUrl, 'PNG', qrX, qrY, qrSize, qrSize);
+  const headingOff = getElementOffsetMm(tpl, 'heading');
+  const summaryOff = getElementOffsetMm(tpl, 'summary');
+  const detailsOff = getElementOffsetMm(tpl, 'details');
+  const dividerOff = getElementOffsetMm(tpl, 'divider');
+  const qrOff = getElementOffsetMm(tpl, 'qr');
+  const pageNumOff = getElementOffsetMm(tpl, 'pageNumber');
+
+  const drawQr = (applyOffset = true) => {
+    const dx = applyOffset ? qrOff.x : 0;
+    const dy = applyOffset ? qrOff.y : 0;
+    doc.addImage(qrDataUrl, 'PNG', qrX + dx, qrY + dy, qrSize, qrSize);
     if (tpl.qrCaption) {
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(7.2);
       doc.setTextColor(60, 60, 60);
-      doc.text(tpl.qrCaption, qrX + qrSize / 2, qrY + qrSize + 4, { align: 'center' });
+      doc.text(tpl.qrCaption, qrX + dx + qrSize / 2, qrY + dy + qrSize + 4, { align: 'center' });
     }
   };
 
@@ -154,8 +164,9 @@ export async function downloadHighValueStampPdf(
   const wmBoxPn = computeWatermarkRectMm(tpl, 128, 148.5);
   const logoSizeMm = Math.max(10, Math.min(65, Number(tpl.logoSize ?? 32) || 32));
   const logoPos = tpl.logoPosition || 'left';
-  const logoOffX = Math.max(-40, Math.min(40, Number(tpl.logoOffsetX ?? 0) || 0));
-  const logoOffY = Math.max(-20, Math.min(40, Number(tpl.logoOffsetY ?? 0) || 0));
+  const logoOff = getElementOffsetMm(tpl, 'logo');
+  const logoOffX = logoOff.x;
+  const logoOffY = logoOff.y;
 
   // Page 1 Watermark (drawn FIRST behind all text, exact aspect ratio preserved)
   if (watermarkPrepared?.dataUrl) {
@@ -181,10 +192,12 @@ export async function downloadHighValueStampPdf(
   doc.setTextColor(0, 0, 0);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(17.5);
-  doc.text(tpl.heading || 'E-STAMP', pageW / 2, 18, { align: 'center' });
+  doc.text(tpl.heading || 'E-STAMP', pageW / 2 + headingOff.x, 18 + headingOff.y, {
+    align: 'center',
+  });
   if (tpl.subHeading) {
     doc.setFontSize(13);
-    doc.text(tpl.subHeading, pageW / 2, 25, { align: 'center' });
+    doc.text(tpl.subHeading, pageW / 2 + headingOff.x, 25 + headingOff.y, { align: 'center' });
   }
 
   // Logo / Seal (Left / Center / Right + custom size, X/Y offset & natural aspect ratio preserved)
@@ -218,10 +231,12 @@ export async function downloadHighValueStampPdf(
     }
   }
 
-  // Summary block aligned opposite to logo
-  const sumX = logoPos === 'right' ? marginX + 2 : logoPos === 'center' ? pageW / 2 : Math.max(marginX + 48, marginX + logoSizeMm + 12);
+  // Summary block stays at its fixed anchor (independent of Logo size/position!)
+  const sumX =
+    (logoPos === 'right' ? marginX + 2 : logoPos === 'center' ? pageW / 2 : marginX + 48) +
+    summaryOff.x;
   const sumAlign = logoPos === 'center' ? 'center' : 'left';
-  const sumBaseY = logoPos === 'center' ? logoY + logoSizeMm + 8 : 39;
+  const sumBaseY = (logoPos === 'center' ? 71 : 39) + summaryOff.y;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(10.5);
   doc.text(stampId, sumX, sumBaseY, { align: sumAlign });
@@ -231,10 +246,10 @@ export async function downloadHighValueStampPdf(
   doc.text(`Rs ${challan.denomination.toLocaleString()}/-`, sumX, sumBaseY + 14, { align: sumAlign });
   doc.text(challan.amountInWords, sumX, sumBaseY + 21, {
     align: sumAlign,
-    maxWidth: logoPos === 'center' ? contentW : pageW - marginX - sumX,
+    maxWidth: logoPos === 'center' ? contentW : pageW - marginX - (logoPos === 'right' ? marginX + 2 : marginX + 48),
   });
 
-  // Colon-aligned details
+  // Colon-aligned details (fixed anchor + independent drag offset!)
   const issueDisplay = formatHvIssueDate(challan.issuedAt || challan.createdAt);
   const validityDisplay = formatHvValidityDate(challan.issuedAt || challan.createdAt, 7);
   const rows: Array<[string, string]> = [
@@ -248,7 +263,8 @@ export async function downloadHighValueStampPdf(
     ['Reason', `in the favour of ${challan.secondParty.name} [${challan.secondParty.cnic}]`],
   ];
 
-  let y = Math.max(72, logoPos === 'center' ? sumBaseY + 30 : Math.max(72, logoY + logoSizeMm + 8));
+  const detailsBaseY = logoPos === 'center' ? 101 : 72;
+  let y = detailsBaseY;
   const labelW = 45;
   const colonX = marginX + labelW;
   const valX = colonX + 4;
@@ -257,10 +273,10 @@ export async function downloadHighValueStampPdf(
   doc.setFontSize(9.5);
   for (const [label, value] of rows) {
     doc.setFont('helvetica', 'normal');
-    doc.text(label, marginX, y);
-    doc.text(':', colonX, y);
+    doc.text(label, marginX + detailsOff.x, y + detailsOff.y);
+    doc.text(':', colonX + detailsOff.x, y + detailsOff.y);
     const wrapped = doc.splitTextToSize(value || '—', valMaxW) as string[];
-    doc.text(wrapped, valX, y);
+    doc.text(wrapped, valX + detailsOff.x, y + detailsOff.y);
     y += Math.max(1, wrapped.length) * 4.9;
   }
 
@@ -270,15 +286,17 @@ export async function downloadHighValueStampPdf(
   // Divider text
   const dividerLabel = tpl.dividerText ?? DEFAULT_HIGH_STAMP_TEMPLATE.dividerText;
   if (dividerLabel) {
+    const dy = y + dividerOff.y;
+    const dx = dividerOff.x;
     doc.setDrawColor(140, 140, 140);
     doc.setLineWidth(0.35);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.5);
     doc.setTextColor(60, 60, 60);
     const labelHalf = doc.getTextWidth(dividerLabel) / 2 + 3;
-    doc.line(marginX, y, pageW / 2 - labelHalf, y);
-    doc.line(pageW / 2 + labelHalf, y, pageW - marginX, y);
-    doc.text(dividerLabel, pageW / 2, y + 1, { align: 'center' });
+    doc.line(marginX + dx, dy, pageW / 2 - labelHalf + dx, dy);
+    doc.line(pageW / 2 + labelHalf + dx, dy, pageW - marginX + dx, dy);
+    doc.text(dividerLabel, pageW / 2 + dx, dy + 1, { align: 'center' });
   }
 
   // Page 1 Page Number + QR
@@ -286,9 +304,11 @@ export async function downloadHighValueStampPdf(
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8.5);
     doc.setTextColor(60, 60, 60);
-    doc.text(`Page 1 of ${totalPages}`, pageW / 2, pageH - 13, { align: 'center' });
+    doc.text(`Page 1 of ${totalPages}`, pageW / 2 + pageNumOff.x, pageH - 13 + pageNumOff.y, {
+      align: 'center',
+    });
   }
-  drawQr();
+  drawQr(true);
 
   // Continuation Pages (2..N)
   for (let p = 2; p <= totalPages; p++) {
@@ -317,7 +337,7 @@ export async function downloadHighValueStampPdf(
       doc.setTextColor(60, 60, 60);
       doc.text(`Page ${p} of ${totalPages}`, pageW / 2, pageH - 13, { align: 'center' });
     }
-    drawQr();
+    drawQr(false);
   }
 
   const safeId = stampId.replace(/[^A-Za-z0-9_-]/g, '');

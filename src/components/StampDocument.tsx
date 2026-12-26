@@ -4,21 +4,35 @@ import QRCode from 'qrcode';
 import {
   computeWatermarkRectMm,
   DEFAULT_LOW_STAMP_TEMPLATE,
+  getElementOffsetMm,
   StampRecord,
   StampTemplateConfig,
 } from '../types';
 import { getStampVerificationUrl } from '../utils/stampPdf';
+import { StampDragProps, useStampDrag } from '../utils/useStampDrag';
 
-interface StampDocumentProps {
+interface StampDocumentProps extends StampDragProps {
   stamp: StampRecord;
   template?: StampTemplateConfig;
 }
 
-export function StampDocument({ stamp, template }: StampDocumentProps) {
+export function StampDocument({
+  stamp,
+  template,
+  editMode = false,
+  selectedElement = null,
+  onSelectElement,
+  onMoveElement,
+}: StampDocumentProps) {
   const tpl: StampTemplateConfig = {
     ...DEFAULT_LOW_STAMP_TEMPLATE,
     ...(template || {}),
   };
+  const { sheetRef, sheetStyle, translateStyle, getDragProps, clearSelection } = useStampDrag(
+    tpl,
+    { editMode, selectedElement, onSelectElement, onMoveElement },
+    3.33,
+  );
   const barcodeRef = useRef<SVGSVGElement | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
 
@@ -83,12 +97,44 @@ export function StampDocument({ stamp, template }: StampDocumentProps) {
     ['Vendor Information :', stamp.vendorInformation],
   ];
 
+  const isTopQr = tpl.qrPosition === 'top-right' || tpl.qrPosition === 'top-left';
+  const isLeftQr = tpl.qrPosition === 'top-left' || tpl.qrPosition === 'bottom-left';
+  const wmImage = tpl.watermarkImage || tpl.logoImage;
+  const wmOpacity = Math.max(0, Math.min(1, (tpl.watermarkOpacity ?? 15) / 100));
+  const wmBox = computeWatermarkRectMm(tpl, 88, 128);
+  const logoSizeMm = Math.max(10, Math.min(65, Number(tpl.logoSize ?? 14) || 14));
+  const logoPos = tpl.logoPosition || 'left';
+  const logoOff = getElementOffsetMm(tpl, 'logo');
+  const logoBaseXmm =
+    logoPos === 'right'
+      ? 210 - 25 - logoSizeMm
+      : logoPos === 'center'
+      ? 105 - logoSizeMm / 2
+      : 25;
+  const logoBaseYmm = 13;
+
+  const wmDrag = getDragProps('watermark', 'Watermark');
+  const logoDrag = getDragProps('logo', 'Logo');
+  const headingDrag = getDragProps('heading', 'Heading');
+  const summaryDrag = getDragProps('summary', 'Barcode & ID');
+  const detailsDrag = getDragProps('details', 'Details Block');
+  const noteDrag = getDragProps('note', 'Urdu Note');
+  const qrDrag = getDragProps('qr', 'QR Code');
+
   const qrBlock = (
-    <div className="flex flex-col items-center shrink-0 w-[132px] print:w-[36mm]">
+    <div
+      onPointerDown={qrDrag.onPointerDown}
+      style={translateStyle('qr')}
+      className={`relative flex flex-col items-center shrink-0 w-[132px] print:w-[36mm] ${
+        editMode ? 'pointer-events-auto' : ''
+      } ${qrDrag.className}`}
+    >
+      {qrDrag.badge}
       {qrDataUrl ? (
         <img
           src={qrDataUrl}
           alt={`QR Code for ${stamp.id}`}
+          draggable={false}
           className="w-[78px] h-[78px] print:w-[21.5mm] print:h-[21.5mm] object-contain"
         />
       ) : (
@@ -104,40 +150,63 @@ export function StampDocument({ stamp, template }: StampDocumentProps) {
     </div>
   );
 
-  const isTopQr = tpl.qrPosition === 'top-right' || tpl.qrPosition === 'top-left';
-  const isLeftQr = tpl.qrPosition === 'top-left' || tpl.qrPosition === 'bottom-left';
-  const wmImage = tpl.watermarkImage || tpl.logoImage;
-  const wmOpacity = Math.max(0, Math.min(1, (tpl.watermarkOpacity ?? 15) / 100));
-  const wmBox = computeWatermarkRectMm(tpl, 88, 128);
-  const logoSizeMm = Math.max(10, Math.min(65, Number(tpl.logoSize ?? 14) || 14));
-  const logoPos = tpl.logoPosition || 'left';
-  const logoOffX = Math.max(-40, Math.min(40, Number(tpl.logoOffsetX ?? 0) || 0));
-  const logoOffY = Math.max(-20, Math.min(40, Number(tpl.logoOffsetY ?? 0) || 0));
-  const logoPx = Math.round(logoSizeMm * 3.15);
-
   return (
-    <div className="print-only-sheet stamp-print-sheet relative bg-white text-black w-full max-w-[700px] mx-auto border border-neutral-300 shadow-xs px-7 sm:px-10 py-6 sm:py-7 overflow-hidden">
+    <div
+      ref={sheetRef}
+      style={sheetStyle}
+      onPointerDown={clearSelection}
+      className="print-only-sheet stamp-print-sheet relative bg-white text-black w-full max-w-[700px] mx-auto border border-neutral-300 shadow-xs px-7 sm:px-10 py-6 sm:py-7 overflow-hidden print:[--mm:1mm]"
+    >
       {/* Optional Custom Watermark */}
       {tpl.showWatermark && wmImage && (
         <div
-          className="pointer-events-none absolute inset-0 z-0 overflow-hidden"
-          style={{ opacity: wmOpacity }}
+          className={`absolute inset-0 overflow-hidden ${
+            editMode && selectedElement === 'watermark' ? 'z-10' : 'z-0'
+          } ${editMode ? '' : 'pointer-events-none select-none'}`}
         >
           <div
-            className="absolute -translate-x-1/2 -translate-y-1/2 aspect-square flex items-center justify-center"
+            onPointerDown={wmDrag.onPointerDown}
+            className={`absolute -translate-x-1/2 -translate-y-1/2 aspect-square flex items-center justify-center ${wmDrag.className}`}
             style={{
               left: `${wmBox.centerXPercent}%`,
               top: `${wmBox.centerYPercent}%`,
               width: `${wmBox.widthPercent}%`,
             }}
           >
+            {wmDrag.badge}
             <img
               src={wmImage}
               alt=""
               aria-hidden="true"
+              draggable={false}
+              style={{ opacity: wmOpacity }}
               className="max-w-full max-h-full w-auto h-auto object-contain select-none"
             />
           </div>
+        </div>
+      )}
+
+      {/* Independent Floating Custom Logo (NEVER pushes or reflows text!) */}
+      {tpl.logoImage && (
+        <div
+          onPointerDown={logoDrag.onPointerDown}
+          className={`absolute flex items-center justify-center ${
+            editMode ? 'z-30' : 'z-10 pointer-events-none'
+          } ${logoDrag.className}`}
+          style={{
+            left: `calc(var(--mm, 3.33px) * ${logoBaseXmm + logoOff.x})`,
+            top: `calc(var(--mm, 3.33px) * ${logoBaseYmm + logoOff.y})`,
+            width: `calc(var(--mm, 3.33px) * ${logoSizeMm})`,
+            height: `calc(var(--mm, 3.33px) * ${logoSizeMm})`,
+          }}
+        >
+          {logoDrag.badge}
+          <img
+            src={tpl.logoImage}
+            alt="Custom logo"
+            draggable={false}
+            className="w-full h-full object-contain"
+          />
         </div>
       )}
 
@@ -149,36 +218,21 @@ export function StampDocument({ stamp, template }: StampDocumentProps) {
         </div>
       )}
 
-      <div className="relative z-10">
-        {/* Centered Bold Underlined Heading + Optional Custom Logo */}
-        <div className="relative flex flex-col items-center justify-center mb-4 min-h-[42px]">
-          {tpl.logoImage && logoPos === 'center' && (
-            <img
-              src={tpl.logoImage}
-              alt="Custom logo"
-              className="object-contain mb-1.5"
-              style={{
-                width: `${logoPx}px`,
-                height: `${logoPx}px`,
-                transform: `translate(${Math.round(logoOffX * 3.15)}px, ${Math.round(logoOffY * 3.15)}px)`,
-              }}
-            />
-          )}
-          {tpl.logoImage && logoPos !== 'center' && (
-            <img
-              src={tpl.logoImage}
-              alt="Custom logo"
-              className={`absolute top-0 object-contain ${
-                logoPos === 'right' ? 'right-0' : 'left-0'
-              }`}
-              style={{
-                width: `${logoPx}px`,
-                height: `${logoPx}px`,
-                transform: `translate(${Math.round(logoOffX * 3.15)}px, ${Math.round(logoOffY * 3.15)}px)`,
-              }}
-            />
-          )}
-          <div className="text-center">
+      <div className="relative z-20 pointer-events-none">
+        {/* Centered Bold Underlined Heading */}
+        <div
+          className={`relative flex flex-col items-center justify-center mb-4 min-h-[42px] ${
+            tpl.logoImage && logoPos === 'center' ? 'pt-[56px] print:pt-[18mm]' : ''
+          }`}
+        >
+          <div
+            onPointerDown={headingDrag.onPointerDown}
+            style={translateStyle('heading')}
+            className={`relative text-center inline-block ${
+              editMode ? 'pointer-events-auto' : ''
+            } ${headingDrag.className}`}
+          >
+            {headingDrag.badge}
             <h1 className="inline-block text-[20px] print:text-[18pt] font-extrabold tracking-[0.04em] text-black leading-tight border-b-[2px] border-black pb-[1px]">
               {tpl.heading || 'E-STAMP'}
             </h1>
@@ -196,7 +250,14 @@ export function StampDocument({ stamp, template }: StampDocumentProps) {
             isTopQr && isLeftQr ? 'flex-row-reverse' : 'flex-row'
           }`}
         >
-          <div className="flex-1 min-w-0">
+          <div
+            onPointerDown={summaryDrag.onPointerDown}
+            style={translateStyle('summary')}
+            className={`relative flex-1 min-w-0 ${
+              editMode ? 'pointer-events-auto' : ''
+            } ${summaryDrag.className}`}
+          >
+            {summaryDrag.badge}
             <div className="overflow-hidden mb-3">
               <svg ref={barcodeRef} className="max-w-[215px] h-[28px]" />
             </div>
@@ -220,7 +281,14 @@ export function StampDocument({ stamp, template }: StampDocumentProps) {
         </div>
 
         {/* Aligned Details List (Same Column Grid, No Divider Lines) */}
-        <div className="mt-6 space-y-[4px] text-[10.5px] print:text-[8.8pt] leading-[1.38] text-black">
+        <div
+          onPointerDown={detailsDrag.onPointerDown}
+          style={translateStyle('details')}
+          className={`relative mt-6 space-y-[4px] text-[10.5px] print:text-[8.8pt] leading-[1.38] text-black ${
+            editMode ? 'pointer-events-auto' : ''
+          } ${detailsDrag.className}`}
+        >
+          {detailsDrag.badge}
           {detailRows.map(([label, value]) => (
             <div
               key={label}
@@ -233,7 +301,14 @@ export function StampDocument({ stamp, template }: StampDocumentProps) {
         </div>
 
         {/* Bordered Rectangular Urdu Note Box */}
-        <div className="mt-5 border-[1.5px] border-black bg-white/95 px-3 pt-1.5 pb-6 text-right">
+        <div
+          onPointerDown={noteDrag.onPointerDown}
+          style={translateStyle('note')}
+          className={`relative mt-5 border-[1.5px] border-black bg-white/95 px-3 pt-1.5 pb-6 text-right ${
+            editMode ? 'pointer-events-auto' : ''
+          } ${noteDrag.className}`}
+        >
+          {noteDrag.badge}
           <p
             dir="rtl"
             lang="ur"

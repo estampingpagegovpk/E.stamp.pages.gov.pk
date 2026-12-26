@@ -76,6 +76,24 @@ export type WatermarkPosition =
   | 'bottom-center'
   | 'bottom-right';
 
+export type StampElementId =
+  | 'logo'
+  | 'watermark'
+  | 'heading'
+  | 'summary'
+  | 'details'
+  | 'divider'
+  | 'note'
+  | 'qr'
+  | 'pageNumber';
+
+export interface StampElementOffset {
+  x: number; // mm offset from default position
+  y: number; // mm offset from default position
+}
+
+export type StampLayoutOffsets = Partial<Record<StampElementId, StampElementOffset>>;
+
 export interface StampTemplateConfig {
   heading: string;
   subHeading: string;
@@ -85,17 +103,18 @@ export interface StampTemplateConfig {
   logoImage: string;
   logoSize?: number; // mm (10..65)
   logoPosition?: LogoPosition;
-  logoOffsetX?: number; // mm (-40..40)
-  logoOffsetY?: number; // mm (-20..40)
+  logoOffsetX?: number; // mm (-160..160)
+  logoOffsetY?: number; // mm (-100..220)
   watermarkImage: string;
   showWatermark: boolean;
   watermarkOpacity: number;
   watermarkSize?: number; // mm (30..190)
   watermarkPosition?: WatermarkPosition;
-  watermarkOffsetX?: number; // mm (-80..80)
-  watermarkOffsetY?: number; // mm (-120..120)
+  watermarkOffsetX?: number; // mm (-120..120)
+  watermarkOffsetY?: number; // mm (-160..160)
   dividerText: string;
   showPageNumbers: boolean;
+  layoutOffsets?: StampLayoutOffsets;
 }
 
 export const DEFAULT_LOW_STAMP_TEMPLATE: StampTemplateConfig = {
@@ -142,7 +161,32 @@ export const DEFAULT_HIGH_STAMP_TEMPLATE: StampTemplateConfig = {
   watermarkOffsetY: 18,
   dividerText: 'Please Write Below This Line',
   showPageNumbers: true,
+  layoutOffsets: {},
 };
+
+export function getElementOffsetMm(
+  tpl: StampTemplateConfig | undefined,
+  id: StampElementId,
+): { x: number; y: number } {
+  if (!tpl) return { x: 0, y: 0 };
+  if (id === 'logo') {
+    return {
+      x: Math.max(-160, Math.min(160, Number(tpl.logoOffsetX ?? 0) || 0)),
+      y: Math.max(-100, Math.min(220, Number(tpl.logoOffsetY ?? 0) || 0)),
+    };
+  }
+  if (id === 'watermark') {
+    return {
+      x: Math.max(-120, Math.min(120, Number(tpl.watermarkOffsetX ?? 0) || 0)),
+      y: Math.max(-160, Math.min(160, Number(tpl.watermarkOffsetY ?? 0) || 0)),
+    };
+  }
+  const entry = tpl.layoutOffsets?.[id];
+  return {
+    x: Math.max(-160, Math.min(160, Number(entry?.x ?? 0) || 0)),
+    y: Math.max(-220, Math.min(220, Number(entry?.y ?? 0) || 0)),
+  };
+}
 
 /**
  * Shared A4 (210mm x 297mm) watermark box calculation so Live Preview, Print, and PDF match.
@@ -156,8 +200,8 @@ export function computeWatermarkRectMm(
   const pageH = 297;
   const sizeMm = Math.max(30, Math.min(190, Number(tpl.watermarkSize ?? defaultSizeMm) || defaultSizeMm));
   const pos: WatermarkPosition = tpl.watermarkPosition || 'center';
-  const offsetX = Math.max(-80, Math.min(80, Number(tpl.watermarkOffsetX ?? 0) || 0));
-  const offsetY = Math.max(-120, Math.min(120, Number(tpl.watermarkOffsetY ?? 0) || 0));
+  const offsetX = Math.max(-120, Math.min(120, Number(tpl.watermarkOffsetX ?? 0) || 0));
+  const offsetY = Math.max(-160, Math.min(160, Number(tpl.watermarkOffsetY ?? 0) || 0));
 
   const margin = 16;
   let cx = pageW / 2;

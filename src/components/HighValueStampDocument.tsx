@@ -3,12 +3,14 @@ import QRCode from 'qrcode';
 import {
   computeWatermarkRectMm,
   DEFAULT_HIGH_STAMP_TEMPLATE,
+  getElementOffsetMm,
   HighValueChallan,
   StampTemplateConfig,
 } from '../types';
 import { getStampVerificationUrl } from '../utils/stampPdf';
+import { StampDragProps, useStampDrag } from '../utils/useStampDrag';
 
-interface HighValueStampDocumentProps {
+interface HighValueStampDocumentProps extends StampDragProps {
   challan: HighValueChallan;
   pageCount?: number;
   template?: StampTemplateConfig;
@@ -95,11 +97,20 @@ export function HighValueStampDocument({
   challan,
   pageCount = 1,
   template,
+  editMode = false,
+  selectedElement = null,
+  onSelectElement,
+  onMoveElement,
 }: HighValueStampDocumentProps) {
   const tpl: StampTemplateConfig = {
     ...DEFAULT_HIGH_STAMP_TEMPLATE,
     ...(template || {}),
   };
+  const { sheetRef, sheetStyle, translateStyle, getDragProps, clearSelection } = useStampDrag(
+    tpl,
+    { editMode, selectedElement, onSelectElement, onMoveElement },
+    3.619,
+  );
   const [qrDataUrl, setQrDataUrl] = useState('');
   const stampId = challan.stampId || challan.id;
   const verificationUrl = getStampVerificationUrl(stampId);
@@ -145,16 +156,38 @@ export function HighValueStampDocument({
   const wmBoxPn = computeWatermarkRectMm(tpl, 128, 148.5);
   const logoSizeMm = Math.max(10, Math.min(65, Number(tpl.logoSize ?? 32) || 32));
   const logoPos = tpl.logoPosition || 'left';
-  const logoOffX = Math.max(-40, Math.min(40, Number(tpl.logoOffsetX ?? 0) || 0));
-  const logoOffY = Math.max(-20, Math.min(40, Number(tpl.logoOffsetY ?? 0) || 0));
-  const logoPx = Math.round(logoSizeMm * 3.6);
+  const logoOff = getElementOffsetMm(tpl, 'logo');
+
+  // Anchor Logo independently in A4 mm so moving/resizing it NEVER reflows any text!
+  const logoBaseXmm =
+    logoPos === 'right'
+      ? 210 - 16 - logoSizeMm
+      : logoPos === 'center'
+      ? 105 - logoSizeMm / 2
+      : 18;
+  const logoBaseYmm = 31;
+
+  const wmDrag = getDragProps('watermark', 'Watermark');
+  const logoDrag = getDragProps('logo', 'Logo');
+  const headingDrag = getDragProps('heading', 'Heading');
+  const summaryDrag = getDragProps('summary', 'ID & Amount');
+  const detailsDrag = getDragProps('details', 'Details Block');
+  const dividerDrag = getDragProps('divider', 'Divider Line');
+  const qrDrag = getDragProps('qr', 'QR Code');
+  const pageNumDrag = getDragProps('pageNumber', 'Page Number');
 
   const qrWidget = (
-    <div className="flex flex-col items-center shrink-0">
+    <div
+      onPointerDown={qrDrag.onPointerDown}
+      style={translateStyle('qr')}
+      className={`relative flex flex-col items-center shrink-0 ${qrDrag.className}`}
+    >
+      {qrDrag.badge}
       {qrDataUrl ? (
         <img
           src={qrDataUrl}
           alt={`Verification QR for ${stampId}`}
+          draggable={false}
           className="w-[82px] h-[82px] print:w-[22mm] print:h-[22mm] object-contain"
         />
       ) : (
@@ -171,6 +204,7 @@ export function HighValueStampDocument({
   );
 
   const pageIndices = Array.from({ length: totalPages }, (_, i) => i + 1);
+  const dividerLabel = tpl.dividerText ?? DEFAULT_HIGH_STAMP_TEMPLATE.dividerText;
 
   return (
     <div className="space-y-6 print:space-y-0">
@@ -179,92 +213,129 @@ export function HighValueStampDocument({
         return (
           <div
             key={pageNum}
-            className={`print-only-sheet relative bg-white text-black w-full max-w-[760px] mx-auto border border-neutral-300 shadow-xs px-8 sm:px-11 py-8 min-h-[1040px] flex flex-col justify-between overflow-hidden print:border-none print:shadow-none print:max-w-none print:w-[210mm] print:min-h-[296mm] print:px-[14mm] print:py-[12mm] ${
+            ref={isFirstPage ? sheetRef : undefined}
+            style={sheetStyle}
+            onPointerDown={isFirstPage ? clearSelection : undefined}
+            className={`print-only-sheet relative bg-white text-black w-full max-w-[760px] mx-auto border border-neutral-300 shadow-xs px-8 sm:px-11 py-8 min-h-[1040px] flex flex-col justify-between overflow-hidden print:border-none print:shadow-none print:max-w-none print:w-[210mm] print:min-h-[296mm] print:px-[14mm] print:py-[12mm] print:[--mm:1mm] ${
               pageNum < totalPages ? 'print:break-after-page' : ''
             }`}
           >
-            {/* Full-Page Customizable Watermark Layer (matches PDF coordinates) */}
+            {/* Full-Page Customizable Watermark Layer */}
             {tpl.showWatermark && (() => {
               const box = isFirstPage ? wmBoxP1 : wmBoxPn;
               return (
                 <div
-                  className="pointer-events-none select-none absolute inset-0 z-0 overflow-hidden"
-                  style={{ opacity: wmOpacity }}
+                  className={`absolute inset-0 overflow-hidden ${
+                    editMode && isFirstPage && selectedElement === 'watermark' ? 'z-10' : 'z-0'
+                  } ${editMode && isFirstPage ? '' : 'pointer-events-none select-none'}`}
                 >
                   <div
-                    className="absolute -translate-x-1/2 -translate-y-1/2 aspect-square flex items-center justify-center"
+                    onPointerDown={isFirstPage ? wmDrag.onPointerDown : undefined}
+                    className={`absolute -translate-x-1/2 -translate-y-1/2 aspect-square flex items-center justify-center ${
+                      isFirstPage ? wmDrag.className : ''
+                    }`}
                     style={{
                       left: `${box.centerXPercent}%`,
                       top: `${box.centerYPercent}%`,
                       width: `${box.widthPercent}%`,
                     }}
                   >
+                    {isFirstPage && wmDrag.badge}
                     {wmImage ? (
                       <img
                         src={wmImage}
                         alt=""
                         aria-hidden="true"
+                        draggable={false}
+                        style={{ opacity: wmOpacity }}
                         className="max-w-full max-h-full w-auto h-auto object-contain"
                       />
                     ) : (
-                      <PrivateIdSeal muted className="w-full h-full" />
+                      <div style={{ opacity: wmOpacity }} className="w-full h-full">
+                        <PrivateIdSeal muted className="w-full h-full" />
+                      </div>
                     )}
                   </div>
                 </div>
               );
             })()}
 
+            {/* Independent Floating Logo Layer (NEVER pushes or reflows any text!) */}
+            {isFirstPage && (
+              <div
+                onPointerDown={logoDrag.onPointerDown}
+                className={`absolute flex items-center justify-center ${
+                  editMode ? 'z-30' : 'z-10 pointer-events-none'
+                } ${logoDrag.className}`}
+                style={{
+                  left: `calc(var(--mm, 3.619px) * ${logoBaseXmm + logoOff.x})`,
+                  top: `calc(var(--mm, 3.619px) * ${logoBaseYmm + logoOff.y})`,
+                  width: `calc(var(--mm, 3.619px) * ${logoSizeMm})`,
+                  height: `calc(var(--mm, 3.619px) * ${logoSizeMm})`,
+                }}
+              >
+                {logoDrag.badge}
+                {tpl.logoImage ? (
+                  <img
+                    src={tpl.logoImage}
+                    alt="Custom Stamp Logo"
+                    draggable={false}
+                    className="w-full h-full object-contain"
+                  />
+                ) : (
+                  <PrivateIdSeal className="w-full h-full" />
+                )}
+              </div>
+            )}
+
             {isFirstPage ? (
-              <div className="relative z-10">
+              <div className="relative z-20 pointer-events-none">
                 {/* Centered Header */}
                 <div className="relative text-center mb-5 min-h-[38px]">
-                  <h1 className="text-[22px] print:text-[18pt] font-extrabold tracking-[0.03em] leading-[1.18] text-black">
-                    {tpl.heading || 'E-STAMP'}
-                  </h1>
-                  {tpl.subHeading && (
-                    <p className="text-[16px] print:text-[13pt] font-extrabold tracking-[0.02em] leading-[1.2] text-black mt-0.5">
-                      {tpl.subHeading}
-                    </p>
-                  )}
+                  <div
+                    onPointerDown={headingDrag.onPointerDown}
+                    style={translateStyle('heading')}
+                    className={`relative inline-block ${editMode ? 'pointer-events-auto' : ''} ${headingDrag.className}`}
+                  >
+                    {headingDrag.badge}
+                    <h1 className="text-[22px] print:text-[18pt] font-extrabold tracking-[0.03em] leading-[1.18] text-black">
+                      {tpl.heading || 'E-STAMP'}
+                    </h1>
+                    {tpl.subHeading && (
+                      <p className="text-[16px] print:text-[13pt] font-extrabold tracking-[0.02em] leading-[1.2] text-black mt-0.5">
+                        {tpl.subHeading}
+                      </p>
+                    )}
+                  </div>
                   {qrIsTop && (
                     <div
-                      className={`absolute top-0 ${qrIsLeft ? 'left-0' : 'right-0'}`}
+                      className={`absolute top-0 ${qrIsLeft ? 'left-0' : 'right-0'} ${
+                        editMode ? 'pointer-events-auto' : ''
+                      }`}
                     >
                       {qrWidget}
                     </div>
                   )}
                 </div>
 
-                {/* Logo / Seal (Left / Center / Right) + Stacked Stamp Summary */}
+                {/* Stacked Stamp Summary (Fixed Anchor — stays still when Logo moves!) */}
                 <div
-                  className={`flex gap-6 sm:gap-10 mb-5 ${
+                  className={`flex mb-5 ${
                     logoPos === 'right'
-                      ? 'flex-row-reverse items-start justify-between'
+                      ? 'justify-start min-h-[118px] print:min-h-[34mm]'
                       : logoPos === 'center'
-                      ? 'flex-col items-center text-center'
-                      : 'flex-row items-start'
+                      ? 'justify-center pt-[124px] print:pt-[36mm] text-center'
+                      : 'justify-start pl-[162px] print:pl-[46mm] min-h-[118px] print:min-h-[34mm]'
                   }`}
                 >
                   <div
-                    className="shrink-0 flex items-center justify-center"
-                    style={{
-                      width: `${logoPx}px`,
-                      height: `${logoPx}px`,
-                      transform: `translate(${Math.round(logoOffX * 3.6)}px, ${Math.round(logoOffY * 3.6)}px)`,
-                    }}
+                    onPointerDown={summaryDrag.onPointerDown}
+                    style={translateStyle('summary')}
+                    className={`relative pt-2 space-y-2 text-[12px] print:text-[9.8pt] leading-[1.35] text-black font-normal ${
+                      editMode ? 'pointer-events-auto' : ''
+                    } ${summaryDrag.className}`}
                   >
-                    {tpl.logoImage ? (
-                      <img
-                        src={tpl.logoImage}
-                        alt="Custom Stamp Logo"
-                        className="w-full h-full object-contain"
-                      />
-                    ) : (
-                      <PrivateIdSeal className="w-full h-full" />
-                    )}
-                  </div>
-
-                  <div className="pt-2 space-y-2 text-[12px] print:text-[9.8pt] leading-[1.35] text-black font-normal">
+                    {summaryDrag.badge}
                     <p className="font-semibold tracking-tight tabular-nums">{stampId}</p>
                     <p className="tabular-nums">PSID-{challan.psid}</p>
                     <p className="tabular-nums">Rs {challan.denomination.toLocaleString()}/-</p>
@@ -273,7 +344,14 @@ export function HighValueStampDocument({
                 </div>
 
                 {/* Colon-Aligned Details Table (No Divider Lines) */}
-                <div className="space-y-[4px] text-[11.5px] print:text-[9.3pt] leading-[1.42] text-black mt-3">
+                <div
+                  onPointerDown={detailsDrag.onPointerDown}
+                  style={translateStyle('details')}
+                  className={`relative space-y-[4px] text-[11.5px] print:text-[9.3pt] leading-[1.42] text-black mt-3 ${
+                    editMode ? 'pointer-events-auto' : ''
+                  } ${detailsDrag.className}`}
+                >
+                  {detailsDrag.badge}
                   {detailRows.map(([label, value]) => (
                     <div
                       key={label}
@@ -287,11 +365,18 @@ export function HighValueStampDocument({
                 </div>
 
                 {/* Divider Line with Centered Label */}
-                {(tpl.dividerText ?? DEFAULT_HIGH_STAMP_TEMPLATE.dividerText) !== '' && (
-                  <div className="mt-6 flex items-center gap-3">
+                {dividerLabel !== '' && (
+                  <div
+                    onPointerDown={dividerDrag.onPointerDown}
+                    style={translateStyle('divider')}
+                    className={`relative mt-6 flex items-center gap-3 ${
+                      editMode ? 'pointer-events-auto' : ''
+                    } ${dividerDrag.className}`}
+                  >
+                    {dividerDrag.badge}
                     <div className="flex-1 h-[1px] bg-neutral-400" />
                     <span className="text-[8.5px] print:text-[7pt] font-semibold text-neutral-700 whitespace-nowrap tracking-wide">
-                      {tpl.dividerText ?? DEFAULT_HIGH_STAMP_TEMPLATE.dividerText}
+                      {dividerLabel}
                     </span>
                     <div className="flex-1 h-[1px] bg-neutral-400" />
                   </div>
@@ -311,22 +396,35 @@ export function HighValueStampDocument({
 
             {/* Lower Blank Writing Area with Page Number + QR */}
             <div
-              className={`relative z-10 flex-1 ${
+              className={`relative z-20 flex-1 pointer-events-none ${
                 isFirstPage ? 'min-h-[400px] print:min-h-[115mm]' : 'min-h-[880px] print:min-h-[250mm]'
               }`}
             >
               {/* Bottom-Center Page Number */}
               {tpl.showPageNumbers && (
                 <div className="absolute bottom-1 left-1/2 -translate-x-1/2 text-center">
-                  <span className="text-[10.5px] print:text-[8.5pt] font-semibold text-neutral-700 tabular-nums whitespace-nowrap">
-                    Page {pageNum} of {totalPages}
-                  </span>
+                  <div
+                    onPointerDown={isFirstPage ? pageNumDrag.onPointerDown : undefined}
+                    style={translateStyle('pageNumber')}
+                    className={`relative inline-block ${
+                      editMode && isFirstPage ? 'pointer-events-auto' : ''
+                    } ${isFirstPage ? pageNumDrag.className : ''}`}
+                  >
+                    {isFirstPage && pageNumDrag.badge}
+                    <span className="text-[10.5px] print:text-[8.5pt] font-semibold text-neutral-700 tabular-nums whitespace-nowrap">
+                      Page {pageNum} of {totalPages}
+                    </span>
+                  </div>
                 </div>
               )}
 
               {/* Bottom QR Code */}
               {!qrIsTop && (
-                <div className={`absolute bottom-0 ${qrIsLeft ? 'left-0' : 'right-0'}`}>
+                <div
+                  className={`absolute bottom-0 ${qrIsLeft ? 'left-0' : 'right-0'} ${
+                    editMode && isFirstPage ? 'pointer-events-auto' : ''
+                  }`}
+                >
                   {qrWidget}
                 </div>
               )}
@@ -337,3 +435,4 @@ export function HighValueStampDocument({
     </div>
   );
 }
+

@@ -4,6 +4,7 @@ import QRCode from 'qrcode';
 import {
   computeWatermarkRectMm,
   DEFAULT_LOW_STAMP_TEMPLATE,
+  getElementOffsetMm,
   StampRecord,
   StampTemplateConfig,
 } from '../types';
@@ -224,20 +225,25 @@ export async function downloadStampPdf(
   // Optional Custom Logo (size, left/center/right, X/Y offset & natural aspect ratio preserved)
   const logoSizeMm = Math.max(10, Math.min(65, Number(tpl.logoSize ?? 14) || 14));
   const logoPos = tpl.logoPosition || 'left';
-  const logoOffX = Math.max(-40, Math.min(40, Number(tpl.logoOffsetX ?? 0) || 0));
-  const logoOffY = Math.max(-20, Math.min(40, Number(tpl.logoOffsetY ?? 0) || 0));
-  let headingTopY = topY;
+  const logoOff = getElementOffsetMm(tpl, 'logo');
+  const headingOff = getElementOffsetMm(tpl, 'heading');
+  const summaryOff = getElementOffsetMm(tpl, 'summary');
+  const detailsOff = getElementOffsetMm(tpl, 'details');
+  const noteOff = getElementOffsetMm(tpl, 'note');
+  const qrOff = getElementOffsetMm(tpl, 'qr');
+
+  const headingTopY = tpl.logoImage && logoPos === 'center' ? topY + 18 : topY;
   if (tpl.logoImage) {
     try {
       const logoPrepared = await prepareContainedPdfImage(tpl.logoImage, 1, 800);
       if (logoPrepared) {
         const logoX =
-          logoPos === 'right'
-            ? marginX + contentWidth - logoSizeMm + logoOffX
+          (logoPos === 'right'
+            ? marginX + contentWidth - logoSizeMm
             : logoPos === 'center'
-            ? pageWidth / 2 - logoSizeMm / 2 + logoOffX
-            : marginX + logoOffX;
-        const logoY = topY - 1 + logoOffY;
+            ? pageWidth / 2 - logoSizeMm / 2
+            : marginX) + logoOff.x;
+        const logoY = topY - 1 + logoOff.y;
         const drawLogo = fitImageInSquareMm(logoX, logoY, logoSizeMm, logoPrepared.aspectRatio);
         doc.addImage(
           logoPrepared.dataUrl,
@@ -249,9 +255,6 @@ export async function downloadStampPdf(
           undefined,
           'FAST',
         );
-        if (logoPos === 'center') {
-          headingTopY = drawLogo.y + drawLogo.h + 2;
-        }
       }
     } catch {
       // skip invalid image
@@ -263,21 +266,25 @@ export async function downloadStampPdf(
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(18);
   doc.setTextColor(0, 0, 0);
-  doc.text(titleText, pageWidth / 2, headingTopY + 6.5, { align: 'center' });
+  doc.text(titleText, pageWidth / 2 + headingOff.x, headingTopY + 6.5 + headingOff.y, {
+    align: 'center',
+  });
   const titleWidth = doc.getTextWidth(titleText);
   doc.setDrawColor(0, 0, 0);
   doc.setLineWidth(0.55);
   doc.line(
-    pageWidth / 2 - titleWidth / 2,
-    headingTopY + 7.5,
-    pageWidth / 2 + titleWidth / 2,
-    headingTopY + 7.5,
+    pageWidth / 2 - titleWidth / 2 + headingOff.x,
+    headingTopY + 7.5 + headingOff.y,
+    pageWidth / 2 + titleWidth / 2 + headingOff.x,
+    headingTopY + 7.5 + headingOff.y,
   );
 
   let bandY = headingTopY + 13;
   if (tpl.subHeading) {
     doc.setFontSize(9.5);
-    doc.text(tpl.subHeading, pageWidth / 2, headingTopY + 12, { align: 'center' });
+    doc.text(tpl.subHeading, pageWidth / 2 + headingOff.x, headingTopY + 12 + headingOff.y, {
+      align: 'center',
+    });
     bandY += 4.5;
   }
 
@@ -287,7 +294,16 @@ export async function downloadStampPdf(
 
   try {
     const barcodeUrl = renderBarcodePng(stamp.id);
-    doc.addImage(barcodeUrl, 'PNG', textStartX, bandY, 54, 8.2, undefined, 'FAST');
+    doc.addImage(
+      barcodeUrl,
+      'PNG',
+      textStartX + summaryOff.x,
+      bandY + summaryOff.y,
+      54,
+      8.2,
+      undefined,
+      'FAST',
+    );
   } catch (err) {
     console.error('PDF barcode error:', err);
   }
@@ -302,20 +318,20 @@ export async function downloadStampPdf(
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(9.0);
     doc.setTextColor(65, 65, 65);
-    doc.text(label, textStartX, sy);
+    doc.text(label, textStartX + summaryOff.x, sy + summaryOff.y);
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(9.2);
     doc.setTextColor(0, 0, 0);
-    doc.text(String(value || '—'), textStartX + valueOffsetX, sy);
+    doc.text(String(value || '—'), textStartX + valueOffsetX + summaryOff.x, sy + summaryOff.y);
     sy += 4.9;
   }
 
   // QR placement
   const qrSize = 21.5;
-  const qrCenterX = isLeftQr ? marginX + 14 : marginX + contentWidth - 18;
+  const qrCenterX = (isLeftQr ? marginX + 14 : marginX + contentWidth - 18) + qrOff.x;
   const qrX = qrCenterX - qrSize / 2;
-  const qrY = isTopQr ? bandY : pageHeight - 40;
+  const qrY = (isTopQr ? bandY : pageHeight - 40) + qrOff.y;
   const verifyUrl = getStampVerificationUrl(stamp.id);
   try {
     const qrUrl = await QRCode.toDataURL(verifyUrl, {
@@ -362,16 +378,17 @@ export async function downloadStampPdf(
     const lines = doc.splitTextToSize(val, valMaxW) as string[];
 
     doc.setTextColor(65, 65, 65);
-    doc.text(label, marginX, y);
+    doc.text(label, marginX + detailsOff.x, y + detailsOff.y);
 
     doc.setTextColor(20, 20, 20);
-    doc.text(lines, valX, y);
+    doc.text(lines, valX + detailsOff.x, y + detailsOff.y);
 
     y += lines.length * 3.8 + 1.1;
   }
 
   // Urdu Note Box
-  const boxY = y + 4.5;
+  const boxY = y + 4.5 + noteOff.y;
+  const boxX = marginX + noteOff.x;
   const boxHeight = 14.0;
   const innerPad = 0.6;
   const noteImg = await renderUrduNotePng(
@@ -383,13 +400,13 @@ export async function downloadStampPdf(
   doc.setFillColor(255, 255, 255);
   doc.setDrawColor(0, 0, 0);
   doc.setLineWidth(0.45);
-  doc.rect(marginX, boxY, contentWidth, boxHeight, 'FD');
+  doc.rect(boxX, boxY, contentWidth, boxHeight, 'FD');
 
   if (noteImg.dataUrl) {
     doc.addImage(
       noteImg.dataUrl,
       'PNG',
-      marginX + innerPad,
+      boxX + innerPad,
       boxY + innerPad,
       contentWidth - innerPad * 2,
       boxHeight - innerPad * 2,

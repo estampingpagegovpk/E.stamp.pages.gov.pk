@@ -109,6 +109,7 @@ const DEFAULT_CONFIG = {
     watermarkOffsetY: 0,
     dividerText: '',
     showPageNumbers: false,
+    layoutOffsets: {} as Record<string, { x: number; y: number }>,
   },
   highStampTemplate: {
     heading: 'E-STAMP',
@@ -140,6 +141,7 @@ const DEFAULT_CONFIG = {
     watermarkOffsetY: 18,
     dividerText: 'Please Write Below This Line',
     showPageNumbers: true,
+    layoutOffsets: {} as Record<string, { x: number; y: number }>,
   },
 };
 
@@ -4627,6 +4629,37 @@ async function buildApiApp(): Promise<express.Express> {
     return Math.max(min, Math.min(max, Math.round(n)));
   }
 
+  const VALID_LAYOUT_IDS = new Set([
+    'heading',
+    'summary',
+    'details',
+    'divider',
+    'note',
+    'qr',
+    'pageNumber',
+  ]);
+
+  function clampMm(raw: unknown, min: number, max: number, fallback: number): number {
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(min, Math.min(max, Math.round(n * 2) / 2));
+  }
+
+  function sanitizeLayoutOffsets(raw: unknown): Record<string, { x: number; y: number }> {
+    if (!raw || typeof raw !== 'object') return {};
+    const out: Record<string, { x: number; y: number }> = {};
+    for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+      if (!VALID_LAYOUT_IDS.has(key) || !val || typeof val !== 'object') continue;
+      const item = val as Record<string, unknown>;
+      const x = clampMm(item.x, -160, 160, 0);
+      const y = clampMm(item.y, -220, 220, 0);
+      if (x !== 0 || y !== 0) {
+        out[key] = { x, y };
+      }
+    }
+    return out;
+  }
+
   function sanitizeStampTemplate(
     raw: unknown,
     fallback: typeof DEFAULT_CONFIG.highStampTemplate,
@@ -4657,19 +4690,20 @@ async function buildApiApp(): Promise<express.Express> {
       logoImage: sanitizeTemplateImage(obj.logoImage ?? fallback.logoImage),
       logoSize: clampNum(obj.logoSize, 10, 65, fallback.logoSize),
       logoPosition,
-      logoOffsetX: clampNum(obj.logoOffsetX, -40, 40, fallback.logoOffsetX),
-      logoOffsetY: clampNum(obj.logoOffsetY, -20, 40, fallback.logoOffsetY),
+      logoOffsetX: clampMm(obj.logoOffsetX, -160, 160, fallback.logoOffsetX),
+      logoOffsetY: clampMm(obj.logoOffsetY, -100, 220, fallback.logoOffsetY),
       watermarkImage: sanitizeTemplateImage(obj.watermarkImage ?? fallback.watermarkImage),
       showWatermark:
         typeof obj.showWatermark === 'boolean' ? obj.showWatermark : fallback.showWatermark,
       watermarkOpacity: clampNum(obj.watermarkOpacity, 0, 100, fallback.watermarkOpacity),
       watermarkSize: clampNum(obj.watermarkSize, 30, 190, fallback.watermarkSize),
       watermarkPosition,
-      watermarkOffsetX: clampNum(obj.watermarkOffsetX, -80, 80, fallback.watermarkOffsetX),
-      watermarkOffsetY: clampNum(obj.watermarkOffsetY, -120, 120, fallback.watermarkOffsetY),
+      watermarkOffsetX: clampMm(obj.watermarkOffsetX, -120, 120, fallback.watermarkOffsetX),
+      watermarkOffsetY: clampMm(obj.watermarkOffsetY, -160, 160, fallback.watermarkOffsetY),
       dividerText: String(obj.dividerText ?? fallback.dividerText).trim().slice(0, 80),
       showPageNumbers:
         typeof obj.showPageNumbers === 'boolean' ? obj.showPageNumbers : fallback.showPageNumbers,
+      layoutOffsets: sanitizeLayoutOffsets(obj.layoutOffsets),
     };
   }
 
