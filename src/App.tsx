@@ -24,6 +24,7 @@ import {
 import { apiFetch, getAuthToken, setAuthToken, setOnUnauthorized } from './api';
 import { PortalConfig, VendorNotification, VendorProfile } from './types';
 import { AdminDashboardView, AdminSection } from './components/AdminDashboardView';
+import { AdminNotificationBar } from './components/AdminNotificationBar';
 import { AuthView } from './components/AuthView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { IssueStampView } from './components/IssueStampView';
@@ -853,7 +854,9 @@ function PortalApp() {
           ) : null}
           </div>
         ) : role === 'admin' ? (
-          page === 'home' ? (
+          <div>
+            <AdminNotificationBar onNavigate={(target) => navigate(target)} />
+            {page === 'home' ? (
             <div className="pt-2 pb-6">
               <h1 className="text-center text-[22px] sm:text-[24px] font-bold text-[#222] mb-5">
                 Stamp Vendor Management Portal — Administration
@@ -954,7 +957,8 @@ function PortalApp() {
               onConfigUpdated={setConfig}
               onEmailOtpRequiredChange={setEmailOtpRequired}
             />
-          )
+          )}
+          </div>
         ) : null}
       </main>
 

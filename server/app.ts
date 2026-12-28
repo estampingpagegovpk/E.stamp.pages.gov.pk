@@ -3642,6 +3642,215 @@ async function buildApiApp(): Promise<express.Express> {
 
   // Admin Routes
   app.get(
+    '/api/admin/activity-alerts',
+    requireAdmin,
+    wrap(async (_req, res) => {
+      const since24hIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+
+      const [
+        pendingChallanCount,
+        pendingHvCount,
+        pendingVendorCount,
+        recentStampCount,
+        failedEmailCount,
+        pendingChallans,
+        pendingHvChallans,
+        pendingVendors,
+        recentUnpaidHv,
+        recentStamps,
+        failedEmails,
+      ] = await Promise.all([
+        db.queryOne<{ cnt: number | string }>(
+          "SELECT COUNT(*) AS cnt FROM challans WHERE status = 'pending'",
+        ),
+        db.queryOne<{ cnt: number | string }>(
+          "SELECT COUNT(*) AS cnt FROM high_value_challans WHERE status = 'pending'",
+        ),
+        db.queryOne<{ cnt: number | string }>(
+          "SELECT COUNT(*) AS cnt FROM vendors WHERE status = 'pending'",
+        ),
+        db.queryOne<{ cnt: number | string }>(
+          'SELECT COUNT(*) AS cnt FROM stamps WHERE created_at >= ?',
+          [since24hIso],
+        ),
+        db.queryOne<{ cnt: number | string }>(
+          "SELECT COUNT(*) AS cnt FROM email_logs WHERE status = 'failed' AND created_at >= ?",
+          [since24hIso],
+        ),
+        db.queryAll<Record<string, unknown>>(
+          "SELECT id, vendor_name, total_amount, payment_method, transaction_id, created_at, updated_at FROM challans WHERE status = 'pending' ORDER BY updated_at DESC LIMIT 6",
+        ),
+        db.queryAll<Record<string, unknown>>(
+          "SELECT id, psid, vendor_name, denomination, party_mode, created_at, updated_at FROM high_value_challans WHERE status = 'pending' ORDER BY updated_at DESC LIMIT 6",
+        ),
+        db.queryAll<Record<string, unknown>>(
+          "SELECT uid, name, cnic_display, city_code, created_at FROM vendors WHERE status = 'pending' ORDER BY created_at DESC LIMIT 6",
+        ),
+        db.queryAll<Record<string, unknown>>(
+          "SELECT id, psid, vendor_name, denomination, party_mode, created_at FROM high_value_challans WHERE status = 'unpaid' AND created_at >= ? ORDER BY created_at DESC LIMIT 4",
+          [since24hIso],
+        ),
+        db.queryAll<Record<string, unknown>>(
+          'SELECT id, vendor_information, amount, applicant_name, created_at FROM stamps WHERE created_at >= ? ORDER BY created_at DESC LIMIT 4',
+          [since24hIso],
+        ),
+        db.queryAll<Record<string, unknown>>(
+          "SELECT id, template_type, to_email, error_message, created_at FROM email_logs WHERE status = 'failed' AND created_at >= ? ORDER BY created_at DESC LIMIT 3",
+          [since24hIso],
+        ),
+      ]);
+
+      type AlertItem = {
+        id: string;
+        type:
+          | 'challan_paid'
+          | 'hv_challan_paid'
+          | 'hv_challan_created'
+          | 'vendor_application'
+          | 'stamp_issued'
+          | 'email_failed';
+        title: string;
+        message: string;
+        target:
+          | 'admin-challans'
+          | 'admin-hv-challans'
+          | 'admin-vendors'
+          | 'admin-stamps'
+          | 'admin-email';
+        createdAt: string;
+        isPending: boolean;
+      };
+
+      const alerts: AlertItem[] = [];
+
+      for (const row of pendingChallans) {
+        const id = String(row.id || '');
+        const vendorName = String(row.vendor_name || 'Vendor');
+        const total = Number(row.total_amount) || 0;
+        const tid = String(row.transaction_id || '').trim();
+        const ts = String(row.updated_at || row.created_at || '');
+        alerts.push({
+          id: `challan-${id}-${ts}`,
+          type: 'challan_paid',
+          title: 'Challan Payment Submitted',
+          message: `${vendorName} paid Rs ${total.toLocaleString()}/- for Challan ${id}${tid ? ` (TID: ${tid})` : ''} — awaiting approval.`,
+          target: 'admin-challans',
+          createdAt: ts,
+          isPending: true,
+        });
+      }
+
+      for (const row of pendingHvChallans) {
+        const id = String(row.id || '');
+        const psid = String(row.psid || '');
+        const vendorName = String(row.vendor_name || 'Vendor');
+        const denom = Number(row.denomination) || 0;
+        const mode = String(row.party_mode || 'two-party') === 'single-party' ? 'Single-Party' : 'Two-Party';
+        const ts = String(row.updated_at || row.created_at || '');
+        alerts.push({
+          id: `hv-paid-${id}-${ts}`,
+          type: 'hv_challan_paid',
+          title: 'High-Value Payment Submitted',
+          message: `${vendorName} paid Rs ${denom.toLocaleString()}/- (+ Rs 15 fee, ${mode}) · PSID ${psid} — awaiting approval.`,
+          target: 'admin-hv-challans',
+          createdAt: ts,
+          isPending: true,
+        });
+      }
+
+      for (const row of pendingVendors) {
+        const uid = String(row.uid || '');
+        const name = String(row.name || 'New Vendor');
+        const cnic = String(row.cnic_display || '');
+        const city = String(row.city_code || '');
+        const ts = String(row.created_at || '');
+        alerts.push({
+          id: `vendor-${uid}`,
+          type: 'vendor_application',
+          title: 'New Vendor Application',
+          message: `${name}${cnic ? ` (${cnic})` : ''}${city ? ` · ${city}` : ''} applied for a Vendor ID — awaiting review.`,
+          target: 'admin-vendors',
+          createdAt: ts,
+          isPending: true,
+        });
+      }
+
+      for (const row of recentUnpaidHv) {
+        const id = String(row.id || '');
+        const vendorName = String(row.vendor_name || 'Vendor');
+        const denom = Number(row.denomination) || 0;
+        const ts = String(row.created_at || '');
+        alerts.push({
+          id: `hv-new-${id}`,
+          type: 'hv_challan_created',
+          title: 'New High-Value Challan Created',
+          message: `${vendorName} generated Challan ${id} for Rs ${denom.toLocaleString()}/- (unpaid).`,
+          target: 'admin-hv-challans',
+          createdAt: ts,
+          isPending: false,
+        });
+      }
+
+      for (const row of recentStamps) {
+        const id = String(row.id || '');
+        const amt = Number(row.amount) || 0;
+        const applicant = String(row.applicant_name || 'Applicant');
+        const vendorShort = String(row.vendor_information || '').split('|')[0]?.trim() || 'Vendor';
+        const ts = String(row.created_at || '');
+        alerts.push({
+          id: `stamp-${id}`,
+          type: 'stamp_issued',
+          title: 'E-Stamp Issued',
+          message: `${vendorShort} issued Rs ${amt.toLocaleString()}/- stamp (${id}) for ${applicant}.`,
+          target: 'admin-stamps',
+          createdAt: ts,
+          isPending: false,
+        });
+      }
+
+      for (const row of failedEmails) {
+        const id = String(row.id || '');
+        const toEmail = String(row.to_email || '');
+        const tplType = String(row.template_type || 'email');
+        const ts = String(row.created_at || '');
+        alerts.push({
+          id: `email-fail-${id}`,
+          type: 'email_failed',
+          title: 'Email Delivery Failed',
+          message: `Failed to send ${tplType} email to ${toEmail}. Check Gmail Rotation logs.`,
+          target: 'admin-email',
+          createdAt: ts,
+          isPending: true,
+        });
+      }
+
+      alerts.sort((a, b) => {
+        if (a.isPending !== b.isPending) return a.isPending ? -1 : 1;
+        return b.createdAt.localeCompare(a.createdAt);
+      });
+
+      const pendingChallansNum = Number(pendingChallanCount?.cnt) || 0;
+      const pendingHvNum = Number(pendingHvCount?.cnt) || 0;
+      const pendingVendorsNum = Number(pendingVendorCount?.cnt) || 0;
+      const recentStamps24h = Number(recentStampCount?.cnt) || 0;
+      const failedEmails24h = Number(failedEmailCount?.cnt) || 0;
+      const totalPendingAction = pendingChallansNum + pendingHvNum + pendingVendorsNum;
+
+      res.json({
+        counts: {
+          pendingChallans: pendingChallansNum,
+          pendingHvChallans: pendingHvNum,
+          pendingVendors: pendingVendorsNum,
+          recentStamps24h,
+          failedEmails24h,
+          totalPendingAction,
+        },
+        alerts: alerts.slice(0, 15),
+      });
+    }),
+  );
+
+  app.get(
     '/api/admin/overview',
     requireAdmin,
     wrap(async (_req, res) => {
