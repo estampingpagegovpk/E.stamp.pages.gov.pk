@@ -27,6 +27,7 @@ import {
   formatCnicInput,
   HIGH_VALUE_DENOMINATIONS,
   HIGH_VALUE_SERVICE_FEE,
+  HIGH_VALUE_SINGLE_PARTY_DENOMINATIONS,
   HighValueAgent,
   HighValueChallan,
   HighValueParty,
@@ -666,7 +667,18 @@ export function VendorHighValueView({
       setCreateErr('Enter both District and Tehsil.');
       return;
     }
-    if (!Number.isFinite(denomination) || denomination < 500) {
+    if (partyMode === 'single-party') {
+      if (
+        !(HIGH_VALUE_SINGLE_PARTY_DENOMINATIONS as readonly number[]).includes(
+          Math.floor(denomination),
+        )
+      ) {
+        setCreateErr(
+          'Select one of the allowed denominations (Rs 100, 200, 300, 500, 1000, 1200, 2000, or 3000).',
+        );
+        return;
+      }
+    } else if (!Number.isFinite(denomination) || denomination < 500) {
       setCreateErr('Denomination must be Rs 500 or higher.');
       return;
     }
@@ -1522,7 +1534,10 @@ export function VendorHighValueView({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <button
                       type="button"
-                      onClick={() => setPartyMode('two-party')}
+                      onClick={() => {
+                        setPartyMode('two-party');
+                        if (denomination < 500) setDenomination(1000);
+                      }}
                       className={`text-left px-3 py-2.5 border rounded cursor-pointer transition-colors ${
                         partyMode === 'two-party'
                           ? 'bg-[#eef7f0] border-[#1a7a3a] text-[#145c2c]'
@@ -1538,7 +1553,16 @@ export function VendorHighValueView({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setPartyMode('single-party')}
+                      onClick={() => {
+                        setPartyMode('single-party');
+                        if (
+                          !(HIGH_VALUE_SINGLE_PARTY_DENOMINATIONS as readonly number[]).includes(
+                            denomination,
+                          )
+                        ) {
+                          setDenomination(500);
+                        }
+                      }}
                       className={`text-left px-3 py-2.5 border rounded cursor-pointer transition-colors ${
                         partyMode === 'single-party'
                           ? 'bg-[#eef7f0] border-[#1a7a3a] text-[#145c2c]'
@@ -1622,10 +1646,15 @@ export function VendorHighValueView({
 
               <div>
                 <label className="block font-bold text-neutral-800 mb-1.5">
-                  Select Denomination (Rs 500 or higher) *
+                  {partyMode === 'single-party'
+                    ? 'Select Denomination *'
+                    : 'Select Denomination (Rs 500 or higher) *'}
                 </label>
                 <div className="flex flex-wrap items-center gap-2">
-                  {HIGH_VALUE_DENOMINATIONS.map((amt) => (
+                  {(partyMode === 'single-party'
+                    ? HIGH_VALUE_SINGLE_PARTY_DENOMINATIONS
+                    : HIGH_VALUE_DENOMINATIONS
+                  ).map((amt) => (
                     <button
                       key={amt}
                       type="button"
@@ -1639,17 +1668,19 @@ export function VendorHighValueView({
                       Rs {amt.toLocaleString()}/-
                     </button>
                   ))}
-                  <div className="flex items-center gap-1.5 ml-auto">
-                    <span className="text-[11px] font-semibold text-neutral-600">Custom Rs:</span>
-                    <input
-                      type="number"
-                      min={500}
-                      max={5000000}
-                      value={denomination}
-                      onChange={(e) => setDenomination(Math.floor(Number(e.target.value) || 0))}
-                      className="w-28 px-2.5 py-2 font-mono font-bold text-right border border-neutral-300 rounded focus:outline-none focus:border-[#1a7a3a]"
-                    />
-                  </div>
+                  {partyMode === 'two-party' && (
+                    <div className="flex items-center gap-1.5 ml-auto">
+                      <span className="text-[11px] font-semibold text-neutral-600">Custom Rs:</span>
+                      <input
+                        type="number"
+                        min={500}
+                        max={5000000}
+                        value={denomination}
+                        onChange={(e) => setDenomination(Math.floor(Number(e.target.value) || 0))}
+                        className="w-28 px-2.5 py-2 font-mono font-bold text-right border border-neutral-300 rounded focus:outline-none focus:border-[#1a7a3a]"
+                      />
+                    </div>
+                  )}
                 </div>
               </div>
 

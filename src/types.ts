@@ -434,6 +434,10 @@ export interface HighValueChallan {
 
 export const HIGH_VALUE_DENOMINATIONS = [500, 1000, 1200, 3000] as const;
 
+export const HIGH_VALUE_SINGLE_PARTY_DENOMINATIONS = [
+  100, 200, 300, 500, 1000, 1200, 2000, 3000,
+] as const;
+
 export const ALLOWED_DENOMINATIONS = [100, 200, 300] as const;
 
 export const CHALLAN_PACK_OPTIONS = [0, 1, 5, 7, 15, 20, 50] as const;

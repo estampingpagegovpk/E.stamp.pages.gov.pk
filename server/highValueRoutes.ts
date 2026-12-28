@@ -739,7 +739,16 @@ export function registerHighValueRoutes(app: Express, deps: HighValueRouteDeps):
         res.status(400).json({ error: 'Tehsil is required.' });
         return;
       }
-      if (!Number.isFinite(denomination) || denomination < 500 || denomination > 5_000_000) {
+      const singlePartyAllowed = new Set([100, 200, 300, 500, 1000, 1200, 2000, 3000]);
+      if (partyMode === 'single-party') {
+        if (!singlePartyAllowed.has(denomination)) {
+          res.status(400).json({
+            error:
+              'Select a valid denomination for single-party stamp (Rs 100, 200, 300, 500, 1000, 1200, 2000, or 3000).',
+          });
+          return;
+        }
+      } else if (!Number.isFinite(denomination) || denomination < 500 || denomination > 5_000_000) {
         res.status(400).json({ error: 'Select a valid high-value denomination (Rs 500 or higher).' });
         return;
       }
