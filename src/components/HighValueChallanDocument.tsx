@@ -4,6 +4,7 @@ import { HIGH_VALUE_SERVICE_FEE, HighValueChallan, HighValueParty } from '../typ
 
 interface HighValueChallanDocumentProps {
   challan: HighValueChallan;
+  paymentTillId?: string;
 }
 
 function renderPartyLines(party: HighValueParty, label: string) {
@@ -21,7 +22,7 @@ function renderPartyLines(party: HighValueParty, label: string) {
   );
 }
 
-export function HighValueChallanDocument({ challan }: HighValueChallanDocumentProps) {
+export function HighValueChallanDocument({ challan, paymentTillId }: HighValueChallanDocumentProps) {
   const [idQrUrl, setIdQrUrl] = useState('');
   const serviceFee = challan.serviceFee ?? HIGH_VALUE_SERVICE_FEE;
   const totalPayable = challan.totalPayable ?? challan.denomination + serviceFee;
@@ -143,12 +144,19 @@ export function HighValueChallanDocument({ challan }: HighValueChallanDocumentPr
                   </div>
                 </td>
 
-                {/* Col 2: Second Party */}
+                {/* Col 2: Second Party or Reason (Single-Party) */}
                 <td className="border border-black p-1.5">
-                  {renderPartyLines(challan.secondParty, 'Second Party')}
+                  {challan.partyMode === 'single-party' ? (
+                    <div className="space-y-1 leading-[1.3]">
+                      <p className="font-bold text-black">Reason / In Favour Of</p>
+                      <p className="break-words">{challan.reason || '—'}</p>
+                    </div>
+                  ) : (
+                    renderPartyLines(challan.secondParty, 'Second Party')
+                  )}
                 </td>
 
-                {/* Col 3: Particulars + First Party */}
+                {/* Col 3: Particulars + First Party / Applicant */}
                 <td className="border border-black p-1.5 space-y-1.5 leading-[1.3]">
                   <p className="font-semibold">{challan.purpose}</p>
                   {challan.contractAmount > 0 && (
@@ -156,7 +164,10 @@ export function HighValueChallanDocument({ challan }: HighValueChallanDocumentPr
                   )}
                   {challan.propertyAddress && <p>Property Address: {challan.propertyAddress}</p>}
                   <div className="pt-1 border-t border-neutral-300">
-                    {renderPartyLines(challan.firstParty, 'First Party')}
+                    {renderPartyLines(
+                      challan.firstParty,
+                      challan.partyMode === 'single-party' ? 'Applicant' : 'First Party',
+                    )}
                   </div>
                 </td>
 
@@ -195,6 +206,13 @@ export function HighValueChallanDocument({ challan }: HighValueChallanDocumentPr
                   <p className="text-[7px] print:text-[5.4pt] text-neutral-600">
                     (Incl. Rs {serviceFee} processing fee)
                   </p>
+                  {paymentTillId?.trim() && (
+                    <div className="text-[6.8px] print:text-[5.2pt] leading-tight pt-0.5 border-t border-neutral-300 text-center">
+                      <p className="font-bold">If QR won&apos;t work, use Till ID:</p>
+                      <p className="font-mono font-extrabold break-all">{paymentTillId.trim()}</p>
+                      <p className="text-neutral-600">Send exact amount.</p>
+                    </div>
+                  )}
                   <div className="text-[7.5px] print:text-[5.8pt] leading-tight pt-0.5 border-t border-neutral-300 text-left space-y-0.5">
                     <p className="font-mono break-all">
                       <strong>PSID:</strong> {challan.psid}

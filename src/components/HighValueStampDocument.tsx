@@ -52,6 +52,21 @@ export function getHighValueStampRows(
   const firstPartyText = challan.firstParty.cnic
     ? `${challan.firstParty.name} [${challan.firstParty.cnic}]`
     : challan.firstParty.name;
+
+  if (challan.partyMode === 'single-party') {
+    const validityDisplay = formatHvValidityDate(challan.issuedAt || challan.createdAt, 7);
+    return [
+      ['Purpose', challan.purpose],
+      ['Applicant', firstPartyText],
+      [challan.firstParty.relationType || 'S/O', challan.firstParty.relationName || '—'],
+      ['Address', challan.firstParty.address || '—'],
+      ['Issue Date', issueDisplay],
+      ['Delisted On/Validity', validityDisplay],
+      ['Paid Through Challan', challan.id],
+      ['Reason', challan.reason || '—'],
+    ];
+  }
+
   const secondPartyText = challan.secondParty.cnic
     ? `${challan.secondParty.name} [${challan.secondParty.cnic}]`
     : challan.secondParty.name;

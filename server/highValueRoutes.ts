@@ -177,6 +177,11 @@ function mapHvChallanRow(row: Record<string, unknown>) {
     totalPayable,
     amountInWords: String(row.amount_in_words || ''),
     purpose: String(row.purpose || ''),
+    partyMode:
+      String(row.party_mode) === 'single-party'
+        ? ('single-party' as const)
+        : ('two-party' as const),
+    reason: String(row.reason || ''),
     contractAmount: Number(row.contract_amount) || 0,
     propertyAddress: String(row.property_address || ''),
     tenderedBy: String(row.tendered_by) === 'Agent' ? ('Agent' as const) : ('Self' as const),
@@ -713,11 +718,18 @@ export function registerHighValueRoutes(app: Express, deps: HighValueRouteDeps):
       const tehsil = String(req.body?.tehsil || '').trim().slice(0, 80);
       const denomination = Math.floor(Number(req.body?.denomination) || 0);
       const purpose = String(req.body?.purpose || '').trim().slice(0, 220);
+      const partyMode: 'two-party' | 'single-party' =
+        req.body?.partyMode === 'single-party' ? 'single-party' : 'two-party';
+      const reason = String(req.body?.reason || '').trim().slice(0, 500);
       const contractAmount = Math.max(0, Math.floor(Number(req.body?.contractAmount) || 0));
       const propertyAddress = String(req.body?.propertyAddress || '').trim().slice(0, 200);
       const tenderedBy: 'Self' | 'Agent' = req.body?.tenderedBy === 'Agent' ? 'Agent' : 'Self';
       const dutyPaidBy: 'First Party' | 'Second Party' =
-        req.body?.dutyPaidBy === 'Second Party' ? 'Second Party' : 'First Party';
+        partyMode === 'single-party'
+          ? 'First Party'
+          : req.body?.dutyPaidBy === 'Second Party'
+          ? 'Second Party'
+          : 'First Party';
 
       if (district.length < 2) {
         res.status(400).json({ error: 'District is required.' });
@@ -733,6 +745,10 @@ export function registerHighValueRoutes(app: Express, deps: HighValueRouteDeps):
       }
       if (purpose.length < 3) {
         res.status(400).json({ error: 'Purpose / Deed description is required.' });
+        return;
+      }
+      if (partyMode === 'single-party' && reason.length < 2) {
+        res.status(400).json({ error: 'Reason is required for a single-party high-value stamp.' });
         return;
       }
 
@@ -753,11 +769,25 @@ export function registerHighValueRoutes(app: Express, deps: HighValueRouteDeps):
         agentObj = { name: aName, fatherName: aFather, cnic: aCnic, phone: aPhone };
       }
 
-      let firstParty;
-      let secondParty;
+      let firstParty: ReturnType<typeof sanitizePartyInput>;
+      let secondParty: ReturnType<typeof sanitizePartyInput> = {
+        name: '',
+        relationType: 'S/O',
+        relationName: '',
+        cnic: '',
+        phone: '',
+        email: '',
+        address: '',
+        verifiedAt: '',
+      };
       try {
-        firstParty = sanitizePartyInput(req.body?.firstParty, 'First Party');
-        secondParty = sanitizePartyInput(req.body?.secondParty, 'Second Party');
+        firstParty = sanitizePartyInput(
+          req.body?.firstParty,
+          partyMode === 'single-party' ? 'Applicant' : 'First Party',
+        );
+        if (partyMode === 'two-party') {
+          secondParty = sanitizePartyInput(req.body?.secondParty, 'Second Party');
+        }
       } catch (err) {
         res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid party details.' });
         return;
@@ -771,22 +801,27 @@ export function registerHighValueRoutes(app: Express, deps: HighValueRouteDeps):
       );
       if (!firstPartyOk) {
         res.status(400).json({
-          error: 'First Party email OTP verification has expired or is missing. Please verify First Party email first.',
+          error:
+            partyMode === 'single-party'
+              ? 'Applicant email OTP verification has expired or is missing. Please verify email first.'
+              : 'First Party email OTP verification has expired or is missing. Please verify First Party email first.',
         });
         return;
       }
 
-      const secondPartyOk = await verifyPartyToken(
-        String(req.body?.secondPartyToken || ''),
-        String(vendorRow.uid),
-        'second',
-        secondParty.email,
-      );
-      if (!secondPartyOk) {
-        res.status(400).json({
-          error: 'Second Party email OTP verification has expired or is missing. Please verify Second Party email first.',
-        });
-        return;
+      if (partyMode === 'two-party') {
+        const secondPartyOk = await verifyPartyToken(
+          String(req.body?.secondPartyToken || ''),
+          String(vendorRow.uid),
+          'second',
+          secondParty.email,
+        );
+        if (!secondPartyOk) {
+          res.status(400).json({
+            error: 'Second Party email OTP verification has expired or is missing. Please verify Second Party email first.',
+          });
+          return;
+        }
       }
 
       const now = new Date();
@@ -801,14 +836,14 @@ export function registerHighValueRoutes(app: Express, deps: HighValueRouteDeps):
         `INSERT INTO high_value_challans (
           id, psid, vendor_uid, vendor_name, vendor_code, vendor_phone, vendor_cnic,
           stamp_type, head_of_account, district, tehsil, denomination, amount_in_words,
-          purpose, contract_amount, property_address, tendered_by, duty_paid_by, agent_json,
+          purpose, party_mode, reason, contract_amount, property_address, tendered_by, duty_paid_by, agent_json,
           first_party_json, second_party_json, payment_method, transaction_id,
           sender_account, slip_image, slip_meta_json, status, stamp_id, issued_at,
           admin_note, printed_on_display, valid_till_display, created_at, updated_at
         ) VALUES (
           ?, ?, ?, ?, ?, ?, ?,
           ?, ?, ?, ?, ?, ?,
-          ?, ?, ?, ?, ?, ?,
+          ?, ?, ?, ?, ?, ?, ?, ?,
           ?, ?, '', '',
           '', '', '', 'unpaid', '', '',
           '', ?, ?, ?, ?
@@ -828,6 +863,8 @@ export function registerHighValueRoutes(app: Express, deps: HighValueRouteDeps):
           denomination,
           amountInWords,
           purpose,
+          partyMode,
+          reason,
           contractAmount,
           propertyAddress,
           tenderedBy,

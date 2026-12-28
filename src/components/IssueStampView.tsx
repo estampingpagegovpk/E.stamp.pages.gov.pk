@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -8,9 +8,12 @@ import {
   Download,
   FileText,
   Mail,
+  Plus,
   Printer,
+  RefreshCw,
   Send,
   ShieldCheck,
+  Trash2,
 } from 'lucide-react';
 import { apiFetch } from '../api';
 import {
@@ -35,6 +38,19 @@ interface IssueStampViewProps {
 }
 
 type IssueStep = 1 | 2 | 3;
+type Denom = 100 | 200 | 300;
+
+interface QueuedStampItem {
+  serialId: string;
+  amount: Denom;
+  description: string;
+  reason: string;
+}
+
+type SerialPools = Record<Denom, string[]>;
+
+const EMPTY_POOLS: SerialPools = { 100: [], 200: [], 300: [] };
+const MAX_BATCH_SIZE = 4;
 
 export function IssueStampView({
   vendor,
@@ -62,16 +78,21 @@ export function IssueStampView({
   const [purposeChoice, setPurposeChoice] = useState<string>(PURPOSE_OPTIONS[0].label);
   const [customPurpose, setCustomPurpose] = useState('');
   const [allowOtherDenom, setAllowOtherDenom] = useState(false);
-  const [denomination, setDenomination] = useState<100 | 200 | 300>(PURPOSE_OPTIONS[0].defaultDenom);
+  const [denomination, setDenomination] = useState<Denom>(PURPOSE_OPTIONS[0].defaultDenom);
   const [reason, setReason] = useState('');
 
-  // Step 2 & 3 serial verification states
-  const [allocating, setAllocating] = useState(false);
-  const [allocatedSerial, setAllocatedSerial] = useState('');
+  // Per-denomination 4-serial dropdown pools & batch queue
+  const [serialPools, setSerialPools] = useState<SerialPools>(EMPTY_POOLS);
+  const [loadingPools, setLoadingPools] = useState(false);
+  const [selectedSerial, setSelectedSerial] = useState('');
+  const [queuedItems, setQueuedItems] = useState<QueuedStampItem[]>([]);
   const [nextVendorSeq, setNextVendorSeq] = useState((vendor.totalIssued || 0) + 1);
-  const [serialCopied, setSerialCopied] = useState(false);
+
+  // Step 2 & 3 serial verification states
+  const [copiedId, setCopiedId] = useState('');
+  const [allCopied, setAllCopied] = useState(false);
   const [verifiedDetails, setVerifiedDetails] = useState(false);
-  const [pastedSerial, setPastedSerial] = useState('');
+  const [pastedSerials, setPastedSerials] = useState<Record<string, string>>({});
   const [emailOtp, setEmailOtp] = useState('');
   const [otpSending, setOtpSending] = useState(false);
   const [otpSentMsg, setOtpSentMsg] = useState('');
@@ -79,9 +100,51 @@ export function IssueStampView({
 
   const [issuing, setIssuing] = useState(false);
   const [error, setError] = useState('');
-  const [issuedStamp, setIssuedStamp] = useState<StampRecord | null>(null);
+  const [issuedStamps, setIssuedStamps] = useState<StampRecord[]>([]);
+  const [activeStamp, setActiveStamp] = useState<StampRecord | null>(null);
   const [showStampPaper, setShowStampPaper] = useState(false);
   const [downloadingPdf, setDownloadingPdf] = useState(false);
+
+  const fetchAvailableSerials = async (excludeList: string[] = []) => {
+    setLoadingPools(true);
+    try {
+      const qs = excludeList.length
+        ? `?exclude=${encodeURIComponent(excludeList.join(','))}`
+        : '';
+      const res = await apiFetch<{
+        serials: SerialPools;
+        nextVendorSeq: number;
+      }>(`/api/vendor/stamps/available-serials${qs}`);
+      const counts: Record<Denom, number> = { 100: 0, 200: 0, 300: 0 };
+      for (const item of queuedItems) {
+        if (excludeList.includes(item.serialId)) counts[item.amount] += 1;
+      }
+      setSerialPools({
+        100: (Array.isArray(res.serials?.[100]) ? res.serials[100] : []).slice(
+          0,
+          Math.max(0, 4 - counts[100]),
+        ),
+        200: (Array.isArray(res.serials?.[200]) ? res.serials[200] : []).slice(
+          0,
+          Math.max(0, 2 - counts[200]),
+        ),
+        300: (Array.isArray(res.serials?.[300]) ? res.serials[300] : []).slice(
+          0,
+          Math.max(0, 1 - counts[300]),
+        ),
+      });
+      if (res.nextVendorSeq) setNextVendorSeq(res.nextVendorSeq);
+    } catch (err) {
+      console.error('Could not load available serials:', err);
+    } finally {
+      setLoadingPools(false);
+    }
+  };
+
+  useEffect(() => {
+    void fetchAvailableSerials();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (otpCooldown <= 0) return;
@@ -89,9 +152,28 @@ export function IssueStampView({
     return () => clearTimeout(id);
   }, [otpCooldown]);
 
+  const queuedCounts = useMemo(() => {
+    const counts: Record<Denom, number> = { 100: 0, 200: 0, 300: 0 };
+    for (const item of queuedItems) counts[item.amount] += 1;
+    return counts;
+  }, [queuedItems]);
+
+  const availableForDenom = serialPools[denomination] || [];
+
+  useEffect(() => {
+    if (availableForDenom.length === 0) {
+      setSelectedSerial('');
+      return;
+    }
+    if (!selectedSerial || !availableForDenom.includes(selectedSerial)) {
+      setSelectedSerial(availableForDenom[0]);
+    }
+  }, [denomination, availableForDenom, selectedSerial]);
+
   const isFormDirty =
-    !issuedStamp &&
+    issuedStamps.length === 0 &&
     (step > 1 ||
+      queuedItems.length > 0 ||
       Boolean(
         applicantName.trim() ||
           applicantCnic.trim() ||
@@ -103,8 +185,7 @@ export function IssueStampView({
           customPurpose.trim() ||
           agentName.trim() ||
           agentCnic.trim() ||
-          agentPhone.trim() ||
-          allocatedSerial,
+          agentPhone.trim(),
       ));
 
   useEffect(() => {
@@ -144,87 +225,151 @@ export function IssueStampView({
       : denomination === 200
       ? vendor.stock200
       : vendor.stock300;
+  const remainingStockForDenom = Math.max(0, stockForDenom - queuedCounts[denomination]);
 
   const description =
     purposeChoice === '__CUSTOM__' ? customPurpose.trim().toUpperCase() : purposeChoice;
 
-  // Step 1 -> Step 2: Validate details & request a unique serial from server
-  const handleProceedToVerify = async (e: React.FormEvent) => {
+  const validateApplicantDetails = (): string => {
+    if (applicantThrough === 'Agent') {
+      if (agentName.trim().length < 2) return 'Please enter the Agent full name.';
+      if (agentCnic.replace(/\D/g, '').length !== 13) {
+        return 'Please enter a valid 13-digit Agent CNIC number.';
+      }
+      if (agentPhone.replace(/\D/g, '').length < 10) {
+        return 'Please enter a valid Agent phone number.';
+      }
+    }
+    if (applicantName.trim().length < 2) return 'Please enter the applicant full name.';
+    if (applicantCnic.replace(/\D/g, '').length < 5) return 'Please enter a valid applicant CNIC.';
+    if (relationName.trim().length < 2) return 'Please enter the relation name.';
+    if (applicantContact.replace(/\D/g, '').length < 10) {
+      return 'Please enter a valid mobile phone number registered in the applicant name.';
+    }
+    const cleanEmail = applicantEmail.trim();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return 'Please enter a valid Email for OTP Verification.';
+    }
+    if (address.trim().length < 2) return 'Please enter the complete residential address.';
+    return '';
+  };
+
+  const denomLimit = denomination === 100 ? 4 : denomination === 200 ? 2 : 1;
+
+  const validateCurrentStampItem = (): string => {
+    if (queuedItems.length >= MAX_BATCH_SIZE) {
+      return `Maximum ${MAX_BATCH_SIZE} stamps can be added in one batch.`;
+    }
+    if (queuedCounts[denomination] >= denomLimit) {
+      return `Maximum ${denomLimit} Rs ${denomination}/- stamp(s) can be added in one batch.`;
+    }
+    if (remainingStockForDenom < 1) {
+      return `Insufficient remaining stock for Rs ${denomination}/- stamp paper.`;
+    }
+    if (description.length < 3) return 'Please enter a valid stamp purpose.';
+    if (reason.trim().length < 2) return 'Please write the reason for issuing this stamp.';
+    if (!selectedSerial) {
+      return `Please select a serial number from the Rs ${denomination}/- dropdown.`;
+    }
+    return '';
+  };
+
+  // Add selected serial + reason to batch, remove serial from dropdown, and clear Reason
+  const handleAddStampToBatch = () => {
+    setError('');
+    const appErr = validateApplicantDetails();
+    if (appErr) {
+      setError(appErr);
+      return;
+    }
+    const itemErr = validateCurrentStampItem();
+    if (itemErr) {
+      setError(itemErr);
+      return;
+    }
+    const newItem: QueuedStampItem = {
+      serialId: selectedSerial,
+      amount: denomination,
+      description,
+      reason: reason.trim(),
+    };
+    const remainingPool = availableForDenom.filter((s) => s !== selectedSerial);
+    setQueuedItems((prev) => [...prev, newItem]);
+    setSerialPools((prev) => ({
+      ...prev,
+      [denomination]: remainingPool,
+    }));
+    setSelectedSerial(remainingPool[0] || '');
+    // Clear Reason so vendor can immediately type the next stamp's reason
+    setReason('');
+  };
+
+  // Remove queued stamp and put its serial back into that denomination's dropdown
+  const handleRemoveQueuedItem = (serialId: string) => {
+    const found = queuedItems.find((item) => item.serialId === serialId);
+    if (!found) return;
+    setQueuedItems((prev) => prev.filter((item) => item.serialId !== serialId));
+    const limitForAmount = found.amount === 100 ? 4 : found.amount === 200 ? 2 : 1;
+    setSerialPools((prev) => ({
+      ...prev,
+      [found.amount]: [found.serialId, ...(prev[found.amount] || [])].slice(0, limitForAmount),
+    }));
+    setPastedSerials((prev) => {
+      const next = { ...prev };
+      delete next[serialId];
+      return next;
+    });
+  };
+
+  // Step 1 -> Step 2: Validate applicant + batch (auto-adds current entry if queue is empty)
+  const handleProceedToVerify = (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
 
-    if (stockForDenom < 1) {
-      setError(
-        `Insufficient stock for Rs ${denomination}/- stamp paper.`,
-      );
+    const appErr = validateApplicantDetails();
+    if (appErr) {
+      setError(appErr);
       return;
     }
 
-    if (applicantThrough === 'Agent') {
-      if (agentName.trim().length < 2) {
-        setError('Please enter the Agent full name.');
+    if (queuedItems.length === 0) {
+      const itemErr = validateCurrentStampItem();
+      if (itemErr) {
+        setError(itemErr);
         return;
       }
-      if (agentCnic.replace(/\D/g, '').length !== 13) {
-        setError('Please enter a valid 13-digit Agent CNIC number.');
-        return;
-      }
-      if (agentPhone.replace(/\D/g, '').length < 10) {
-        setError('Please enter a valid Agent phone number.');
-        return;
-      }
+      const newItem: QueuedStampItem = {
+        serialId: selectedSerial,
+        amount: denomination,
+        description,
+        reason: reason.trim(),
+      };
+      const remainingPool = availableForDenom.filter((s) => s !== selectedSerial);
+      setQueuedItems([newItem]);
+      setSerialPools((prev) => ({ ...prev, [denomination]: remainingPool }));
+      setSelectedSerial(remainingPool[0] || '');
+      setReason('');
     }
 
-    if (applicantContact.replace(/\D/g, '').length < 10) {
-      setError('Please enter a valid mobile phone number registered in the applicant name.');
-      return;
-    }
-
-    const cleanEmail = applicantEmail.trim();
-    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      setError('Please enter a valid Email for OTP Verification.');
-      return;
-    }
-
-    if (description.length < 3) {
-      setError('Please enter a valid stamp purpose.');
-      return;
-    }
-
-    if (reason.trim().length < 2) {
-      setError('Please write the reason for issuing this stamp.');
-      return;
-    }
-
-    setAllocating(true);
-    try {
-      const res = await apiFetch<{
-        serialId: string;
-        nextVendorSeq: number;
-        totalIssued: number;
-      }>('/api/vendor/stamps/allocate-serial', {
-        method: 'POST',
-        body: JSON.stringify({ amount: denomination }),
-      });
-      setAllocatedSerial(res.serialId);
-      setNextVendorSeq(res.nextVendorSeq);
-      setSerialCopied(false);
-      setVerifiedDetails(false);
-      setPastedSerial('');
-      setStep(2);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to allocate serial number.');
-    } finally {
-      setAllocating(false);
-    }
+    setCopiedId('');
+    setAllCopied(false);
+    setVerifiedDetails(false);
+    setPastedSerials({});
+    setStep(2);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Manual user copy of Serial Number in Step 2 (never auto-copied)
-  const handleManualCopySerial = async () => {
-    if (!allocatedSerial) return;
-    await navigator.clipboard.writeText(allocatedSerial);
-    setSerialCopied(true);
+  const handleCopyOneSerial = async (serialId: string) => {
+    await navigator.clipboard.writeText(serialId);
+    setCopiedId(serialId);
+    setTimeout(() => setCopiedId((cur) => (cur === serialId ? '' : cur)), 1800);
+  };
+
+  const handleCopyAllSerials = async () => {
+    if (queuedItems.length === 0) return;
+    await navigator.clipboard.writeText(queuedItems.map((i) => i.serialId).join('\n'));
+    setAllCopied(true);
+    setTimeout(() => setAllCopied(false), 2000);
   };
 
   // Step 2 -> Step 3
@@ -251,13 +396,15 @@ export function IssueStampView({
       await apiFetch<{ ok: boolean }>('/api/vendor/stamps/send-otp', {
         method: 'POST',
         body: JSON.stringify({
-          amount: denomination,
+          amount: queuedItems[0]?.amount || denomination,
           applicantEmail: cleanEmail,
           applicantName,
           applicantCnic,
         }),
       });
-      setOtpSentMsg('6-digit OTP has been sent to the entered email address.');
+      setOtpSentMsg(
+        `One 6-digit OTP has been sent to ${cleanEmail} — it will issue all ${queuedItems.length} stamp(s) together.`,
+      );
       setOtpCooldown(25);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not send OTP to the entered email.');
@@ -266,21 +413,30 @@ export function IssueStampView({
     }
   };
 
-  // Step 3 -> Issue Stamp after pasted serial matches allocatedSerial (+ Email OTP when enabled)
+  const allSerialsMatched =
+    queuedItems.length > 0 &&
+    queuedItems.every(
+      (item) => (pastedSerials[item.serialId] || '').trim().toUpperCase() === item.serialId,
+    );
+
+  // Step 3 -> Batch Issue ALL queued stamps with ONE Email OTP
   const handleConfirmIssue = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
 
-    const cleanPasted = pastedSerial.trim().toUpperCase();
-    if (!cleanPasted) {
-      setError('Please paste the copied Stamp Serial Number to confirm issuance.');
-      return;
-    }
-    if (cleanPasted !== allocatedSerial) {
-      setError(
-        'The pasted Serial Number does not match the allocated serial from Step 2. Please go back, copy the exact serial, and paste it here.',
-      );
-      return;
+    for (let idx = 0; idx < queuedItems.length; idx++) {
+      const item = queuedItems[idx];
+      const pasted = (pastedSerials[item.serialId] || '').trim().toUpperCase();
+      if (!pasted) {
+        setError(`Please paste Serial Number #${idx + 1} to confirm issuance.`);
+        return;
+      }
+      if (pasted !== item.serialId) {
+        setError(
+          `Serial Number #${idx + 1} does not match ${item.serialId}. Please copy and paste the exact serial.`,
+        );
+        return;
+      }
     }
 
     if (emailOtpRequired && emailOtp.replace(/\D/g, '').length !== 6) {
@@ -290,56 +446,62 @@ export function IssueStampView({
 
     setIssuing(true);
     try {
-      const res = await apiFetch<{ stamp: StampRecord; vendor: VendorProfile }>(
-        '/api/vendor/stamps',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            reservedSerial: allocatedSerial,
-            emailOtp: emailOtp.trim(),
-            amount: denomination,
-            description,
-            applicantThrough,
-            agentName: applicantThrough === 'Agent' ? agentName.trim() : '',
-            agentCnic: applicantThrough === 'Agent' ? agentCnic.trim() : '',
-            agentPhone: applicantThrough === 'Agent' ? agentPhone.trim() : '',
-            applicantName,
-            applicantCnic,
-            relationType,
-            relationName,
-            applicantContact: applicantContact.trim(),
-            applicantEmail: applicantEmail.trim(),
-            address,
-            reason: reason.trim(),
-          }),
-        },
-      );
+      const res = await apiFetch<{
+        stamps: StampRecord[];
+        stamp: StampRecord;
+        vendor: VendorProfile;
+      }>('/api/vendor/stamps/batch', {
+        method: 'POST',
+        body: JSON.stringify({
+          items: queuedItems.map((item) => ({
+            reservedSerial: item.serialId,
+            amount: item.amount,
+            description: item.description,
+            reason: item.reason,
+          })),
+          emailOtp: emailOtp.trim(),
+          applicantThrough,
+          agentName: applicantThrough === 'Agent' ? agentName.trim() : '',
+          agentCnic: applicantThrough === 'Agent' ? agentCnic.trim() : '',
+          agentPhone: applicantThrough === 'Agent' ? agentPhone.trim() : '',
+          applicantName,
+          applicantCnic,
+          relationType,
+          relationName,
+          applicantContact: applicantContact.trim(),
+          applicantEmail: applicantEmail.trim(),
+          address,
+        }),
+      });
+      const list = Array.isArray(res.stamps) && res.stamps.length > 0 ? res.stamps : [res.stamp];
       onVendorUpdated(res.vendor);
-      setIssuedStamp(res.stamp);
+      setIssuedStamps(list);
+      setActiveStamp(list[0]);
       setShowStampPaper(false);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to issue stamp.');
+      setError(err instanceof Error ? err.message : 'Failed to issue stamps.');
     } finally {
       setIssuing(false);
     }
   };
 
   const handlePrintStamp = () => {
-    if (!issuedStamp) return;
+    if (!activeStamp) return;
     const prevTitle = document.title;
-    document.title = `e-Stamping_${issuedStamp.id}`;
+    document.title = `e-Stamping_${activeStamp.id}`;
     window.print();
     setTimeout(() => {
       document.title = prevTitle;
     }, 500);
   };
 
-  const handleDownloadPdf = async () => {
-    if (!issuedStamp || downloadingPdf) return;
+  const handleDownloadPdf = async (target?: StampRecord) => {
+    const chosen = target || activeStamp;
+    if (!chosen || downloadingPdf) return;
     setDownloadingPdf(true);
     try {
-      await downloadStampPdf(issuedStamp, stampTemplate);
+      await downloadStampPdf(chosen, stampTemplate);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not generate PDF.');
     } finally {
@@ -348,14 +510,16 @@ export function IssueStampView({
   };
 
   const resetForNext = () => {
-    setIssuedStamp(null);
+    setIssuedStamps([]);
+    setActiveStamp(null);
     setShowStampPaper(false);
     setStep(1);
-    setAllocatedSerial('');
-    setPastedSerial('');
+    setQueuedItems([]);
+    setPastedSerials({});
     setEmailOtp('');
     setOtpSentMsg('');
-    setSerialCopied(false);
+    setCopiedId('');
+    setAllCopied(false);
     setVerifiedDetails(false);
     setError('');
     setApplicantThrough('Self');
@@ -369,34 +533,60 @@ export function IssueStampView({
     setApplicantEmail('');
     setAddress('');
     setReason('');
+    void fetchAvailableSerials();
   };
 
-  if (issuedStamp && !showStampPaper) {
+  const totalBatchAmount = queuedItems.reduce((sum, item) => sum + item.amount, 0);
+
+  if (issuedStamps.length > 0 && activeStamp && !showStampPaper) {
     return (
       <StampIssuedSummaryView
-        stamp={issuedStamp}
+        stamp={activeStamp}
+        stamps={issuedStamps}
         onPrintApplication={(selected) => {
-          setIssuedStamp(selected);
+          setActiveStamp(selected);
           setShowStampPaper(true);
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
+        onDownloadPdf={(selected) => void handleDownloadPdf(selected)}
         onGenerateAnother={resetForNext}
       />
     );
   }
 
-  if (issuedStamp && showStampPaper) {
+  if (issuedStamps.length > 0 && activeStamp && showStampPaper) {
     return (
       <div className="max-w-[700px] mx-auto space-y-3">
         <div className="no-print bg-white border border-[#ddd] rounded p-3.5 flex flex-col gap-2.5">
           <div>
             <p className="text-sm font-bold text-[#1a7a3a]">
-              E-Stamp Generated Successfully
+              {issuedStamps.length > 1
+                ? `${issuedStamps.length} E-Stamps Generated Successfully`
+                : 'E-Stamp Generated Successfully'}
             </p>
             <p className="text-xs text-neutral-700 font-mono tabular-nums mt-0.5">
-              ID: {issuedStamp.id} · Rs {issuedStamp.amount}/- · Issued: {issuedStamp.issueDateDisplay}
+              ID: {activeStamp.id} · Rs {activeStamp.amount}/- · Issued:{' '}
+              {activeStamp.issueDateDisplay}
             </p>
           </div>
+          {issuedStamps.length > 1 && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-neutral-200">
+              {issuedStamps.map((st, idx) => (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() => setActiveStamp(st)}
+                  className={`px-2.5 py-1 text-[11px] font-mono font-bold rounded border cursor-pointer ${
+                    activeStamp.id === st.id
+                      ? 'bg-[#1a7a3a] text-white border-[#145c2c]'
+                      : 'bg-neutral-50 text-neutral-700 border-neutral-300 hover:bg-neutral-100'
+                  }`}
+                >
+                  #{idx + 1} · Rs {st.amount}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -419,7 +609,7 @@ export function IssueStampView({
             <button
               type="button"
               disabled={downloadingPdf}
-              onClick={() => void handleDownloadPdf()}
+              onClick={() => void handleDownloadPdf(activeStamp)}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-[#1a7a3a] bg-[#eef7f0] border border-[#b7d9bf] rounded hover:bg-[#dff0e3] disabled:opacity-60 transition-colors cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
@@ -435,7 +625,7 @@ export function IssueStampView({
             </button>
           </div>
         </div>
-        <StampDocument stamp={issuedStamp} template={stampTemplate} />
+        <StampDocument stamp={activeStamp} template={stampTemplate} />
       </div>
     );
   }
@@ -450,9 +640,10 @@ export function IssueStampView({
         <div>
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-[#222] mb-2">
             <span>
-              {step === 1 && 'Step 1 of 3 — Basic & Applicant Details'}
-              {step === 2 && 'Step 2 of 3 — Verification & Copy Stamp Serial'}
-              {step === 3 && 'Step 3 of 3 — Paste Serial Number & Issue Stamp'}
+              {step === 1 && 'Step 1 of 3 — Details, Select Serials & Add Stamps (Up to 4)'}
+              {step === 2 && `Step 2 of 3 — Verify & Copy ${queuedItems.length} Stamp Serial(s)`}
+              {step === 3 &&
+                `Step 3 of 3 — Paste Serials, 1 Email OTP & Issue All (${queuedItems.length})`}
             </span>
             <span className="font-mono text-neutral-600">
               Private Vendor ID: <strong className="text-neutral-900">{vendor.vendorCode}</strong>
@@ -653,7 +844,7 @@ export function IssueStampView({
                     className="w-full px-3 py-2 text-sm border border-[#ccc] rounded focus:outline-none focus:border-[#1a7a3a]"
                   />
                   <p className="text-[11px] text-neutral-500 mt-1">
-                    The 6-digit OTP verification code will be sent to this email address.
+                    One 6-digit OTP code verifies all added stamps in this batch.
                   </p>
                 </div>
               </div>
@@ -698,7 +889,7 @@ export function IssueStampView({
                   {purposeChoice === '__CUSTOM__' && (
                     <input
                       type="text"
-                      required
+                      required={queuedItems.length === 0}
                       value={customPurpose}
                       onChange={(e) => setCustomPurpose(e.target.value)}
                       placeholder="Enter custom stamp purpose / description"
@@ -723,18 +914,26 @@ export function IssueStampView({
                   <select
                     disabled={!allowOtherDenom && purposeChoice !== '__CUSTOM__'}
                     value={denomination}
-                    onChange={(e) => setDenomination(Number(e.target.value) as 100 | 200 | 300)}
+                    onChange={(e) => setDenomination(Number(e.target.value) as Denom)}
                     className={`w-full px-3 py-2 text-sm font-mono font-bold border border-[#ccc] rounded ${
                       !allowOtherDenom && purposeChoice !== '__CUSTOM__'
                         ? 'bg-neutral-100 text-neutral-800'
                         : 'bg-white text-neutral-900'
                     }`}
                   >
-                    {ALLOWED_DENOMINATIONS.map((d) => (
-                      <option key={d} value={d}>
-                        Rs {d}/-
-                      </option>
-                    ))}
+                    {ALLOWED_DENOMINATIONS.map((d) => {
+                      const rem =
+                        (d === 100
+                          ? vendor.stock100
+                          : d === 200
+                          ? vendor.stock200
+                          : vendor.stock300) - queuedCounts[d];
+                      return (
+                        <option key={d} value={d}>
+                          Rs {d}/- ({Math.max(0, rem)} remaining)
+                        </option>
+                      );
+                    })}
                   </select>
                 </div>
               </div>
@@ -742,27 +941,148 @@ export function IssueStampView({
               <div className="space-y-4">
                 <div>
                   <label className="block text-xs font-semibold text-neutral-800 mb-1">
-                    Reason *
+                    Reason {queuedItems.length === 0 ? '*' : '(Enter for next stamp)'}
                   </label>
                   <textarea
-                    required
-                    rows={4}
+                    required={queuedItems.length === 0}
+                    rows={3}
                     maxLength={500}
                     value={reason}
                     onChange={(e) => setReason(e.target.value)}
-                    placeholder="Write the complete reason for issuing this stamp paper..."
-                    className="w-full px-3 py-2.5 text-sm border border-[#ccc] rounded bg-white focus:outline-none focus:border-[#1a7a3a] resize-y min-h-[100px]"
+                    placeholder="Write the reason (e.g. in favour of...) — clears automatically after clicking Add"
+                    className="w-full px-3 py-2.5 text-sm border border-[#ccc] rounded bg-white focus:outline-none focus:border-[#1a7a3a] resize-y min-h-[82px]"
                   />
                   <p className="text-[11px] text-neutral-500 mt-1 text-right tabular-nums">
                     {reason.length}/500 characters
                   </p>
                 </div>
 
+                {/* Denomination-Specific 4-Serial Dropdown + Add Stamp Button */}
+                <div className="bg-[#f4fbf6] border-2 border-[#1a7a3a]/40 rounded-md p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-bold text-[#145c2c]">
+                        Select Stamp Serial Number — Rs {denomination}/- (
+                        {availableForDenom.length} left in dropdown)
+                      </p>
+                      <p className="text-[11px] text-neutral-600 mt-0.5">
+                        Available serials per denomination: <strong>Rs 100 (4)</strong>,{' '}
+                        <strong>Rs 200 (2)</strong>, <strong>Rs 300 (1)</strong>. Add up to{' '}
+                        {MAX_BATCH_SIZE} stamps together with <strong>1 OTP</strong>.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={loadingPools}
+                      onClick={() =>
+                        void fetchAvailableSerials(queuedItems.map((q) => q.serialId))
+                      }
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold bg-white border border-neutral-300 rounded hover:bg-neutral-50 cursor-pointer disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={`w-3 h-3 ${loadingPools ? 'animate-spin' : ''}`}
+                      />
+                      Refresh
+                    </button>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row gap-2.5">
+                    <select
+                      value={selectedSerial}
+                      disabled={loadingPools || availableForDenom.length === 0}
+                      onChange={(e) => setSelectedSerial(e.target.value)}
+                      className="flex-1 px-3 py-2.5 text-sm font-mono font-bold bg-white border border-[#1a7a3a] rounded focus:outline-none disabled:bg-neutral-100 disabled:border-neutral-300"
+                    >
+                      {availableForDenom.length === 0 ? (
+                        <option value="">
+                          {remainingStockForDenom < 1
+                            ? `No Rs ${denomination}/- stamps left in stock`
+                            : `All ${denomLimit} Rs ${denomination}/- serial(s) already added`}
+                        </option>
+                      ) : (
+                        availableForDenom.map((serial, idx) => (
+                          <option key={serial} value={serial}>
+                            #{idx + 1} — {serial} (Rs {denomination}/-)
+                          </option>
+                        ))
+                      )}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={
+                        queuedItems.length >= MAX_BATCH_SIZE ||
+                        availableForDenom.length === 0 ||
+                        !selectedSerial
+                      }
+                      onClick={handleAddStampToBatch}
+                      className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 text-xs font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] disabled:opacity-50 cursor-pointer shrink-0"
+                    >
+                      <Plus className="w-4 h-4" />
+                      Add Stamp ({queuedItems.length}/{MAX_BATCH_SIZE})
+                    </button>
+                  </div>
+
+                  {queuedItems.length > 0 && (
+                    <div className="bg-white border border-[#cde3cd] rounded overflow-x-auto">
+                      <table className="w-full text-left text-xs border-collapse">
+                        <thead>
+                          <tr className="bg-[#eef7f0] border-b border-[#cde3cd] text-[#145c2c]">
+                            <th className="py-2 px-3 font-bold w-10">#</th>
+                            <th className="py-2 px-3 font-bold">Serial Number</th>
+                            <th className="py-2 px-3 font-bold">Rs</th>
+                            <th className="py-2 px-3 font-bold">Reason</th>
+                            <th className="py-2 px-3 font-bold text-right">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-neutral-200">
+                          {queuedItems.map((item, idx) => (
+                            <tr key={item.serialId} className="align-top">
+                              <td className="py-2 px-3 font-mono font-bold">{idx + 1}</td>
+                              <td className="py-2 px-3 font-mono font-bold text-[#1a7a3a] whitespace-nowrap">
+                                {item.serialId}
+                              </td>
+                              <td className="py-2 px-3 font-mono font-bold tabular-nums">
+                                {item.amount}
+                              </td>
+                              <td className="py-2 px-3 text-neutral-800 max-w-[220px] break-words">
+                                {item.reason}
+                              </td>
+                              <td className="py-2 px-3 text-right whitespace-nowrap space-x-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCopyOneSerial(item.serialId)}
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-[10.5px] font-semibold bg-neutral-100 border border-neutral-300 rounded hover:bg-neutral-200 cursor-pointer"
+                                >
+                                  {copiedId === item.serialId ? (
+                                    <Check className="w-3 h-3 text-[#1a7a3a]" />
+                                  ) : (
+                                    <Copy className="w-3 h-3" />
+                                  )}
+                                  {copiedId === item.serialId ? 'Copied' : 'Copy'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveQueuedItem(item.serialId)}
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-[10.5px] font-semibold text-red-700 bg-red-50 border border-red-200 rounded hover:bg-red-100 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  Remove
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+
                 <div className="bg-[#f7faf7] border border-[#d4e2d4] rounded p-3 text-xs text-neutral-800 flex flex-col justify-center">
                   <p className="font-bold text-neutral-900">
                     Vendor Information Printed on Stamp:{' '}
                     <span className="font-normal text-[11px] text-neutral-600">
-                      (You should not use this stamp paper in legal issues; it is for personal agreements.)
+                      (You should not use this stamp paper in legal issues; it is for personal
+                      agreements.)
                     </span>
                   </p>
                   <p className="mt-0.5">
@@ -777,10 +1097,11 @@ export function IssueStampView({
             <div className="flex justify-end pt-2">
               <button
                 type="submit"
-                disabled={allocating}
-                className="inline-flex items-center gap-2 px-6 py-2.5 text-sm font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] disabled:opacity-50 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-2 px-6 py-2.5 text-sm font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] transition-colors cursor-pointer"
               >
-                {allocating ? 'Generating Serial...' : 'NEXT: Verify & Generate Serial'}
+                {queuedItems.length > 0
+                  ? `NEXT: Verify & Copy ${queuedItems.length} Serial(s) (Rs ${totalBatchAmount}/-)`
+                  : 'NEXT: Verify & Copy Serial'}
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
@@ -790,57 +1111,87 @@ export function IssueStampView({
         {step === 2 && (
           <div className="space-y-5">
             <div className="bg-[#f7faf7] border border-[#b7d9bf] rounded p-4 space-y-3">
-              <div className="flex items-start gap-2.5">
-                <ShieldCheck className="w-5 h-5 text-[#1a7a3a] shrink-0 mt-0.5" />
-                <div>
-                  <h2 className="text-sm font-bold text-[#222]">
-                    Step 2: Verification &amp; Allocated Stamp Serial Number
-                  </h2>
-                  <p className="text-xs text-neutral-700 mt-0.5">
-                    Review all citizen details below. Copy the generated Stamp Serial Number, check
-                    the verification box, and click <strong>NEXT</strong> to paste and confirm.
-                  </p>
+              <div className="flex flex-wrap items-start justify-between gap-2.5">
+                <div className="flex items-start gap-2.5">
+                  <ShieldCheck className="w-5 h-5 text-[#1a7a3a] shrink-0 mt-0.5" />
+                  <div>
+                    <h2 className="text-sm font-bold text-[#222]">
+                      Step 2: Verification &amp; Selected Stamp Serial Numbers (
+                      {queuedItems.length})
+                    </h2>
+                    <p className="text-xs text-neutral-700 mt-0.5">
+                      Copy your selected serial number(s) below, check the confirmation box, and
+                      click <strong>NEXT</strong> to paste them with <strong>1 Email OTP</strong>.
+                    </p>
+                  </div>
                 </div>
+                {queuedItems.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyAllSerials()}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] cursor-pointer"
+                  >
+                    {allCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    {allCopied ? 'All Serials Copied!' : 'Copy All Serials'}
+                  </button>
+                )}
               </div>
 
-              {/* Allocated Serial Box (Manual Copy Only) */}
-              <div className="bg-white border-2 border-[#1a7a3a] rounded p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">
-                    Allocated Stamp Serial Number (Copy This Serial)
-                  </p>
-                  <p className="text-lg sm:text-xl font-mono font-black text-[#1a7a3a] tracking-wide select-all mt-0.5">
-                    {allocatedSerial}
-                  </p>
-                  <p className="text-[11px] text-neutral-600 font-mono mt-0.5 tabular-nums">
-                    Register Serial: #{String(nextVendorSeq).padStart(4, '0')}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleManualCopySerial}
-                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] cursor-pointer shrink-0"
-                >
-                  {serialCopied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                  {serialCopied ? 'Serial Copied!' : 'Copy Serial Number'}
-                </button>
+              <div className="space-y-2">
+                {queuedItems.map((item, idx) => (
+                  <div
+                    key={item.serialId}
+                    className="bg-white border-2 border-[#1a7a3a] rounded p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div>
+                      <p className="text-[10.5px] font-bold uppercase tracking-wider text-neutral-500">
+                        Stamp #{idx + 1} · Rs {item.amount}/- · Register Serial #
+                        {String(nextVendorSeq + idx).padStart(4, '0')}
+                      </p>
+                      <p className="text-base sm:text-lg font-mono font-black text-[#1a7a3a] tracking-wide select-all mt-0.5">
+                        {item.serialId}
+                      </p>
+                      <p className="text-[11px] text-neutral-600 mt-0.5">
+                        <strong>Reason:</strong> {item.reason}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyOneSerial(item.serialId)}
+                      className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] cursor-pointer shrink-0"
+                    >
+                      {copiedId === item.serialId ? (
+                        <Check className="w-4 h-4" />
+                      ) : (
+                        <Copy className="w-4 h-4" />
+                      )}
+                      {copiedId === item.serialId ? 'Copied!' : 'Copy Serial'}
+                    </button>
+                  </div>
+                ))}
               </div>
             </div>
 
             {/* Verification Summary Table */}
             <div className="border border-[#ddd] rounded overflow-hidden">
               <div className="bg-[#1a7a3a] text-white px-4 py-2 text-xs font-bold">
-                Pre-Issuance Verification Summary
+                Applicant Summary (Shared Across {queuedItems.length} Stamp
+                {queuedItems.length === 1 ? '' : 's'})
               </div>
               <table className="w-full text-xs border-collapse">
                 <tbody className="divide-y divide-neutral-200">
                   <tr>
-                    <td className="py-2 px-4 font-bold text-neutral-600 w-48">Denomination</td>
-                    <td className="py-2 px-4 font-bold text-neutral-900">Rs {denomination}/-</td>
+                    <td className="py-2 px-4 font-bold text-neutral-600 w-48">Total Amount</td>
+                    <td className="py-2 px-4 font-bold text-neutral-900">
+                      Rs {totalBatchAmount.toLocaleString()}/- ({queuedItems.length} stamp
+                      {queuedItems.length === 1 ? '' : 's'})
+                    </td>
                   </tr>
                   <tr>
                     <td className="py-2 px-4 font-bold text-neutral-600">Applicant Name</td>
-                    <td className="py-2 px-4 uppercase font-bold">{applicantName} [{applicantCnic}]</td>
+                    <td className="py-2 px-4 uppercase font-bold">
+                      {applicantName} [{applicantCnic}]
+                    </td>
                   </tr>
                   <tr>
                     <td className="py-2 px-4 font-bold text-neutral-600">{relationType}</td>
@@ -849,6 +1200,10 @@ export function IssueStampView({
                   <tr>
                     <td className="py-2 px-4 font-bold text-neutral-600">Mobile Number</td>
                     <td className="py-2 px-4 font-mono">{applicantContact}</td>
+                  </tr>
+                  <tr>
+                    <td className="py-2 px-4 font-bold text-neutral-600">OTP Email</td>
+                    <td className="py-2 px-4 font-mono">{applicantEmail}</td>
                   </tr>
                   <tr>
                     <td className="py-2 px-4 font-bold text-neutral-600">Applicant Through</td>
@@ -861,14 +1216,6 @@ export function IssueStampView({
                   <tr>
                     <td className="py-2 px-4 font-bold text-neutral-600">Address</td>
                     <td className="py-2 px-4 uppercase">{address}</td>
-                  </tr>
-                  <tr>
-                    <td className="py-2 px-4 font-bold text-neutral-600">Purpose</td>
-                    <td className="py-2 px-4">{description}</td>
-                  </tr>
-                  <tr>
-                    <td className="py-2 px-4 font-bold text-neutral-600">Reason</td>
-                    <td className="py-2 px-4">{reason}</td>
                   </tr>
                 </tbody>
               </table>
@@ -883,8 +1230,8 @@ export function IssueStampView({
               />
               <span>
                 <strong>Verification Confirmed:</strong> I have checked the applicant&apos;s CNIC,
-                registered mobile number, denomination, and copied the Stamp Serial Number (
-                <span className="font-mono font-bold">{allocatedSerial}</span>).
+                registered mobile number, reasons, denominations, and copied all{' '}
+                {queuedItems.length} Stamp Serial Number(s).
               </span>
             </label>
 
@@ -900,14 +1247,14 @@ export function IssueStampView({
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-neutral-700 bg-neutral-100 border border-[#ccc] rounded hover:bg-neutral-200 cursor-pointer"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
-                Back &amp; Edit Details
+                Back &amp; Edit / Add More
               </button>
               <button
                 type="button"
                 onClick={handleProceedToPaste}
                 className="inline-flex items-center gap-2 px-6 py-2.5 text-sm font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] cursor-pointer"
               >
-                NEXT: Paste Serial &amp; Unlock Stamp
+                NEXT: Paste Serials &amp; Verify OTP
                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
@@ -916,36 +1263,52 @@ export function IssueStampView({
 
         {step === 3 && (
           <form onSubmit={handleConfirmIssue} className="space-y-5">
-            <div className="bg-[#f7faf7] border border-[#b7d9bf] rounded p-5 space-y-3">
+            <div className="bg-[#f7faf7] border border-[#b7d9bf] rounded p-5 space-y-4">
               <div className="flex items-start gap-2.5">
                 <CheckCircle2 className="w-5 h-5 text-[#1a7a3a] shrink-0 mt-0.5" />
                 <div>
                   <h2 className="text-sm font-bold text-[#222]">
-                    Step 3: Paste Serial Number to Issue Stamp
+                    Step 3: Paste Serial Number(s) &amp; Issue Together
                   </h2>
                   <p className="text-xs text-neutral-700 mt-0.5">
-                    Paste the Stamp Serial Number you copied in the previous step into the box below.
-                    Once verified, your E-Stamp will be issued and recorded as Register Serial{' '}
-                    <strong className="font-mono">#{String(nextVendorSeq).padStart(4, '0')}</strong>.
+                    Paste each copied Stamp Serial Number below. Only{' '}
+                    <strong>one 6-digit Email OTP</strong> is required to issue all{' '}
+                    <strong>{queuedItems.length}</strong> stamp(s) together.
                   </p>
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-neutral-800 mb-1.5">
-                  Paste Copied Stamp Serial Number *
-                </label>
-                <input
-                  type="text"
-                  required
-                  autoFocus
-                  value={pastedSerial}
-                  onChange={(e) => setPastedSerial(e.target.value)}
-                  placeholder="Paste serial number here (e.g. PB-MLT-...)"
-                  className="w-full px-3.5 py-3 text-base font-mono uppercase bg-white border-2 border-[#1a7a3a] rounded focus:outline-none"
-                />
-                <p className="text-[11px] text-neutral-600 mt-1.5">
-                  Need to copy it again? Click <strong>← Back to Serial</strong> below.
+              <div className="space-y-3">
+                {queuedItems.map((item, idx) => {
+                  const val = pastedSerials[item.serialId] || '';
+                  const matched = val.trim().toUpperCase() === item.serialId;
+                  return (
+                    <div key={item.serialId}>
+                      <label className="block text-xs font-bold text-neutral-800 mb-1">
+                        Stamp #{idx + 1} (Rs {item.amount}/- — {item.reason.slice(0, 40)}
+                        {item.reason.length > 40 ? '...' : ''}) *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        autoFocus={idx === 0}
+                        value={val}
+                        onChange={(e) =>
+                          setPastedSerials((prev) => ({
+                            ...prev,
+                            [item.serialId]: e.target.value,
+                          }))
+                        }
+                        placeholder={`Paste serial #${idx + 1} here (PB-...)`}
+                        className={`w-full px-3.5 py-2.5 text-sm font-mono uppercase bg-white border-2 rounded focus:outline-none ${
+                          matched ? 'border-[#1a7a3a]' : 'border-neutral-300 focus:border-[#1a7a3a]'
+                        }`}
+                      />
+                    </div>
+                  );
+                })}
+                <p className="text-[11px] text-neutral-600">
+                  Need to copy a serial again? Click <strong>← Back to Serials</strong> below.
                 </p>
               </div>
 
@@ -956,11 +1319,14 @@ export function IssueStampView({
                       <Mail className="w-4 h-4 text-[#1a7a3a] shrink-0 mt-0.5" />
                       <div>
                         <p className="text-xs font-bold text-neutral-900">
-                          Email OTP Verification *
+                          Single Email OTP Verification * (Covers all {queuedItems.length} stamp
+                          {queuedItems.length === 1 ? '' : 's'})
                         </p>
                         <p className="text-[11px] text-neutral-600">
-                          6-digit verification code will be sent to the email entered in this form:{' '}
-                          <strong className="font-mono">{applicantEmail.trim() || 'Not entered'}</strong>
+                          6-digit verification code will be sent to:{' '}
+                          <strong className="font-mono">
+                            {applicantEmail.trim() || 'Not entered'}
+                          </strong>
                         </p>
                       </div>
                     </div>
@@ -1016,20 +1382,24 @@ export function IssueStampView({
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-neutral-700 bg-neutral-100 border border-[#ccc] rounded hover:bg-neutral-200 cursor-pointer"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
-                Back to Serial
+                Back to Serials
               </button>
 
               <button
                 type="submit"
                 disabled={
                   issuing ||
-                  !pastedSerial.trim() ||
+                  !allSerialsMatched ||
                   (emailOtpRequired && emailOtp.replace(/\D/g, '').length !== 6)
                 }
                 className="inline-flex items-center gap-2 px-6 py-2.5 text-sm font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] disabled:opacity-50 transition-colors cursor-pointer"
               >
                 <FileText className="w-4 h-4" />
-                {issuing ? 'Issuing Stamp...' : `Confirm & Issue E-Stamp (Rs ${denomination}/-)`}
+                {issuing
+                  ? 'Issuing Stamps...'
+                  : `Confirm & Issue ${queuedItems.length} E-Stamp${
+                      queuedItems.length === 1 ? '' : 's'
+                    } (Rs ${totalBatchAmount}/-)`}
               </button>
             </div>
           </form>

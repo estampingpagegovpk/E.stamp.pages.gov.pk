@@ -2,8 +2,10 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   Download,
   FileSpreadsheet,
   Image as ImageIcon,
@@ -42,6 +44,7 @@ import { LoadMoreBar } from './LoadMoreBar';
 interface VendorHighValueViewProps {
   vendor: VendorProfile;
   stampTemplate?: StampTemplateConfig;
+  paymentTillId?: string;
   onDirtyChange?: (dirty: boolean) => void;
 }
 
@@ -500,9 +503,12 @@ function PartyFormCard({
 export function VendorHighValueView({
   vendor,
   stampTemplate,
+  paymentTillId,
   onDirtyChange,
 }: VendorHighValueViewProps) {
   const [subTab, setSubTab] = useState<HvSubTab>('create');
+  const [tillCopied, setTillCopied] = useState(false);
+  const cleanTillId = (paymentTillId || '').trim();
 
   // Create form state
   const [stampType, setStampType] = useState<'Non-Judicial' | 'Judicial'>('Non-Judicial');
@@ -514,6 +520,8 @@ export function VendorHighValueView({
   const [contractAmount, setContractAmount] = useState('');
   const [propertyAddress, setPropertyAddress] = useState('');
   const [tenderedBy, setTenderedBy] = useState<'Self' | 'Agent'>('Self');
+  const [partyMode, setPartyMode] = useState<'two-party' | 'single-party'>('two-party');
+  const [reason, setReason] = useState('');
   const [dutyPaidBy, setDutyPaidBy] = useState<'First Party' | 'Second Party'>('First Party');
   const [agent, setAgent] = useState<HighValueAgent>(EMPTY_AGENT);
 
@@ -677,11 +685,19 @@ export function VendorHighValueView({
         return;
       }
     }
-    if (!firstPartyToken) {
-      setCreateErr('Please verify and add the First Party via 6-digit Email OTP first.');
+    if (partyMode === 'single-party' && reason.trim().length < 2) {
+      setCreateErr('Write the Reason (e.g. in the favour of...) for this single-party stamp.');
       return;
     }
-    if (!secondPartyToken) {
+    if (!firstPartyToken) {
+      setCreateErr(
+        partyMode === 'single-party'
+          ? 'Please verify the Applicant via 6-digit Email OTP first.'
+          : 'Please verify and add the First Party via 6-digit Email OTP first.',
+      );
+      return;
+    }
+    if (partyMode === 'two-party' && !secondPartyToken) {
       setCreateErr('Please verify and add the Second Party via 6-digit Email OTP before generating.');
       return;
     }
@@ -696,15 +712,17 @@ export function VendorHighValueView({
           tehsil: tehsil.trim(),
           denomination: Math.floor(denomination),
           purpose: effectivePurpose,
+          partyMode,
+          reason: partyMode === 'single-party' ? reason.trim() : '',
           contractAmount: contractAmount ? Math.floor(Number(contractAmount) || 0) : 0,
           propertyAddress: propertyAddress.trim(),
           tenderedBy,
-          dutyPaidBy,
+          dutyPaidBy: partyMode === 'single-party' ? 'First Party' : dutyPaidBy,
           agent: tenderedBy === 'Agent' ? agent : null,
           firstParty,
           firstPartyToken,
-          secondParty,
-          secondPartyToken,
+          secondParty: partyMode === 'two-party' ? secondParty : EMPTY_PARTY,
+          secondPartyToken: partyMode === 'two-party' ? secondPartyToken : '',
         }),
       });
       setChallans((prev) => [res.challan, ...prev]);
@@ -714,6 +732,7 @@ export function VendorHighValueView({
       setSecondParty(EMPTY_PARTY);
       setSecondPartyToken('');
       setAgent(EMPTY_AGENT);
+      setReason('');
       setDutyPaidBy('First Party');
       setContractAmount('');
       setPropertyAddress('');
@@ -1133,10 +1152,48 @@ export function VendorHighValueView({
                 <p className="text-[11px] font-semibold text-neutral-600 font-mono tabular-nums">
                   Stamp Rs {activeChallan.denomination.toLocaleString()}/- + Rs {activeFee}/- processing fee
                 </p>
+
+                {cleanTillId && (
+                  <div className="w-full max-w-md bg-amber-50 border border-amber-300 rounded-md px-3.5 py-2.5 text-center space-y-1.5 mt-1">
+                    <p className="text-[11px] font-bold text-amber-900">
+                      If QR won&apos;t work, use this Till ID:
+                    </p>
+                    <div className="flex items-center justify-center gap-2 flex-wrap">
+                      <span className="font-mono text-sm font-extrabold text-neutral-900 bg-white border border-amber-300 rounded px-2.5 py-1 select-all">
+                        {cleanTillId}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(cleanTillId).catch(() => {});
+                          setTillCopied(true);
+                          setTimeout(() => setTillCopied(false), 1800);
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-amber-900 bg-white border border-amber-400 rounded hover:bg-amber-100 cursor-pointer"
+                      >
+                        {tillCopied ? (
+                          <>
+                            <Check className="w-3 h-3 text-[#1a7a3a]" /> Copied
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3 h-3" /> Copy
+                          </>
+                        )}
+                      </button>
+                    </div>
+                    <p className="text-[11px] font-semibold text-amber-800">
+                      If using Till ID, send the exact amount:{' '}
+                      <span className="font-mono font-bold">
+                        Rs {activeTotalPayable.toLocaleString()}/-
+                      </span>
+                    </p>
+                  </div>
+                )}
               </div>
 
               <form onSubmit={handleSubmitProof} className="border-t border-neutral-200 pt-4 space-y-4">
-                <div>
+                <div className="space-y-1.5">
                   <h4 className="text-sm font-bold text-neutral-900">
                     Upload Your Payment Slip for Proof
                   </h4>
@@ -1144,6 +1201,15 @@ export function VendorHighValueView({
                     Slip upload is for proof only — manual verification takes up to{' '}
                     <strong>2 days (48 hours)</strong>.
                   </p>
+                  {cleanTillId && (
+                    <p className="text-[11px] font-semibold text-amber-900 bg-amber-50 border border-amber-200 rounded px-2.5 py-1.5">
+                      If you paid using Till ID ({cleanTillId}), please send the exact amount (
+                      <strong className="font-mono">
+                        Rs {activeTotalPayable.toLocaleString()}/-
+                      </strong>
+                      ).
+                    </p>
+                  )}
                 </div>
 
                 <label className="flex flex-col items-center justify-center gap-2 px-4 py-6 text-center bg-neutral-50 border-2 border-dashed border-[#1a7a3a]/60 rounded-md cursor-pointer hover:bg-[#f4fbf6]">
@@ -1334,7 +1400,7 @@ export function VendorHighValueView({
           </div>
         )}
 
-        <HighValueChallanDocument challan={activeChallan} />
+        <HighValueChallanDocument challan={activeChallan} paymentTillId={cleanTillId} />
       </div>
     );
   }
@@ -1451,39 +1517,84 @@ export function VendorHighValueView({
 
                 <div className="sm:col-span-2">
                   <label className="block font-bold text-neutral-800 mb-1.5">
-                    Stamp Duty Paid By *
+                    Stamp Format / Parties Mode *
                   </label>
-                  <div className="flex flex-wrap gap-2">
-                    {(['First Party', 'Second Party'] as const).map((payer) => {
-                      const partyName =
-                        payer === 'First Party' ? firstParty.name.trim() : secondParty.name.trim();
-                      return (
-                        <label
-                          key={payer}
-                          className={`flex-1 min-w-[160px] flex items-center justify-center gap-2 px-3 py-2 border rounded cursor-pointer font-bold ${
-                            dutyPaidBy === payer
-                              ? 'bg-[#eef7f0] border-[#1a7a3a] text-[#145c2c]'
-                              : 'bg-white border-neutral-300 text-neutral-700'
-                          }`}
-                        >
-                          <input
-                            type="radio"
-                            name="hvDutyPaidBy"
-                            checked={dutyPaidBy === payer}
-                            onChange={() => setDutyPaidBy(payer)}
-                            className="accent-[#1a7a3a]"
-                          />
-                          <span>{payer}</span>
-                          {partyName && (
-                            <span className="text-[10.5px] font-normal opacity-80 truncate max-w-[140px]">
-                              ({partyName})
-                            </span>
-                          )}
-                        </label>
-                      );
-                    })}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPartyMode('two-party')}
+                      className={`text-left px-3 py-2.5 border rounded cursor-pointer transition-colors ${
+                        partyMode === 'two-party'
+                          ? 'bg-[#eef7f0] border-[#1a7a3a] text-[#145c2c]'
+                          : 'bg-white border-neutral-300 text-neutral-700 hover:bg-neutral-50'
+                      }`}
+                    >
+                      <span className="block font-bold text-xs">
+                        Two-Party (Deed / Agreement)
+                      </span>
+                      <span className="block text-[10.5px] opacity-80 mt-0.5">
+                        First Party + Second Party, Deed Name, Recipient &amp; Stamp Duty Paid By
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPartyMode('single-party')}
+                      className={`text-left px-3 py-2.5 border rounded cursor-pointer transition-colors ${
+                        partyMode === 'single-party'
+                          ? 'bg-[#eef7f0] border-[#1a7a3a] text-[#145c2c]'
+                          : 'bg-white border-neutral-300 text-neutral-700 hover:bg-neutral-50'
+                      }`}
+                    >
+                      <span className="block font-bold text-xs">
+                        Single-Party (Applicant + Reason)
+                      </span>
+                      <span className="block text-[10.5px] opacity-80 mt-0.5">
+                        Same High-Value stamp design with Low-Value-style details (Purpose,
+                        Applicant, Relation, Address, Validity &amp; Reason)
+                      </span>
+                    </button>
                   </div>
                 </div>
+
+                {partyMode === 'two-party' && (
+                  <div className="sm:col-span-2">
+                    <label className="block font-bold text-neutral-800 mb-1.5">
+                      Stamp Duty Paid By *
+                    </label>
+                    <div className="flex flex-wrap gap-2">
+                      {(['First Party', 'Second Party'] as const).map((payer) => {
+                        const partyName =
+                          payer === 'First Party'
+                            ? firstParty.name.trim()
+                            : secondParty.name.trim();
+                        return (
+                          <label
+                            key={payer}
+                            className={`flex-1 min-w-[160px] flex items-center justify-center gap-2 px-3 py-2 border rounded cursor-pointer font-bold ${
+                              dutyPaidBy === payer
+                                ? 'bg-[#eef7f0] border-[#1a7a3a] text-[#145c2c]'
+                                : 'bg-white border-neutral-300 text-neutral-700'
+                            }`}
+                          >
+                            <input
+                              type="radio"
+                              name="hvDutyPaidBy"
+                              checked={dutyPaidBy === payer}
+                              onChange={() => setDutyPaidBy(payer)}
+                              className="accent-[#1a7a3a]"
+                            />
+                            <span>{payer}</span>
+                            {partyName && (
+                              <span className="text-[10.5px] font-normal opacity-80 truncate max-w-[140px]">
+                                ({partyName})
+                              </span>
+                            )}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1570,6 +1681,25 @@ export function VendorHighValueView({
                   )}
                 </div>
 
+                {partyMode === 'single-party' && (
+                  <div className="sm:col-span-2">
+                    <label className="block font-semibold text-neutral-700 mb-1">
+                      Reason (e.g. in the favour of...) *
+                    </label>
+                    <textarea
+                      rows={3}
+                      maxLength={500}
+                      value={reason}
+                      onChange={(e) => setReason(e.target.value)}
+                      placeholder="Write the reason (printed on the stamp just like low-value stamps, e.g. in the favour of...)"
+                      className="w-full px-3 py-2 border border-neutral-300 rounded bg-white focus:outline-none focus:border-[#1a7a3a] resize-y"
+                    />
+                    <p className="text-[10.5px] text-neutral-500 text-right tabular-nums mt-0.5">
+                      {reason.length}/500 characters
+                    </p>
+                  </div>
+                )}
+
                 <div>
                   <label className="block font-semibold text-neutral-700 mb-1">
                     Amount of Contract (Rs.) — Optional
@@ -1638,10 +1768,14 @@ export function VendorHighValueView({
             </div>
           </div>
 
-          {/* Step 2: First Party (MUST verify first) */}
+          {/* Step 2: First Party / Single Applicant */}
           <PartyFormCard
             role="first"
-            title="Step 2 · First Party Details (Add & Verify First)"
+            title={
+              partyMode === 'single-party'
+                ? 'Step 2 · Applicant Details (Verify via Email OTP)'
+                : 'Step 2 · First Party Details (Add & Verify First)'
+            }
             party={firstParty}
             onChange={setFirstParty}
             locked={false}
@@ -1654,19 +1788,21 @@ export function VendorHighValueView({
             denomination={denomination}
           />
 
-          {/* Step 3: Second Party (Unlocked ONLY after First Party is verified) */}
-          <PartyFormCard
-            role="second"
-            title="Step 3 · Second Party Details (Unlocks After First Party OTP)"
-            party={secondParty}
-            onChange={setSecondParty}
-            locked={!firstPartyToken}
-            lockedHint="Complete and verify First Party Email OTP above to unlock Second Party."
-            verifiedToken={secondPartyToken}
-            onVerified={setSecondPartyToken}
-            onClearVerification={() => setSecondPartyToken('')}
-            denomination={denomination}
-          />
+          {/* Step 3: Second Party (Only for Two-Party mode) */}
+          {partyMode === 'two-party' && (
+            <PartyFormCard
+              role="second"
+              title="Step 3 · Second Party Details (Unlocks After First Party OTP)"
+              party={secondParty}
+              onChange={setSecondParty}
+              locked={!firstPartyToken}
+              lockedHint="Complete and verify First Party Email OTP above to unlock Second Party."
+              verifiedToken={secondPartyToken}
+              onVerified={setSecondPartyToken}
+              onClearVerification={() => setSecondPartyToken('')}
+              denomination={denomination}
+            />
+          )}
 
           {createErr && (
             <p className="text-xs font-bold text-red-700 bg-red-50 border border-red-200 rounded p-3">
@@ -1688,7 +1824,11 @@ export function VendorHighValueView({
             </div>
             <button
               type="submit"
-              disabled={creating || !firstPartyToken || !secondPartyToken}
+              disabled={
+                creating ||
+                !firstPartyToken ||
+                (partyMode === 'two-party' && !secondPartyToken)
+              }
               className="inline-flex items-center gap-2 px-6 py-2.5 text-xs font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] disabled:opacity-50 cursor-pointer"
             >
               {creating ? (
@@ -1771,12 +1911,25 @@ export function VendorHighValueView({
                         </p>
                       </td>
                       <td className="py-2.5 px-3 text-[11px]">
-                        <p>
-                          <strong>1st:</strong> {ch.firstParty.name}
-                        </p>
-                        <p>
-                          <strong>2nd:</strong> {ch.secondParty.name}
-                        </p>
+                        {ch.partyMode === 'single-party' ? (
+                          <>
+                            <p>
+                              <strong>Applicant:</strong> {ch.firstParty.name}
+                            </p>
+                            <p className="text-neutral-600 truncate max-w-[180px]">
+                              <strong>Reason:</strong> {ch.reason || '—'}
+                            </p>
+                          </>
+                        ) : (
+                          <>
+                            <p>
+                              <strong>1st:</strong> {ch.firstParty.name}
+                            </p>
+                            <p>
+                              <strong>2nd:</strong> {ch.secondParty.name}
+                            </p>
+                          </>
+                        )}
                       </td>
                       <td className="py-2.5 px-3 space-y-1">
                         <StatusBadge status={ch.status} />
@@ -1898,14 +2051,29 @@ export function VendorHighValueView({
                 <p className="sm:col-span-2">
                   <span className="text-neutral-500">Purpose:</span> {lookupResult.purpose}
                 </p>
-                <p>
-                  <span className="text-neutral-500">First Party:</span>{' '}
-                  <strong>{lookupResult.firstParty.name}</strong> ({lookupResult.firstParty.cnic})
-                </p>
-                <p>
-                  <span className="text-neutral-500">Second Party:</span>{' '}
-                  <strong>{lookupResult.secondParty.name}</strong> ({lookupResult.secondParty.cnic})
-                </p>
+                {lookupResult.partyMode === 'single-party' ? (
+                  <>
+                    <p>
+                      <span className="text-neutral-500">Applicant:</span>{' '}
+                      <strong>{lookupResult.firstParty.name}</strong> ({lookupResult.firstParty.cnic})
+                    </p>
+                    <p>
+                      <span className="text-neutral-500">Reason:</span>{' '}
+                      {lookupResult.reason || '—'}
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p>
+                      <span className="text-neutral-500">First Party:</span>{' '}
+                      <strong>{lookupResult.firstParty.name}</strong> ({lookupResult.firstParty.cnic})
+                    </p>
+                    <p>
+                      <span className="text-neutral-500">Second Party:</span>{' '}
+                      <strong>{lookupResult.secondParty.name}</strong> ({lookupResult.secondParty.cnic})
+                    </p>
+                  </>
+                )}
               </div>
 
               {lookupResult.status === 'unpaid' && (

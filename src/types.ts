@@ -49,6 +49,8 @@ export interface PortalConfig {
   cardCheckoutUrl?: string;
   cardPrivateNote?: string;
   paymentQrImage?: string;
+  paymentTillId?: string;
+  showPaymentTillId?: boolean;
   hasBaseQr?: boolean;
   howToPaySteps?: string;
   approvalNotice: string;
@@ -403,6 +405,8 @@ export interface HighValueChallan {
   denomination: number;
   amountInWords: string;
   purpose: string;
+  partyMode?: 'two-party' | 'single-party';
+  reason?: string;
   contractAmount: number;
   propertyAddress: string;
   tenderedBy: 'Self' | 'Agent';

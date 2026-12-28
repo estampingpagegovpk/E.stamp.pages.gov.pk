@@ -354,6 +354,8 @@ async function initSchema(db: DbClient): Promise<void> {
         denomination INTEGER NOT NULL,
         amount_in_words TEXT NOT NULL,
         purpose TEXT NOT NULL,
+        party_mode TEXT NOT NULL DEFAULT 'two-party',
+        reason TEXT NOT NULL DEFAULT '',
         contract_amount INTEGER NOT NULL DEFAULT 0,
         property_address TEXT NOT NULL DEFAULT '',
         tendered_by TEXT NOT NULL,
@@ -391,6 +393,8 @@ async function initSchema(db: DbClient): Promise<void> {
       ALTER TABLE challans ADD COLUMN IF NOT EXISTS rate_300 INTEGER NOT NULL DEFAULT 150;
       ALTER TABLE challans ADD COLUMN IF NOT EXISTS slip_meta_json TEXT NOT NULL DEFAULT '';
       ALTER TABLE high_value_challans ADD COLUMN IF NOT EXISTS duty_paid_by TEXT NOT NULL DEFAULT 'First Party';
+      ALTER TABLE high_value_challans ADD COLUMN IF NOT EXISTS party_mode TEXT NOT NULL DEFAULT 'two-party';
+      ALTER TABLE high_value_challans ADD COLUMN IF NOT EXISTS reason TEXT NOT NULL DEFAULT '';
     `);
   } else {
     await db.execute(`
@@ -559,6 +563,8 @@ async function initSchema(db: DbClient): Promise<void> {
         denomination INTEGER NOT NULL,
         amount_in_words TEXT NOT NULL,
         purpose TEXT NOT NULL,
+        party_mode TEXT NOT NULL DEFAULT 'two-party',
+        reason TEXT NOT NULL DEFAULT '',
         contract_amount INTEGER NOT NULL DEFAULT 0,
         property_address TEXT NOT NULL DEFAULT '',
         tendered_by TEXT NOT NULL,
@@ -633,9 +639,20 @@ async function initSchema(db: DbClient): Promise<void> {
     }
 
     const hvCols = await db.queryAll<{ name: string }>('PRAGMA table_info(high_value_challans)');
-    if (!hvCols.some((c) => c.name === 'duty_paid_by')) {
+    const hvColNames = new Set(hvCols.map((c) => c.name));
+    if (!hvColNames.has('duty_paid_by')) {
       await db.execute(
         "ALTER TABLE high_value_challans ADD COLUMN duty_paid_by TEXT NOT NULL DEFAULT 'First Party';",
+      );
+    }
+    if (!hvColNames.has('party_mode')) {
+      await db.execute(
+        "ALTER TABLE high_value_challans ADD COLUMN party_mode TEXT NOT NULL DEFAULT 'two-party';",
+      );
+    }
+    if (!hvColNames.has('reason')) {
+      await db.execute(
+        "ALTER TABLE high_value_challans ADD COLUMN reason TEXT NOT NULL DEFAULT '';",
       );
     }
   }

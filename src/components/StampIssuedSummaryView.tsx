@@ -1,29 +1,50 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Search, User, Users } from 'lucide-react';
+import { ArrowLeft, Check, Copy, Download, Search, User, Users } from 'lucide-react';
 import { apiFetch } from '../api';
 import { StampRecord } from '../types';
 
 interface StampIssuedSummaryViewProps {
   stamp: StampRecord;
+  stamps?: StampRecord[];
   onPrintApplication: (stamp: StampRecord) => void;
+  onDownloadPdf?: (stamp: StampRecord) => void;
   onGenerateAnother?: () => void;
 }
 
 export function StampIssuedSummaryView({
   stamp,
+  stamps,
   onPrintApplication,
+  onDownloadPdf,
   onGenerateAnother,
 }: StampIssuedSummaryViewProps) {
+  const batchList = stamps && stamps.length > 0 ? stamps : [stamp];
   const [activeStamp, setActiveStamp] = useState<StampRecord>(stamp);
   const [searchId, setSearchId] = useState(stamp.id);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState('');
+  const [copiedId, setCopiedId] = useState('');
+  const [allCopied, setAllCopied] = useState(false);
 
   useEffect(() => {
     setActiveStamp(stamp);
     setSearchId(stamp.id);
     setSearchError('');
   }, [stamp]);
+
+  const handleCopy = async (id: string) => {
+    await navigator.clipboard.writeText(id);
+    setCopiedId(id);
+    setTimeout(() => setCopiedId((c) => (c === id ? '' : c)), 1800);
+  };
+
+  const handleCopyAll = async () => {
+    await navigator.clipboard.writeText(batchList.map((s) => s.id).join('\n'));
+    setAllCopied(true);
+    setTimeout(() => setAllCopied(false), 2000);
+  };
+
+  const totalAmount = batchList.reduce((sum, s) => sum + s.amount, 0);
 
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -111,7 +132,9 @@ export function StampIssuedSummaryView({
             <div className="space-y-3">
               <div>
                 <p className="font-bold text-neutral-700">Total Payable Amount (Rs.):</p>
-                <p className="text-neutral-800 pl-1 tabular-nums">{activeStamp.amount}</p>
+                <p className="text-neutral-800 pl-1 tabular-nums">
+                  {totalAmount} ({batchList.length} stamp{batchList.length === 1 ? '' : 's'})
+                </p>
               </div>
               <div>
                 <p className="font-bold text-neutral-700">Issue Date:</p>
@@ -137,6 +160,19 @@ export function StampIssuedSummaryView({
             </div>
           </div>
 
+          {batchList.length > 1 && (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => void handleCopyAll()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[#1a7a3a] bg-[#eef7f0] border border-[#b7d9bf] rounded hover:bg-[#dff0e3] cursor-pointer"
+              >
+                {allCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                {allCopied ? 'All Serials Copied!' : `Copy All ${batchList.length} Serials`}
+              </button>
+            </div>
+          )}
+
           {/* Stamp Serial Table */}
           <div className="overflow-x-auto border border-neutral-200 rounded-xs">
             <table className="w-full text-left text-xs sm:text-[13px] border-collapse">
@@ -147,18 +183,50 @@ export function StampIssuedSummaryView({
                   <th className="py-2.5 px-3 font-bold">Denomination</th>
                   <th className="py-2.5 px-3 font-bold">Purpose</th>
                   <th className="py-2.5 px-3 font-bold">Reason</th>
+                  <th className="py-2.5 px-3 font-bold text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody>
-                <tr className="text-neutral-800 align-top">
-                  <td className="py-3 px-3 tabular-nums">1</td>
-                  <td className="py-3 px-3 font-mono font-medium break-all">
-                    {activeStamp.id}
-                  </td>
-                  <td className="py-3 px-3 tabular-nums">{activeStamp.amount}</td>
-                  <td className="py-3 px-3">{activeStamp.description}</td>
-                  <td className="py-3 px-3">{activeStamp.reason}</td>
-                </tr>
+              <tbody className="divide-y divide-neutral-200">
+                {batchList.map((st, idx) => (
+                  <tr key={st.id} className="text-neutral-800 align-top">
+                    <td className="py-3 px-3 tabular-nums">{idx + 1}</td>
+                    <td className="py-3 px-3 font-mono font-medium break-all">{st.id}</td>
+                    <td className="py-3 px-3 tabular-nums">{st.amount}</td>
+                    <td className="py-3 px-3">{st.description}</td>
+                    <td className="py-3 px-3">{st.reason}</td>
+                    <td className="py-3 px-3 text-right whitespace-nowrap space-x-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void handleCopy(st.id)}
+                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold bg-neutral-100 border border-neutral-300 rounded hover:bg-neutral-200 cursor-pointer"
+                      >
+                        {copiedId === st.id ? (
+                          <Check className="w-3 h-3 text-[#1a7a3a]" />
+                        ) : (
+                          <Copy className="w-3 h-3" />
+                        )}
+                        {copiedId === st.id ? 'Copied' : 'Copy'}
+                      </button>
+                      {onDownloadPdf && (
+                        <button
+                          type="button"
+                          onClick={() => onDownloadPdf(st)}
+                          className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-[#1a7a3a] bg-[#eef7f0] border border-[#b7d9bf] rounded hover:bg-[#dff0e3] cursor-pointer"
+                        >
+                          <Download className="w-3 h-3" />
+                          PDF
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onPrintApplication(st)}
+                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] cursor-pointer"
+                      >
+                        Open
+                      </button>
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>

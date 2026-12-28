@@ -201,6 +201,8 @@ export function AdminDashboardView({
   const [cardCheckoutUrl, setCardCheckoutUrl] = useState(config.cardCheckoutUrl || '');
   const [cardPrivateNote, setCardPrivateNote] = useState(config.cardPrivateNote || '');
   const [paymentQrImage, setPaymentQrImage] = useState(config.paymentQrImage || '');
+  const [paymentTillId, setPaymentTillId] = useState(config.paymentTillId || '');
+  const [showPaymentTillId, setShowPaymentTillId] = useState(Boolean(config.showPaymentTillId));
   const [howToPaySteps, setHowToPaySteps] = useState(config.howToPaySteps || '');
   const [approvalNotice, setApprovalNotice] = useState(config.approvalNotice);
   const [instructions, setInstructions] = useState(config.instructions);
@@ -271,6 +273,8 @@ export function AdminDashboardView({
     setCardCheckoutUrl(config.cardCheckoutUrl || '');
     setCardPrivateNote(config.cardPrivateNote || '');
     setPaymentQrImage(config.paymentQrImage || '');
+    setPaymentTillId(config.paymentTillId || '');
+    setShowPaymentTillId(Boolean(config.showPaymentTillId));
     setHowToPaySteps(config.howToPaySteps || '');
     setApprovalNotice(config.approvalNotice);
     setInstructions(config.instructions);
@@ -945,6 +949,8 @@ export function AdminDashboardView({
           cardCheckoutUrl,
           cardPrivateNote,
           paymentQrImage,
+          paymentTillId: paymentTillId.trim(),
+          showPaymentTillId,
           howToPaySteps,
           approvalNotice,
           instructions,
@@ -3048,6 +3054,41 @@ export function AdminDashboardView({
                 {/* Single Base Payment QR Code (Auto-Amount Generator) */}
                 <AdminAmountQrManager />
 
+                {/* Payment Till ID Fallback */}
+                <div className="border border-amber-200 rounded p-4 bg-amber-50/60 space-y-3">
+                  <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={showPaymentTillId}
+                      onChange={(e) => setShowPaymentTillId(e.target.checked)}
+                      className="mt-0.5 w-4 h-4 accent-[#1a7a3a] cursor-pointer"
+                    />
+                    <div>
+                      <span className="text-xs font-bold text-neutral-900 block">
+                        Show Payment Till ID below QR Code to Vendors
+                      </span>
+                      <span className="text-[11px] text-neutral-600">
+                        {showPaymentTillId
+                          ? 'Visible — vendors see this Till ID below every payment QR code with an exact-amount reminder.'
+                          : 'Hidden — vendors only see the QR code. Turn ON anytime if QR shows "already under use".'}
+                      </span>
+                    </div>
+                  </label>
+                  <div className="space-y-1">
+                    <label className="block text-[11px] font-bold text-neutral-800">
+                      Till ID (Editable anytime)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={80}
+                      value={paymentTillId}
+                      onChange={(e) => setPaymentTillId(e.target.value)}
+                      placeholder="e.g. 98765432 or JazzCash / Easypaisa Till ID"
+                      className="w-full sm:max-w-sm px-3 py-2 text-sm font-mono border border-neutral-300 bg-white rounded"
+                    />
+                  </div>
+                </div>
+
                 {/* Optional Toggle for Bank / Account Details */}
                 <div className="border border-neutral-200 rounded p-4 bg-white space-y-3">
                   <label className="flex items-start gap-2.5 cursor-pointer select-none">
@@ -3267,6 +3308,35 @@ export function AdminDashboardView({
                       className="hidden"
                     />
                   </label>
+
+                  <div className="pt-3 border-t border-neutral-200 space-y-2">
+                    <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={showPaymentTillId}
+                        onChange={(e) => setShowPaymentTillId(e.target.checked)}
+                        className="mt-0.5 w-4 h-4 accent-[#1a7a3a] cursor-pointer"
+                      />
+                      <div>
+                        <span className="text-xs font-bold text-neutral-900 block">
+                          Show Payment Till ID below QR Code to Vendors
+                        </span>
+                        <span className="text-[11px] text-neutral-600">
+                          {showPaymentTillId
+                            ? 'Currently visible below the QR code with an exact-amount reminder.'
+                            : 'Currently hidden from vendors.'}
+                        </span>
+                      </div>
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={80}
+                      value={paymentTillId}
+                      onChange={(e) => setPaymentTillId(e.target.value)}
+                      placeholder="e.g. 98765432"
+                      className="w-full sm:max-w-sm px-3 py-2 text-sm font-mono border border-neutral-300 bg-white rounded"
+                    />
+                  </div>
                 </div>
               </div>
             )}

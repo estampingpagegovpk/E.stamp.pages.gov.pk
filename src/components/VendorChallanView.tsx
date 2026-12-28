@@ -2,8 +2,10 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   CreditCard,
   Download,
   ExternalLink,
@@ -96,6 +98,8 @@ export function VendorChallanView({
   const isCardMode = config.paymentMode === 'card';
   const effectiveQr = (activeChallan?.paymentQrForAmount || config.paymentQrImage || '').trim();
   const hasQr = Boolean(effectiveQr);
+  const paymentTillId = config.showPaymentTillId ? (config.paymentTillId || '').trim() : '';
+  const [tillCopied, setTillCopied] = useState(false);
   const hasOptionalBankFields = Boolean(
     config.showAccountDetails &&
       !isCardMode &&
@@ -674,6 +678,44 @@ export function VendorChallanView({
                       </p>
                     </div>
 
+                    {paymentTillId && (
+                      <div className="w-full max-w-md bg-amber-50 border border-amber-300 rounded-md px-3.5 py-2.5 text-center space-y-1.5">
+                        <p className="text-[11px] font-bold text-amber-900">
+                          If QR won&apos;t work, use this Till ID:
+                        </p>
+                        <div className="flex items-center justify-center gap-2 flex-wrap">
+                          <span className="font-mono text-sm font-extrabold text-neutral-900 bg-white border border-amber-300 rounded px-2.5 py-1 select-all">
+                            {paymentTillId}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(paymentTillId).catch(() => {});
+                              setTillCopied(true);
+                              setTimeout(() => setTillCopied(false), 1800);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-amber-900 bg-white border border-amber-400 rounded hover:bg-amber-100 cursor-pointer"
+                          >
+                            {tillCopied ? (
+                              <>
+                                <Check className="w-3 h-3 text-[#1a7a3a]" /> Copied
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="w-3 h-3" /> Copy
+                              </>
+                            )}
+                          </button>
+                        </div>
+                        <p className="text-[11px] font-semibold text-amber-800">
+                          If using Till ID, send the exact amount:{' '}
+                          <span className="font-mono font-bold">
+                            Rs {activeChallan.totalAmount.toLocaleString()}/-
+                          </span>
+                        </p>
+                      </div>
+                    )}
+
                     {hasOptionalBankFields && (
                       <div className="w-full max-w-md text-left bg-white border border-neutral-300 rounded p-3 text-xs grid grid-cols-[118px_1fr] gap-y-1">
                         {config.bankName?.trim() && (
@@ -752,6 +794,15 @@ export function VendorChallanView({
                       automatically confirm the transaction. Manual verification takes up to{' '}
                       <strong>2 days (48 hours)</strong>.
                     </p>
+                    {paymentTillId && (
+                      <p className="text-[11px] font-semibold text-amber-900 bg-amber-50 border border-amber-200 rounded px-2.5 py-1.5">
+                        If you paid using Till ID ({paymentTillId}), please send the exact amount (
+                        <strong className="font-mono">
+                          Rs {activeChallan.totalAmount.toLocaleString()}/-
+                        </strong>
+                        ).
+                      </p>
+                    )}
                   </div>
 
                   <label className="flex flex-col items-center justify-center gap-2 px-4 py-6 text-center bg-neutral-50 border-2 border-dashed border-[#1a7a3a]/60 rounded-md cursor-pointer hover:bg-[#f4fbf6] transition-colors">

@@ -818,6 +818,7 @@ function PortalApp() {
             <VendorHighValueView
               vendor={vendor}
               stampTemplate={config.highStampTemplate}
+              paymentTillId={config.showPaymentTillId ? config.paymentTillId : ''}
               onDirtyChange={setFormDirty}
             />
           ) : page === 'issue' ? (

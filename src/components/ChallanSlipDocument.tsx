@@ -99,6 +99,7 @@ export function ChallanSlipDocument({
   const isCardMode = config.paymentMode === 'card';
   const effectiveQr = (challan.paymentQrForAmount || config.paymentQrImage || '').trim();
   const hasQr = Boolean(effectiveQr);
+  const visibleTillId = config.showPaymentTillId ? (config.paymentTillId || '').trim() : '';
   const hasOptionalBankFields = Boolean(
     config.showAccountDetails &&
       !isCardMode &&
@@ -293,10 +294,21 @@ export function ChallanSlipDocument({
                 Rs {challan.totalAmount.toLocaleString()}/-
               </p>
               <p className="font-mono text-[9px] text-neutral-600">Challan: {challan.id}</p>
+              {visibleTillId && (
+                <div className="mt-1.5 pt-1.5 border-t border-neutral-300 text-[8.5px] leading-snug text-neutral-800">
+                  <p className="font-bold">If QR won&apos;t work, use Till ID:</p>
+                  <p className="font-mono font-extrabold text-[9.5px] text-black">
+                    {visibleTillId}
+                  </p>
+                  <p className="text-[7.5px] text-neutral-600">
+                    Send exact amount: Rs {challan.totalAmount.toLocaleString()}/-
+                  </p>
+                </div>
+              )}
             </div>
           ) : (
             hasQr && (
-              <div className="shrink-0 flex flex-col items-center justify-center border-2 border-[#1a7a3a] bg-white px-3 py-2.5 text-center w-fit self-center">
+              <div className="shrink-0 flex flex-col items-center justify-center border-2 border-[#1a7a3a] bg-white px-3 py-2.5 text-center w-fit self-center max-w-[170px]">
                 <p className="text-[10px] font-extrabold uppercase tracking-[0.12em] text-[#1a7a3a] mb-1.5">
                   Scan to Pay
                 </p>
@@ -305,6 +317,17 @@ export function ChallanSlipDocument({
                   alt="Scan to Pay QR Code"
                   className="w-28 h-28 object-contain mx-auto"
                 />
+                {visibleTillId && (
+                  <div className="mt-1.5 pt-1 border-t border-neutral-300 text-[8px] leading-snug text-neutral-800">
+                    <p className="font-bold">If QR won&apos;t work, use Till ID:</p>
+                    <p className="font-mono font-extrabold text-[9px] text-black break-all">
+                      {visibleTillId}
+                    </p>
+                    <p className="text-[7.5px] text-neutral-600">
+                      Send exact amount (Rs {challan.totalAmount.toLocaleString()}/-)
+                    </p>
+                  </div>
+                )}
               </div>
             )
           )}

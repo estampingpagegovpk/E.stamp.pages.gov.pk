@@ -61,6 +61,8 @@ const DEFAULT_CONFIG = {
   cardCheckoutUrl: '',
   cardPrivateNote: '',
   paymentQrImage: '',
+  paymentTillId: '',
+  showPaymentTillId: false,
   baseQrPayload: '',
   baseQrDynamic: true,
   baseQrDecimals: 0 as 0 | 2,
@@ -204,11 +206,19 @@ function redactConfigForPublic(cfg: typeof DEFAULT_CONFIG, includePaymentForVend
       iban: '',
       cardCheckoutUrl: '',
       paymentQrImage: '',
+      paymentTillId: '',
+      showPaymentTillId: false,
     };
   }
+  const tillVisible = Boolean(cfg.showPaymentTillId);
+  const redactedTill = {
+    showPaymentTillId: tillVisible,
+    paymentTillId: tillVisible ? cfg.paymentTillId : '',
+  };
   if (cfg.paymentMode === 'card' || !cfg.showAccountDetails) {
     return {
       ...rest,
+      ...redactedTill,
       showAccountDetails: false,
       bankName: '',
       accountTitle: '',
@@ -218,6 +228,7 @@ function redactConfigForPublic(cfg: typeof DEFAULT_CONFIG, includePaymentForVend
   }
   return {
     ...rest,
+    ...redactedTill,
     showAccountDetails: true,
   };
 }
@@ -2716,6 +2727,413 @@ async function buildApiApp(): Promise<express.Express> {
     }),
   );
 
+  // Return up to 4 unique available serial numbers per denomination (100 / 200 / 300)
+  app.get(
+    '/api/vendor/stamps/available-serials',
+    requireAuth,
+    wrap(async (req, res) => {
+      if (req.session?.role !== 'vendor') {
+        res.status(403).json({ error: 'Vendor access required.' });
+        return;
+      }
+      const vendorRow = await db.queryOne<Record<string, unknown>>(
+        'SELECT * FROM vendors WHERE uid = ?',
+        [req.session.uid],
+      );
+      if (!vendorRow) {
+        res.status(404).json({ error: 'Vendor account not found.' });
+        return;
+      }
+      if (vendorRow.status !== 'active') {
+        res.status(403).json({ error: 'Your vendor account is suspended.' });
+        return;
+      }
+      const cfg = await getPortalConfig();
+      const cityCode = String(vendorRow.city_code || 'MLT');
+      const used = new Set<string>();
+      const excludeParam = String(req.query.exclude || '');
+      if (excludeParam) {
+        for (const raw of excludeParam.split(',')) {
+          const clean = raw.trim().toUpperCase();
+          if (clean) used.add(clean);
+        }
+      }
+
+      const makePool = async (count: number): Promise<string[]> => {
+        const list: string[] = [];
+        let attempts = 0;
+        while (list.length < count && attempts < 60) {
+          attempts++;
+          const candidate = generateStampId(cfg.provincePrefix, cityCode);
+          if (used.has(candidate)) continue;
+          const exists = await db.queryOne('SELECT id FROM stamps WHERE id = ?', [candidate]);
+          if (exists) continue;
+          used.add(candidate);
+          list.push(candidate);
+        }
+        return list;
+      };
+
+      const stock100 = Math.max(0, Number(vendorRow.stock_100) || 0);
+      const stock200 = Math.max(0, Number(vendorRow.stock_200) || 0);
+      const stock300 = Math.max(0, Number(vendorRow.stock_300) || 0);
+
+      const [pool100, pool200, pool300] = await Promise.all([
+        makePool(Math.min(4, stock100)),
+        makePool(Math.min(2, stock200)),
+        makePool(Math.min(1, stock300)),
+      ]);
+
+      const seqRow = await db.queryOne<{ current_max: number | string; total_cnt: number | string }>(
+        'SELECT COALESCE(MAX(vendor_seq), 0) AS current_max, COUNT(*) AS total_cnt FROM stamps WHERE vendor_uid = ?',
+        [req.session.uid],
+      );
+      const nextVendorSeq =
+        Math.max(Number(seqRow?.current_max) || 0, Number(seqRow?.total_cnt) || 0) + 1;
+
+      res.json({
+        serials: {
+          100: pool100,
+          200: pool200,
+          300: pool300,
+        },
+        nextVendorSeq,
+        totalIssued: Number(seqRow?.total_cnt) || 0,
+      });
+    }),
+  );
+
+  // Batch issue up to 4 low-value stamps together with ONE Email OTP verification
+  app.post(
+    '/api/vendor/stamps/batch',
+    requireAuth,
+    wrap(async (req, res) => {
+      if (req.session?.role !== 'vendor') {
+        res.status(403).json({ error: 'Vendor access required.' });
+        return;
+      }
+      const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
+      if (rawItems.length < 1 || rawItems.length > 4) {
+        res.status(400).json({ error: 'Please add between 1 and 4 stamps to issue together.' });
+        return;
+      }
+
+      const applicantName = String(req.body?.applicantName || '').trim().toUpperCase().slice(0, 100);
+      const applicantCnic = formatCnicDisplay(String(req.body?.applicantCnic || ''));
+      const relationType = String(req.body?.relationType || 'S/O').trim();
+      const relationName = String(req.body?.relationName || '').trim().toUpperCase().slice(0, 100);
+      const applicantContact = String(req.body?.applicantContact || '').trim().slice(0, 30);
+      const applicantEmail = String(req.body?.applicantEmail || '').trim().slice(0, 100);
+      const address = String(req.body?.address || '').trim().toUpperCase().slice(0, 150);
+
+      const isAgent =
+        req.body?.applicantThrough === 'Agent' ||
+        (req.body?.agent !== undefined &&
+          String(req.body.agent).trim() !== '' &&
+          String(req.body.agent).trim().toLowerCase() !== 'self');
+
+      let agent = 'Self';
+      if (isAgent) {
+        const agentName = String(req.body?.agentName || '').trim().toUpperCase().slice(0, 80);
+        const rawAgentCnic = String(req.body?.agentCnic || '');
+        const agentCnicDigits = rawAgentCnic.replace(/\D/g, '');
+        const agentCnic = formatCnicDisplay(rawAgentCnic);
+        const agentPhone = String(req.body?.agentPhone || '').trim().slice(0, 30);
+
+        if (agentName.length < 2) {
+          res.status(400).json({ error: 'Agent full name is required.' });
+          return;
+        }
+        if (agentCnicDigits.length !== 13) {
+          res.status(400).json({ error: 'A valid 13-digit Agent CNIC number is required.' });
+          return;
+        }
+        if (agentPhone.replace(/\D/g, '').length < 10) {
+          res.status(400).json({ error: 'A valid Agent phone number is required.' });
+          return;
+        }
+        agent = `${agentName} [${agentCnic}] (${agentPhone})`.slice(0, 180);
+      }
+
+      if (
+        applicantName.length < 2 ||
+        applicantCnic.length < 5 ||
+        relationName.length < 2 ||
+        address.length < 2
+      ) {
+        res.status(400).json({ error: 'Please complete all required applicant fields.' });
+        return;
+      }
+
+      if (applicantContact.replace(/\D/g, '').length < 10) {
+        res.status(400).json({
+          error: 'A valid mobile phone number (registered in the applicant name) is required.',
+        });
+        return;
+      }
+
+      const items: Array<{
+        reservedSerial: string;
+        amount: 100 | 200 | 300;
+        description: string;
+        reason: string;
+      }> = [];
+      const seenSerials = new Set<string>();
+      const needed: Record<100 | 200 | 300, number> = { 100: 0, 200: 0, 300: 0 };
+
+      for (const raw of rawItems) {
+        const amt = Number(raw?.amount);
+        if (amt !== 100 && amt !== 200 && amt !== 300) {
+          res.status(400).json({ error: 'Only Rs 100, Rs 200, or Rs 300 stamps are allowed.' });
+          return;
+        }
+        const desc = String(raw?.description || '').trim().toUpperCase().slice(0, 200);
+        const rsn = String(raw?.reason || '').trim().slice(0, 500);
+        const ser = String(raw?.reservedSerial || '').trim().toUpperCase();
+        if (desc.length < 3 || rsn.length < 2) {
+          res.status(400).json({ error: 'Every stamp in the batch needs a valid purpose and reason.' });
+          return;
+        }
+        if (ser && seenSerials.has(ser)) {
+          res.status(400).json({ error: `Duplicate serial number in batch: ${ser}` });
+          return;
+        }
+        if (ser) seenSerials.add(ser);
+        needed[amt] += 1;
+        items.push({ reservedSerial: ser, amount: amt, description: desc, reason: rsn });
+      }
+      if (needed[100] > 4) {
+        res.status(400).json({ error: 'Maximum 4 Rs 100/- stamps are allowed per batch.' });
+        return;
+      }
+      if (needed[200] > 2) {
+        res.status(400).json({ error: 'Maximum 2 Rs 200/- stamps are allowed per batch.' });
+        return;
+      }
+      if (needed[300] > 1) {
+        res.status(400).json({ error: 'Maximum 1 Rs 300/- stamp is allowed per batch.' });
+        return;
+      }
+
+      const allowedRelations = ['S/O', 'D/O', 'W/O', 'F/O', 'Guardian', 'Representative From'];
+      const safeRelation = allowedRelations.includes(relationType) ? relationType : 'S/O';
+      const cfg = await getPortalConfig();
+      const otpEmailClean = applicantEmail.trim().toLowerCase();
+      if (Boolean(cfg.requireStampEmailOtp)) {
+        if (!otpEmailClean || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(otpEmailClean)) {
+          res.status(400).json({ error: 'Please enter a valid Email for OTP Verification.' });
+          return;
+        }
+      }
+
+      const vendorUid = req.session.uid;
+      const txOutcome = await db.transaction(async (tx) => {
+        const selectVendorSql = db.isPostgres
+          ? 'SELECT * FROM vendors WHERE uid = ? FOR UPDATE'
+          : 'SELECT * FROM vendors WHERE uid = ?';
+        const vendorRow = await tx.queryOne<Record<string, unknown>>(selectVendorSql, [vendorUid]);
+        if (!vendorRow) return { status: 404, error: 'Vendor account not found.' } as const;
+        if (vendorRow.status !== 'active') {
+          return { status: 403, error: 'Your vendor account is suspended.' } as const;
+        }
+
+        if (
+          (Number(vendorRow.stock_100) || 0) < needed[100] ||
+          (Number(vendorRow.stock_200) || 0) < needed[200] ||
+          (Number(vendorRow.stock_300) || 0) < needed[300]
+        ) {
+          return {
+            status: 400,
+            error: 'Insufficient stamp stock for one or more selected denominations.',
+          } as const;
+        }
+
+        if (Boolean(cfg.requireStampEmailOtp) && (await hasAnyConfiguredEmailSender(tx))) {
+          const otpCheck = await verifyAndConsumeStampOtp(
+            tx,
+            vendorUid,
+            otpEmailClean,
+            String(req.body?.emailOtp || ''),
+          );
+          if (!otpCheck.ok) {
+            return {
+              status: 400,
+              error: otpCheck.error || 'Invalid Email OTP verification code.',
+            } as const;
+          }
+        }
+
+        const cleanPrefix =
+          (cfg.provincePrefix || 'PB').replace(/[^A-Za-z0-9]/g, '').toUpperCase() || 'PB';
+        const cleanCity =
+          String(vendorRow.city_code || 'MLT').replace(/[^A-Za-z0-9]/g, '').toUpperCase() || 'MLT';
+        const expectedPrefix = `${cleanPrefix}-${cleanCity}-`;
+
+        const nowDate = new Date();
+        const nowIso = nowDate.toISOString();
+        const issueDateDisplay = formatIssueDate(nowDate);
+        const validityDateDisplay = formatValidityDate(nowDate);
+        const vendorInformation = `${String(vendorRow.name)} | ${String(vendorRow.vendor_code)} | ${String(vendorRow.office_location)}`;
+
+        const seqRow = await tx.queryOne<{ next_seq: number | string }>(
+          'SELECT COALESCE(MAX(vendor_seq), 0) AS next_seq FROM stamps WHERE vendor_uid = ?',
+          [vendorUid],
+        );
+        let nextSeq = Number(seqRow?.next_seq) || 0;
+
+        const createdRows: Array<Record<string, unknown>> = [];
+        for (const item of items) {
+          let stampId = item.reservedSerial;
+          if (stampId) {
+            if (
+              !stampId.startsWith(expectedPrefix) ||
+              !/^[A-Z0-9]+-[A-Z0-9]+-[A-F0-9]{16}$/.test(stampId)
+            ) {
+              return { status: 400, error: `Invalid Stamp Serial Number: ${stampId}` } as const;
+            }
+            const already = await tx.queryOne('SELECT id FROM stamps WHERE id = ?', [stampId]);
+            if (already) {
+              return {
+                status: 409,
+                error: `Serial ${stampId} has already been issued. Please refresh available serials.`,
+              } as const;
+            }
+          } else {
+            stampId = generateStampId(cfg.provincePrefix, String(vendorRow.city_code || 'MLT'));
+          }
+
+          nextSeq += 1;
+          const amountInWords = numberToWordsPKR(item.amount);
+          await tx.execute(
+            `INSERT INTO stamps (
+              id, vendor_uid, vendor_information, type, amount, amount_in_words,
+              description, applicant_name, applicant_cnic, relation_type, relation_name,
+              applicant_contact, applicant_email, agent, address, reason,
+              issue_date_display, validity_date_display, status, vendor_seq, created_at
+            ) VALUES (?, ?, ?, 'Low Denomination', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'valid', ?, ?)`,
+            [
+              stampId,
+              vendorUid,
+              vendorInformation,
+              item.amount,
+              amountInWords,
+              item.description,
+              applicantName,
+              applicantCnic,
+              safeRelation,
+              relationName,
+              applicantContact,
+              applicantEmail,
+              agent,
+              address,
+              item.reason,
+              issueDateDisplay,
+              validityDateDisplay,
+              nextSeq,
+              nowIso,
+            ],
+          );
+          const createdStamp = await tx.queryOne<Record<string, unknown>>(
+            'SELECT * FROM stamps WHERE id = ?',
+            [stampId],
+          );
+          if (createdStamp) createdRows.push(createdStamp);
+        }
+
+        await tx.execute(
+          `UPDATE vendors
+           SET stock_100 = stock_100 - ?,
+               stock_200 = stock_200 - ?,
+               stock_300 = stock_300 - ?,
+               total_issued = total_issued + ?,
+               updated_at = ?
+           WHERE uid = ?`,
+          [needed[100], needed[200], needed[300], items.length, nowIso, vendorUid],
+        );
+
+        const updatedVendor = await tx.queryOne<Record<string, unknown>>(
+          'SELECT * FROM vendors WHERE uid = ?',
+          [vendorUid],
+        );
+        return {
+          status: 201,
+          stampRows: createdRows,
+          vendorRow: updatedVendor!,
+        } as const;
+      });
+
+      if ('error' in txOutcome) {
+        res.status(txOutcome.status).json({ error: txOutcome.error });
+        return;
+      }
+
+      const stampsOut = txOutcome.stampRows.map((r) => mapStampRow(r));
+      const vendorOut = await mapVendorRow(txOutcome.vendorRow);
+      const proto =
+        (req.headers['x-forwarded-proto'] as string)?.split(',')[0]?.trim() ||
+        req.protocol ||
+        'https';
+      const host =
+        (req.headers['x-forwarded-host'] as string)?.split(',')[0]?.trim() ||
+        req.get('host') ||
+        '';
+      const baseOrigin =
+        (process.env.APP_URL || '').replace(/\/+$/, '') || (host ? `${proto}://${host}` : '');
+
+      for (const st of stampsOut) {
+        const verifyUrl = `${baseOrigin}/zameen.gov/${encodeURIComponent(st.id)}`;
+        if (vendorOut.email) {
+          try {
+            await notifyStampIssued(db, cfg, {
+              toEmail: vendorOut.email,
+              vendorCode: vendorOut.vendorCode,
+              stampId: st.id,
+              serialNo: st.serialNo,
+              amount: st.amount,
+              applicantName,
+              applicantCnic,
+              issueDateDisplay: st.issueDateDisplay,
+              validityDateDisplay: st.validityDateDisplay,
+              reason: st.reason,
+              verifyUrl,
+            });
+          } catch (err) {
+            console.error('Vendor batch stamp email error:', err);
+          }
+        }
+        if (
+          applicantEmail &&
+          /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(applicantEmail) &&
+          applicantEmail.toLowerCase() !== vendorOut.email.toLowerCase()
+        ) {
+          try {
+            await notifyStampIssued(db, cfg, {
+              toEmail: applicantEmail,
+              vendorCode: vendorOut.vendorCode,
+              stampId: st.id,
+              serialNo: st.serialNo,
+              amount: st.amount,
+              applicantName,
+              applicantCnic,
+              issueDateDisplay: st.issueDateDisplay,
+              validityDateDisplay: st.validityDateDisplay,
+              reason: st.reason,
+              verifyUrl,
+            });
+          } catch (err) {
+            console.error('Applicant batch stamp email error:', err);
+          }
+        }
+      }
+
+      res.status(201).json({
+        stamps: stampsOut,
+        stamp: stampsOut[0],
+        vendor: vendorOut,
+      });
+    }),
+  );
+
   app.post(
     '/api/vendor/stamps/send-otp',
     requireAuth,
@@ -3145,6 +3563,11 @@ async function buildApiApp(): Promise<express.Express> {
         String(hvRow.duty_paid_by || 'First Party') === 'Second Party'
           ? 'Second Party'
           : 'First Party';
+      const partyModeSafe: 'two-party' | 'single-party' =
+        String(hvRow.party_mode || 'two-party') === 'single-party'
+          ? 'single-party'
+          : 'two-party';
+      const reasonSafe = String(hvRow.reason || '').trim();
 
       res.json({
         stamp: {
@@ -3164,7 +3587,10 @@ async function buildApiApp(): Promise<express.Express> {
           applicantEmail: '',
           agent: String(hvRow.tendered_by || 'Self'),
           address: firstPartySafe.address,
-          reason: `in the favour of ${secondPartySafe.name}`,
+          reason:
+            partyModeSafe === 'single-party'
+              ? reasonSafe
+              : `in the favour of ${secondPartySafe.name}`,
           issueDateDisplay: issueDisplay,
           validityDateDisplay: validityDisplay,
           status: 'valid',
@@ -3187,6 +3613,8 @@ async function buildApiApp(): Promise<express.Express> {
             denomination: Number(hvRow.denomination) || 0,
             amountInWords: String(hvRow.amount_in_words || ''),
             purpose: String(hvRow.purpose || ''),
+            partyMode: partyModeSafe,
+            reason: reasonSafe,
             contractAmount: 0,
             propertyAddress: String(hvRow.property_address || ''),
             tenderedBy: String(hvRow.tendered_by || 'Self') === 'Agent' ? 'Agent' : 'Self',
@@ -4035,6 +4463,13 @@ async function buildApiApp(): Promise<express.Express> {
           .trim()
           .slice(0, 200),
         paymentQrImage,
+        paymentTillId: String(req.body?.paymentTillId ?? current.paymentTillId ?? '')
+          .trim()
+          .slice(0, 80),
+        showPaymentTillId:
+          req.body?.showPaymentTillId !== undefined
+            ? Boolean(req.body.showPaymentTillId)
+            : Boolean(current.showPaymentTillId),
         howToPaySteps: String(req.body?.howToPaySteps ?? current.howToPaySteps)
           .replace(/\r\n/g, '\n')
           .trim()

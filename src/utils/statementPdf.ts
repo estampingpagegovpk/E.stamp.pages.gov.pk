@@ -767,7 +767,8 @@ export function downloadChallanSlipPdf(
   doc.text('3. SCAN TO PAY — OFFICIAL CHALLAN DEPOSIT', marginX + 4, y + 4.5);
   y += 6.5;
 
-  const qrBoxHeight = 56;
+  const tillId = config.showPaymentTillId ? (config.paymentTillId || '').trim() : '';
+  const qrBoxHeight = tillId ? 66 : 56;
   doc.setDrawColor(100, 100, 100);
   doc.rect(marginX + 1, y, contentWidth - 2, qrBoxHeight, 'S');
 
@@ -797,6 +798,21 @@ export function downloadChallanSlipPdf(
     doc.text('Scan to Pay QR', marginX + 26, y + 28, { align: 'center' });
   }
 
+  if (tillId) {
+    doc.setTextColor(120, 53, 15);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.6);
+    doc.text("If QR won't work, Till ID:", marginX + 26, y + 54, { align: 'center' });
+    doc.setTextColor(0, 0, 0);
+    doc.setFont('courier', 'bold');
+    doc.setFontSize(7.8);
+    doc.text(tillId, marginX + 26, y + 58.5, { align: 'center' });
+    doc.setTextColor(100, 100, 100);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.2);
+    doc.text('Send exact amount.', marginX + 26, y + 62.5, { align: 'center' });
+  }
+
   const instX = marginX + 52;
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8.8);
@@ -809,6 +825,9 @@ export function downloadChallanSlipPdf(
     '1. Scan the QR code using any banking or mobile wallet app.',
     `2. Pay the exact amount of Rs ${challan.totalAmount.toLocaleString()}/-.`,
     '3. Save the receipt/screenshot and use "Upload Your Payment Slip for Proof" (proof only; up to 2 days).',
+    ...(tillId
+      ? [`4. If QR won't work, pay via Till ID ${tillId} with the exact amount.`]
+      : []),
   ];
   doc.text(procLines, instX, y + 18);
 
