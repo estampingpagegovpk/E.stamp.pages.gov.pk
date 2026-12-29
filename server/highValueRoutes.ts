@@ -1108,6 +1108,24 @@ export function registerHighValueRoutes(app: Express, deps: HighValueRouteDeps):
         [id],
       );
       const [withQr] = await attachHvQrs([updated!], cfg);
+      const modeLabel =
+        withQr.partyMode === 'single-party' ? 'Single-Party' : 'Two-Party';
+      void sendAdminPushNotification(db, {
+        title: 'High-Value E-Stamp Issued',
+        body: `${withQr.vendorName} issued Rs ${withQr.denomination.toLocaleString()}/- (${modeLabel}) stamp ${stampId}.`,
+        url: '/?page=admin-hv-challans',
+        tag: `hv-stamp-${stampId}`,
+      });
+      void sendTelegramAdminAlert(db, {
+        title: '📜 High-Value E-Stamp Issued',
+        lines: [
+          `Vendor: ${withQr.vendorName} (${withQr.vendorCode})`,
+          `Serial: ${stampId}`,
+          `Amount: Rs ${withQr.denomination.toLocaleString()}/-`,
+          `Mode: ${modeLabel}`,
+          `PSID: ${withQr.psid}`,
+        ],
+      });
       res.json({ ok: true, challan: withQr });
     }),
   );

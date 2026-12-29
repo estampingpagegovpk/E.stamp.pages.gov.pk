@@ -2,12 +2,14 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
+  Ban,
   BellRing,
   CheckCircle2,
   Clock,
   CreditCard,
   Eye,
   Landmark,
+  Loader2,
   Lock,
   Mail,
   PlusCircle,
@@ -24,6 +26,7 @@ import {
   Trash2,
   Unlock,
   Upload,
+  UserCheck,
   Users,
   Wallet,
   XCircle,
@@ -44,6 +47,7 @@ import {
 } from '../types';
 import { AdminAmountQrManager } from './AdminAmountQrManager';
 import { AdminTelegramSettings } from './AdminTelegramSettings';
+import { SiteStatusControl } from './SiteStatusControl';
 import { AdminHighValueChallansTab } from './AdminHighValueChallansTab';
 import { AdminTemplateEditorView } from './AdminTemplateEditorView';
 import { ChallanSlipDocument } from './ChallanSlipDocument';
@@ -151,14 +155,29 @@ export function AdminDashboardView({
   const [emailLogPage, setEmailLogPage] = useState({ total: 0, hasMore: false, nextOffset: 0, loadingMore: false });
   const [overviewReady, setOverviewReady] = useState(false);
 
-  // Vendor stock adjustment & KYC review state
+  // Vendor full profile edit, stock adjustment & ban/unban state
   const [editingVendor, setEditingVendor] = useState<VendorProfile | null>(null);
   const [add100, setAdd100] = useState(0);
   const [add200, setAdd200] = useState(0);
   const [add300, setAdd300] = useState(0);
   const [editCode, setEditCode] = useState('');
+  const [editName, setEditName] = useState('');
+  const [editCnic, setEditCnic] = useState('');
+  const [editEmail, setEditEmail] = useState('');
+  const [editPhone, setEditPhone] = useState('');
+  const [editCityCode, setEditCityCode] = useState('');
+  const [editOfficeLocation, setEditOfficeLocation] = useState('');
+  const [editNewPassword, setEditNewPassword] = useState('');
   const [editStatus, setEditStatus] = useState<VendorProfile['status']>('active');
+  const [editVendorErr, setEditVendorErr] = useState('');
   const [savingVendor, setSavingVendor] = useState(false);
+
+  const [banVendorModal, setBanVendorModal] = useState<{
+    vendor: VendorProfile;
+    ban: boolean;
+  } | null>(null);
+  const [banReason, setBanReason] = useState('');
+  const [banBusy, setBanBusy] = useState(false);
 
   const [appTab, setAppTab] = useState<'pending' | 'rejected'>('pending');
   const [docLightbox, setDocLightbox] = useState<{ title: string; url: string } | null>(null);
@@ -663,7 +682,56 @@ export function AdminDashboardView({
     setAdd200(0);
     setAdd300(0);
     setEditCode(v.vendorCode);
+    setEditName(v.name || '');
+    setEditCnic(v.cnic || '');
+    setEditEmail(v.email || '');
+    setEditPhone(v.phone || '');
+    setEditCityCode(v.cityCode || '');
+    setEditOfficeLocation(v.officeLocation || '');
+    setEditNewPassword('');
     setEditStatus(v.status);
+    setEditVendorErr('');
+  };
+
+  const openBanModal = (vendor: VendorProfile, ban: boolean) => {
+    setBanVendorModal({ vendor, ban });
+    setBanReason('');
+  };
+
+  const handleConfirmBanVendor = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!banVendorModal) return;
+    setBanBusy(true);
+    setVendorActionNotice(null);
+    const { vendor, ban } = banVendorModal;
+    try {
+      const res = await apiFetch<{ ok: boolean; banned: boolean; vendor: VendorProfile }>(
+        `/api/admin/vendors/${encodeURIComponent(vendor.uid)}/ban`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            banned: ban,
+            reason: banReason.trim(),
+          }),
+        },
+      );
+      setVendors((prev) => prev.map((item) => (item.uid === vendor.uid ? res.vendor : item)));
+      setVendorActionNotice({
+        type: 'ok',
+        text: ban
+          ? `Vendor ID (${vendor.name} · ${vendor.vendorCode}) has been banned and signed out immediately.`
+          : `Vendor ID (${vendor.name} · ${vendor.vendorCode}) has been unbanned and restored to Active.`,
+      });
+      setBanVendorModal(null);
+      setBanReason('');
+    } catch (err) {
+      setVendorActionNotice({
+        type: 'warn',
+        text: err instanceof Error ? err.message : 'Failed to update vendor status.',
+      });
+    } finally {
+      setBanBusy(false);
+    }
   };
 
   const openVendorDecision = (vendor: VendorProfile, action: 'approve' | 'reject') => {
@@ -896,19 +964,38 @@ export function AdminDashboardView({
     e.preventDefault();
     if (!editingVendor) return;
     setSavingVendor(true);
+    setEditVendorErr('');
     try {
-      await apiFetch(`/api/admin/vendors/${encodeURIComponent(editingVendor.uid)}`, {
-        method: 'PUT',
-        body: JSON.stringify({
-          add100,
-          add200,
-          add300,
-          vendorCode: editCode,
-          status: editStatus,
-        }),
+      const res = await apiFetch<{ vendor: VendorProfile }>(
+        `/api/admin/vendors/${encodeURIComponent(editingVendor.uid)}`,
+        {
+          method: 'PUT',
+          body: JSON.stringify({
+            add100,
+            add200,
+            add300,
+            vendorCode: editCode.trim(),
+            name: editName.trim(),
+            cnic: editCnic.trim(),
+            email: editEmail.trim(),
+            phone: editPhone.trim(),
+            cityCode: editCityCode.trim(),
+            officeLocation: editOfficeLocation.trim(),
+            newPassword: editNewPassword || undefined,
+            status: editStatus,
+          }),
+        },
+      );
+      setVendors((prev) => prev.map((v) => (v.uid === res.vendor.uid ? res.vendor : v)));
+      setVendorActionNotice({
+        type: 'ok',
+        text: `Vendor ID (${res.vendor.name} · ${res.vendor.vendorCode}) updated successfully.`,
       });
       setEditingVendor(null);
+      setEditNewPassword('');
       await loadOverview();
+    } catch (err) {
+      setEditVendorErr(err instanceof Error ? err.message : 'Failed to update vendor ID.');
     } finally {
       setSavingVendor(false);
     }
@@ -2121,88 +2208,174 @@ export function AdminDashboardView({
           {editingVendor && (
             <form
               onSubmit={handleSaveVendor}
-              className="bg-white border border-[#1a7a3a] rounded p-5 space-y-4"
+              className="portal-card border-[#1a7a3a] p-5 space-y-4"
             >
-              <div className="flex items-center justify-between border-b border-neutral-200 pb-2">
+              <div className="flex items-center justify-between border-b border-[#e4e8e5] pb-2.5">
                 <div>
-                  <h3 className="text-sm font-bold text-neutral-900">
-                    Adjust Stock / Edit Vendor: {editingVendor.name}
+                  <h3 className="text-sm font-semibold text-[#1f2924]">
+                    Edit Vendor ID &amp; Stock: {editingVendor.name}
                   </h3>
-                  <p className="text-xs text-neutral-600 font-mono">
-                    CNIC: {editingVendor.cnic} · Current Stock: 100×{editingVendor.stock100}, 200×
-                    {editingVendor.stock200}, 300×{editingVendor.stock300}
+                  <p className="text-xs text-neutral-600 font-mono tabular-nums">
+                    Current Stock: 100×{editingVendor.stock100} · 200×{editingVendor.stock200} · 300×
+                    {editingVendor.stock300}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setEditingVendor(null)}
-                  className="text-xs font-bold text-neutral-500 cursor-pointer"
+                  className="text-xs font-semibold text-neutral-500 hover:text-neutral-800 cursor-pointer"
                 >
                   Cancel
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-5 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <div>
-                  <label className="block text-xs font-bold mb-1">Add Rs 100 Qty</label>
+                  <label className="block text-xs font-semibold mb-1">Full Name</label>
                   <input
-                    type="number"
-                    value={add100}
-                    onChange={(e) => setAdd100(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-sm font-mono border border-neutral-300 rounded"
+                    type="text"
+                    required
+                    value={editName}
+                    onChange={(e) => setEditName(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-[#dce2de] rounded bg-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold mb-1">Add Rs 200 Qty</label>
+                  <label className="block text-xs font-semibold mb-1">CNIC</label>
                   <input
-                    type="number"
-                    value={add200}
-                    onChange={(e) => setAdd200(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-sm font-mono border border-neutral-300 rounded"
+                    type="text"
+                    required
+                    value={editCnic}
+                    onChange={(e) => setEditCnic(formatCnicInput(e.target.value))}
+                    className="w-full px-3 py-2 text-sm font-mono border border-[#dce2de] rounded bg-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold mb-1">Add Rs 300 Qty</label>
+                  <label className="block text-xs font-semibold mb-1">Phone Number</label>
                   <input
-                    type="number"
-                    value={add300}
-                    onChange={(e) => setAdd300(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-sm font-mono border border-neutral-300 rounded"
+                    type="text"
+                    value={editPhone}
+                    onChange={(e) => setEditPhone(e.target.value)}
+                    className="w-full px-3 py-2 text-sm font-mono border border-[#dce2de] rounded bg-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold mb-1">Vendor Code</label>
+                  <label className="block text-xs font-semibold mb-1">Email Address</label>
+                  <input
+                    type="email"
+                    value={editEmail}
+                    onChange={(e) => setEditEmail(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-[#dce2de] rounded bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Vendor Code</label>
                   <input
                     type="text"
                     value={editCode}
                     onChange={(e) => setEditCode(e.target.value)}
-                    className="w-full px-3 py-2 text-sm font-mono border border-neutral-300 rounded"
+                    className="w-full px-3 py-2 text-sm font-mono border border-[#dce2de] rounded bg-white"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-bold mb-1">Status</label>
+                  <label className="block text-xs font-semibold mb-1">City Code</label>
+                  <input
+                    type="text"
+                    value={editCityCode}
+                    onChange={(e) => setEditCityCode(e.target.value.toUpperCase())}
+                    maxLength={10}
+                    className="w-full px-3 py-2 text-sm font-mono border border-[#dce2de] rounded bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Office Location</label>
+                  <input
+                    type="text"
+                    value={editOfficeLocation}
+                    onChange={(e) => setEditOfficeLocation(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-[#dce2de] rounded bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold mb-1">
+                    Reset Password (Optional)
+                  </label>
+                  <input
+                    type="password"
+                    value={editNewPassword}
+                    onChange={(e) => setEditNewPassword(e.target.value)}
+                    placeholder="Leave blank to keep current"
+                    autoComplete="new-password"
+                    className="w-full px-3 py-2 text-sm border border-[#dce2de] rounded bg-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-2 border-t border-[#e8ece9]">
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Add Rs 100 Qty</label>
+                  <input
+                    type="number"
+                    value={add100}
+                    onChange={(e) => setAdd100(Number(e.target.value))}
+                    className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-[#dce2de] rounded bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Add Rs 200 Qty</label>
+                  <input
+                    type="number"
+                    value={add200}
+                    onChange={(e) => setAdd200(Number(e.target.value))}
+                    className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-[#dce2de] rounded bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Add Rs 300 Qty</label>
+                  <input
+                    type="number"
+                    value={add300}
+                    onChange={(e) => setAdd300(Number(e.target.value))}
+                    className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-[#dce2de] rounded bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Account Status</label>
                   <select
                     value={editStatus}
                     onChange={(e) =>
                       setEditStatus(e.target.value as VendorProfile['status'])
                     }
-                    className="w-full px-3 py-2 text-sm border border-neutral-300 rounded bg-white"
+                    className="w-full px-3 py-2 text-sm border border-[#dce2de] rounded bg-white"
                   >
                     <option value="active">Active</option>
+                    <option value="suspended">Banned / Suspended</option>
                     <option value="pending">Pending</option>
                     <option value="rejected">Rejected</option>
-                    <option value="suspended">Suspended</option>
                   </select>
                 </div>
               </div>
 
+              {editVendorErr && (
+                <p className="text-xs font-semibold text-red-700">{editVendorErr}</p>
+              )}
+
               <button
                 type="submit"
                 disabled={savingVendor}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#1a7a3a] rounded hover:bg-[#145e2d] disabled:opacity-60 cursor-pointer"
               >
-                <PlusCircle className="w-4 h-4" />
-                {savingVendor ? 'Saving...' : 'Apply Stock & Save Vendor'}
+                {savingVendor ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    Saving Changes...
+                  </>
+                ) : (
+                  <>
+                    <PlusCircle className="w-4 h-4" />
+                    Save Vendor Changes
+                  </>
+                )}
               </button>
             </form>
           )}
@@ -2343,14 +2516,33 @@ export function AdminDashboardView({
                           <button
                             type="button"
                             onClick={() => openVendorEdit(v)}
-                            className="px-2.5 py-1 text-xs font-semibold bg-neutral-100 border border-neutral-300 rounded hover:bg-neutral-200 cursor-pointer"
+                            className="px-2.5 py-1 text-xs font-semibold bg-white border border-[#dce2de] rounded hover:bg-neutral-50 cursor-pointer"
                           >
-                            Add Stock / Edit
+                            Edit / Stock
                           </button>
+                          {v.status === 'suspended' ? (
+                            <button
+                              type="button"
+                              onClick={() => openBanModal(v, false)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-[#1a7a3a] bg-[#eef5f0] border border-[#1a7a3a]/40 rounded hover:bg-[#dfeee4] cursor-pointer"
+                            >
+                              <UserCheck className="w-3 h-3" />
+                              Unban
+                            </button>
+                          ) : v.status === 'active' ? (
+                            <button
+                              type="button"
+                              onClick={() => openBanModal(v, true)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-red-700 bg-white border border-red-200 rounded hover:bg-red-50 cursor-pointer"
+                            >
+                              <Ban className="w-3 h-3" />
+                              Ban
+                            </button>
+                          ) : null}
                           <button
                             type="button"
                             onClick={() => openWarnModal(v)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-300 rounded hover:bg-amber-100 cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-amber-800 bg-white border border-amber-300 rounded hover:bg-amber-50 cursor-pointer"
                           >
                             <AlertTriangle className="w-3 h-3" />
                             Warn
@@ -2385,6 +2577,79 @@ export function AdminDashboardView({
               />
             </div>
           </div>
+
+          {banVendorModal && (
+            <div
+              className="no-print fixed inset-0 z-50 bg-black/45 backdrop-blur-[1px] flex items-center justify-center p-4"
+              role="dialog"
+              aria-modal="true"
+            >
+              <form
+                onSubmit={(e) => void handleConfirmBanVendor(e)}
+                className="bg-white border border-[#dce2de] rounded-md max-w-md w-full p-5 shadow-lg space-y-4"
+              >
+                <div className="space-y-1">
+                  <h3 className="text-base font-semibold text-[#1f2924]">
+                    {banVendorModal.ban ? 'Ban Vendor ID?' : 'Unban Vendor ID?'}
+                  </h3>
+                  <p className="text-xs text-neutral-600 leading-relaxed">
+                    {banVendorModal.ban
+                      ? `${banVendorModal.vendor.name} (${banVendorModal.vendor.vendorCode}) will be signed out immediately and blocked from signing in until unbanned.`
+                      : `${banVendorModal.vendor.name} (${banVendorModal.vendor.vendorCode}) will be restored to Active and can sign in again right away.`}
+                  </p>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="block text-xs font-semibold text-[#1f2924]">
+                    {banVendorModal.ban ? 'Reason (optional)' : 'Note (optional)'}
+                  </label>
+                  <input
+                    type="text"
+                    value={banReason}
+                    onChange={(e) => setBanReason(e.target.value)}
+                    disabled={banBusy}
+                    placeholder={
+                      banVendorModal.ban
+                        ? 'e.g. Policy violation / pending verification'
+                        : 'e.g. Issue resolved'
+                    }
+                    className="w-full px-3 py-2 text-xs border border-[#dce2de] rounded bg-white"
+                  />
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#e8ece9]">
+                  <button
+                    type="button"
+                    disabled={banBusy}
+                    onClick={() => setBanVendorModal(null)}
+                    className="px-4 py-2 text-xs font-semibold text-neutral-700 bg-white border border-[#dce2de] rounded hover:bg-neutral-50 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={banBusy}
+                    className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white rounded disabled:opacity-60 cursor-pointer ${
+                      banVendorModal.ban
+                        ? 'bg-red-700 hover:bg-red-800'
+                        : 'bg-[#1a7a3a] hover:bg-[#145e2d]'
+                    }`}
+                  >
+                    {banBusy ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        {banVendorModal.ban ? 'Banning...' : 'Unbanning...'}
+                      </>
+                    ) : banVendorModal.ban ? (
+                      'Confirm Ban'
+                    ) : (
+                      'Confirm Unban'
+                    )}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
         </div>
       )}
 
@@ -2928,10 +3193,12 @@ export function AdminDashboardView({
 
       {/* Section 5: Editable Payment & Admin Secret Settings */}
       {section === 'settings' && (
-        <div className="max-w-3xl bg-white border border-neutral-200 rounded p-6">
-          <div className="flex items-center gap-2 border-b border-neutral-200 pb-3 mb-5">
+        <div className="max-w-3xl space-y-5">
+          <SiteStatusControl config={config} onConfigUpdated={onConfigUpdated} />
+          <div className="portal-card p-6">
+          <div className="flex items-center gap-2 border-b border-[#e4e8e5] pb-3 mb-5">
             <Settings className="w-5 h-5 text-[#1a7a3a]" />
-            <h2 className="text-base font-bold text-[#222]">
+            <h2 className="text-base font-semibold text-[#1f2924]">
               Editable Payment, Portal &amp; Secret Admin ID Settings
             </h2>
           </div>
@@ -3391,6 +3658,7 @@ export function AdminDashboardView({
               {savingConfig ? 'Saving...' : 'Save Settings'}
             </button>
           </form>
+          </div>
 
           <AdminTelegramSettings />
         </div>

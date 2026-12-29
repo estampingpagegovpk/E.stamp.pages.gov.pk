@@ -98,6 +98,10 @@ const DEFAULT_CONFIG = {
   rate200: 100,
   rate300: 150,
   ratesUpdatedAt: '',
+  siteOffline: false,
+  siteOfflineMessage:
+    'The e-Stamping Portal is temporarily offline for scheduled maintenance. Please check back shortly.',
+  siteOfflineAt: '',
   lowStampTemplate: {
     heading: 'E-STAMP',
     subHeading: '',
@@ -930,6 +934,18 @@ async function buildApiApp(): Promise<express.Express> {
       res.status(401).json({ error: 'Session expired or logged out. Please sign in again.' });
       return;
     }
+    if (session.role !== 'admin') {
+      const cfg = await getPortalConfig();
+      if (cfg.siteOffline) {
+        res.status(503).json({
+          error:
+            cfg.siteOfflineMessage ||
+            'The portal is temporarily offline. Please try again later.',
+          siteOffline: true,
+        });
+        return;
+      }
+    }
     req.session = session;
     next();
   });
@@ -1194,6 +1210,11 @@ async function buildApiApp(): Promise<express.Express> {
         res.json({ role: 'admin', vendor: null });
         return;
       }
+      const cfg = await getPortalConfig();
+      if (cfg.siteOffline) {
+        res.json({ role: null, vendor: null, siteOffline: true });
+        return;
+      }
       const row = await db.queryOne<Record<string, unknown>>('SELECT * FROM vendors WHERE uid = ?', [
         session.uid,
       ]);
@@ -1245,6 +1266,17 @@ async function buildApiApp(): Promise<express.Express> {
         return;
       }
 
+      const cfg = await getPortalConfig();
+      if (cfg.siteOffline) {
+        res.status(503).json({
+          error:
+            cfg.siteOfflineMessage ||
+            'The portal is temporarily offline. Please try again later.',
+          siteOffline: true,
+        });
+        return;
+      }
+
       if (!password) {
         res.status(401).json({ error: 'Invalid CNIC number or password.' });
         return;
@@ -1280,8 +1312,11 @@ async function buildApiApp(): Promise<express.Express> {
         return;
       }
       if (status === 'suspended') {
+        const reason = String(row.admin_note || '').trim();
         res.status(403).json({
-          error: 'Your Private Vendor ID has been suspended.',
+          error: reason
+            ? `Your Private Vendor ID has been banned/suspended (${reason}).`
+            : 'Your Private Vendor ID has been banned/suspended.',
           accountStatus: 'suspended',
         });
         return;
@@ -1350,6 +1385,17 @@ async function buildApiApp(): Promise<express.Express> {
         }
         clearSessionCookie(res);
         res.json({ token: claimed.token, role: 'admin', vendor: null });
+        return;
+      }
+
+      const cfg = await getPortalConfig();
+      if (cfg.siteOffline) {
+        res.status(503).json({
+          error:
+            cfg.siteOfflineMessage ||
+            'The portal is temporarily offline. Please try again later.',
+          siteOffline: true,
+        });
         return;
       }
 
@@ -2141,7 +2187,29 @@ async function buildApiApp(): Promise<express.Express> {
       const row = await db.queryOne<Record<string, unknown>>('SELECT * FROM vendors WHERE uid = ?', [
         req.session.uid,
       ]);
-      res.json({ vendor: row ? await mapVendorRow(row) : null });
+      const mappedVendor = row ? await mapVendorRow(row) : null;
+      if (mappedVendor) {
+        const whatChanged = newPassword
+          ? email
+            ? 'email and password'
+            : 'password'
+          : 'email address';
+        void sendAdminPushNotification(db, {
+          title: 'Vendor Account Updated',
+          body: `${mappedVendor.name} (${mappedVendor.vendorCode}) updated their ${whatChanged}.`,
+          url: '/?page=admin-vendors',
+          tag: `vendor-upd-${mappedVendor.vendorCode}`,
+        });
+        void sendTelegramAdminAlert(db, {
+          title: '🔐 Vendor Account Updated',
+          lines: [
+            `Vendor: ${mappedVendor.name} (${mappedVendor.vendorCode})`,
+            `Updated: ${whatChanged}`,
+            ...(email ? [`New Email: ${email}`] : []),
+          ],
+        });
+      }
+      res.json({ vendor: mappedVendor });
     }),
   );
 
@@ -2454,6 +2522,22 @@ async function buildApiApp(): Promise<express.Express> {
       }
 
       const [withQr] = await attachAmountQrs([mapChallanRow(outcome.row)], cfg);
+      void sendAdminPushNotification(db, {
+        title: 'New Challan Created',
+        body: `${withQr.vendorName} generated Challan ${withQr.id} for Rs ${withQr.totalAmount.toLocaleString()}/- (unpaid).`,
+        url: '/?page=admin-challans',
+        tag: `challan-new-${withQr.id}`,
+      });
+      void sendTelegramAdminAlert(db, {
+        title: '🧾 New Challan Created',
+        lines: [
+          `Challan: ${withQr.id}`,
+          `Vendor: ${withQr.vendorName} (${withQr.vendorCode})`,
+          `Amount: Rs ${withQr.totalAmount.toLocaleString()}/-`,
+          `Stock: 100×${withQr.qty100}, 200×${withQr.qty200}, 300×${withQr.qty300}`,
+          'Status: Unpaid (awaiting payment slip)',
+        ],
+      });
       res.status(201).json({ challan: withQr });
     }),
   );
@@ -2637,7 +2721,22 @@ async function buildApiApp(): Promise<express.Express> {
         return;
       }
 
-      res.json({ ok: true, challan: mapChallanRow(outcome.row) });
+      const cancelled = mapChallanRow(outcome.row);
+      void sendAdminPushNotification(db, {
+        title: 'Challan Cancelled',
+        body: `${cancelled.vendorName} cancelled unpaid Challan ${cancelled.id} (Rs ${cancelled.totalAmount.toLocaleString()}/-).`,
+        url: '/?page=admin-challans',
+        tag: `challan-cancel-${cancelled.id}`,
+      });
+      void sendTelegramAdminAlert(db, {
+        title: '🚫 Challan Cancelled',
+        lines: [
+          `Challan: ${cancelled.id}`,
+          `Vendor: ${cancelled.vendorName} (${cancelled.vendorCode})`,
+          `Amount: Rs ${cancelled.totalAmount.toLocaleString()}/-`,
+        ],
+      });
+      res.json({ ok: true, challan: cancelled });
     }),
   );
 
@@ -3774,7 +3873,9 @@ async function buildApiApp(): Promise<express.Express> {
         pendingHvChallans,
         pendingVendors,
         recentUnpaidHv,
+        recentUnpaidChallans,
         recentStamps,
+        recentHvIssued,
         failedEmails,
       ] = await Promise.all([
         db.queryOne<{ cnt: number | string }>(
@@ -3808,7 +3909,15 @@ async function buildApiApp(): Promise<express.Express> {
           [since24hIso],
         ),
         db.queryAll<Record<string, unknown>>(
+          "SELECT id, vendor_name, total_amount, qty_100, qty_200, qty_300, created_at FROM challans WHERE status = 'unpaid' AND created_at >= ? ORDER BY created_at DESC LIMIT 4",
+          [since24hIso],
+        ),
+        db.queryAll<Record<string, unknown>>(
           'SELECT id, vendor_information, amount, applicant_name, created_at FROM stamps WHERE created_at >= ? ORDER BY created_at DESC LIMIT 4',
+          [since24hIso],
+        ),
+        db.queryAll<Record<string, unknown>>(
+          "SELECT id, stamp_id, vendor_name, denomination, party_mode, issued_at FROM high_value_challans WHERE status = 'issued' AND issued_at >= ? ORDER BY issued_at DESC LIMIT 4",
           [since24hIso],
         ),
         db.queryAll<Record<string, unknown>>(
@@ -3821,6 +3930,7 @@ async function buildApiApp(): Promise<express.Express> {
         id: string;
         type:
           | 'challan_paid'
+          | 'challan_created'
           | 'hv_challan_paid'
           | 'hv_challan_created'
           | 'vendor_application'
@@ -3902,6 +4012,40 @@ async function buildApiApp(): Promise<express.Express> {
           type: 'hv_challan_created',
           title: 'New High-Value Challan Created',
           message: `${vendorName} generated Challan ${id} for Rs ${denom.toLocaleString()}/- (unpaid).`,
+          target: 'admin-hv-challans',
+          createdAt: ts,
+          isPending: false,
+        });
+      }
+
+      for (const row of recentUnpaidChallans) {
+        const id = String(row.id || '');
+        const vendorName = String(row.vendor_name || 'Vendor');
+        const total = Number(row.total_amount) || 0;
+        const ts = String(row.created_at || '');
+        alerts.push({
+          id: `challan-new-${id}`,
+          type: 'challan_created',
+          title: 'New Challan Created',
+          message: `${vendorName} generated Challan ${id} for Rs ${total.toLocaleString()}/- (unpaid).`,
+          target: 'admin-challans',
+          createdAt: ts,
+          isPending: false,
+        });
+      }
+
+      for (const row of recentHvIssued) {
+        const id = String(row.id || '');
+        const stampId = String(row.stamp_id || '');
+        const vendorName = String(row.vendor_name || 'Vendor');
+        const denom = Number(row.denomination) || 0;
+        const mode = String(row.party_mode || 'two-party') === 'single-party' ? 'Single-Party' : 'Two-Party';
+        const ts = String(row.issued_at || '');
+        alerts.push({
+          id: `hv-stamp-${id}`,
+          type: 'stamp_issued',
+          title: 'High-Value Stamp Issued',
+          message: `${vendorName} issued Rs ${denom.toLocaleString()}/- (${mode}) stamp ${stampId}.`,
           target: 'admin-hv-challans',
           createdAt: ts,
           isPending: false,
@@ -4887,6 +5031,38 @@ async function buildApiApp(): Promise<express.Express> {
   );
 
   app.put(
+    '/api/admin/site-status',
+    requireAdmin,
+    wrap(async (req, res) => {
+      const offline = Boolean(req.body?.offline);
+      const current = await getPortalConfig();
+      const message =
+        typeof req.body?.message === 'string' && req.body.message.trim()
+          ? req.body.message.trim().slice(0, 320)
+          : String(
+              current.siteOfflineMessage ||
+                'The e-Stamping Portal is temporarily offline for scheduled maintenance. Please check back shortly.',
+            );
+      const updated = {
+        ...current,
+        siteOffline: offline,
+        siteOfflineMessage: message,
+        siteOfflineAt: offline ? new Date().toISOString() : '',
+      };
+      await db.execute(
+        'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value',
+        ['portal_config', JSON.stringify(updated)],
+      );
+      if (offline) {
+        // Disconnect active vendor sessions immediately so the stop takes effect right away
+        await db.execute("DELETE FROM active_sessions WHERE user_key NOT LIKE 'admin:%' AND user_key != 'admin'");
+      }
+      const saved = await getPortalConfig();
+      res.json({ ok: true, config: saved });
+    }),
+  );
+
+  app.put(
     '/api/admin/vendors/:uid',
     requireAdmin,
     wrap(async (req, res) => {
@@ -4903,7 +5079,85 @@ async function buildApiApp(): Promise<express.Express> {
       const add100 = Math.floor(Number(req.body?.add100) || 0);
       const add200 = Math.floor(Number(req.body?.add200) || 0);
       const add300 = Math.floor(Number(req.body?.add300) || 0);
-      const vendorCode = String(req.body?.vendorCode || existing.vendor_code).trim().slice(0, 40);
+      const vendorCode = String(req.body?.vendorCode ?? existing.vendor_code).trim().slice(0, 40);
+      const name = String(req.body?.name ?? existing.name).trim().slice(0, 100);
+      const cityCode = String(req.body?.cityCode ?? existing.city_code)
+        .trim()
+        .toUpperCase()
+        .slice(0, 10);
+      const officeLocation = String(req.body?.officeLocation ?? existing.office_location)
+        .trim()
+        .slice(0, 120);
+      const adminNote = String(req.body?.adminNote ?? existing.admin_note ?? '')
+        .trim()
+        .slice(0, 300);
+
+      if (name.length < 2) {
+        res.status(400).json({ error: 'Vendor name must be at least 2 characters.' });
+        return;
+      }
+
+      let nextCnic = String(existing.cnic || '');
+      let nextCnicDisplay = String(existing.cnic_display || '');
+      if (typeof req.body?.cnic === 'string' && req.body.cnic.trim()) {
+        const normCnic = normalizeId(req.body.cnic);
+        if (normCnic.length < 5) {
+          res.status(400).json({ error: 'Enter a valid CNIC number.' });
+          return;
+        }
+        if (normCnic !== nextCnic) {
+          const dupCnic = await db.queryOne<{ uid: string }>(
+            'SELECT uid FROM vendors WHERE cnic = ? AND uid != ? LIMIT 1',
+            [normCnic, uid],
+          );
+          if (dupCnic) {
+            res.status(409).json({ error: 'Another vendor is already registered with this CNIC.' });
+            return;
+          }
+          nextCnic = normCnic;
+          nextCnicDisplay = formatCnicDisplay(req.body.cnic.trim());
+        }
+      }
+
+      let nextEmail = String(existing.email || '');
+      if (typeof req.body?.email === 'string') {
+        const candidateEmail = req.body.email.trim().toLowerCase();
+        if (candidateEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(candidateEmail)) {
+          res.status(400).json({ error: 'Enter a valid email address.' });
+          return;
+        }
+        if (candidateEmail && candidateEmail !== nextEmail.toLowerCase()) {
+          const dupEmail = await db.queryOne<{ uid: string }>(
+            "SELECT uid FROM vendors WHERE LOWER(email) = ? AND uid != ? AND status != 'rejected' LIMIT 1",
+            [candidateEmail, uid],
+          );
+          if (dupEmail) {
+            res.status(409).json({ error: 'Another vendor is already registered with this email.' });
+            return;
+          }
+        }
+        nextEmail = candidateEmail;
+      }
+
+      let nextPhone = String(existing.phone || '');
+      let nextPhoneNorm = String(existing.phone_norm || '');
+      if (typeof req.body?.phone === 'string') {
+        const candidatePhone = req.body.phone.trim().slice(0, 24);
+        const candidateNorm = candidatePhone.replace(/\D/g, '');
+        if (candidateNorm && candidateNorm !== nextPhoneNorm) {
+          const dupPhone = await db.queryOne<{ uid: string }>(
+            "SELECT uid FROM vendors WHERE phone_norm = ? AND uid != ? AND status != 'rejected' LIMIT 1",
+            [candidateNorm, uid],
+          );
+          if (dupPhone) {
+            res.status(409).json({ error: 'Another vendor is already registered with this phone number.' });
+            return;
+          }
+        }
+        nextPhone = candidatePhone;
+        nextPhoneNorm = candidateNorm;
+      }
+
       const requestedStatus = String(req.body?.status || existing.status);
       const status = ['pending', 'active', 'rejected', 'suspended'].includes(requestedStatus)
         ? requestedStatus
@@ -4913,10 +5167,71 @@ async function buildApiApp(): Promise<express.Express> {
       const next200 = Math.max(0, (Number(existing.stock_200) || 0) + add200);
       const next300 = Math.max(0, (Number(existing.stock_300) || 0) + add300);
 
-      await db.execute(
-        `UPDATE vendors SET stock_100 = ?, stock_200 = ?, stock_300 = ?, vendor_code = ?, status = ?, updated_at = ? WHERE uid = ?`,
-        [next100, next200, next300, vendorCode, status, new Date().toISOString(), uid],
-      );
+      const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+      if (newPassword && newPassword.length < 6) {
+        res.status(400).json({ error: 'New password must be at least 6 characters.' });
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      if (newPassword) {
+        const pwHash = hashSecret(newPassword);
+        await db.execute(
+          `UPDATE vendors
+           SET stock_100 = ?, stock_200 = ?, stock_300 = ?, vendor_code = ?, name = ?, cnic = ?, cnic_display = ?,
+               email = ?, phone = ?, phone_norm = ?, city_code = ?, office_location = ?, admin_note = ?,
+               status = ?, password_hash = ?, updated_at = ?
+           WHERE uid = ?`,
+          [
+            next100,
+            next200,
+            next300,
+            vendorCode,
+            name,
+            nextCnic,
+            nextCnicDisplay,
+            nextEmail,
+            nextPhone,
+            nextPhoneNorm,
+            cityCode,
+            officeLocation,
+            adminNote,
+            status,
+            pwHash,
+            nowIso,
+            uid,
+          ],
+        );
+        await db.execute('DELETE FROM active_sessions WHERE user_key = ?', [uid]);
+        await revokeRememberTokensForUser(uid);
+      } else {
+        await db.execute(
+          `UPDATE vendors
+           SET stock_100 = ?, stock_200 = ?, stock_300 = ?, vendor_code = ?, name = ?, cnic = ?, cnic_display = ?,
+               email = ?, phone = ?, phone_norm = ?, city_code = ?, office_location = ?, admin_note = ?,
+               status = ?, updated_at = ?
+           WHERE uid = ?`,
+          [
+            next100,
+            next200,
+            next300,
+            vendorCode,
+            name,
+            nextCnic,
+            nextCnicDisplay,
+            nextEmail,
+            nextPhone,
+            nextPhoneNorm,
+            cityCode,
+            officeLocation,
+            adminNote,
+            status,
+            nowIso,
+            uid,
+          ],
+        );
+      }
+
       if (status !== 'active') {
         await db.execute('DELETE FROM active_sessions WHERE user_key = ?', [uid]);
         await revokeRememberTokensForUser(uid);
@@ -4927,6 +5242,44 @@ async function buildApiApp(): Promise<express.Express> {
         [uid],
       );
       res.json({ vendor: await mapVendorRow(updated!, true) });
+    }),
+  );
+
+  app.post(
+    '/api/admin/vendors/:uid/ban',
+    requireAdmin,
+    wrap(async (req, res) => {
+      const uid = String(req.params.uid || '').trim();
+      const existing = await db.queryOne<Record<string, unknown>>(
+        'SELECT * FROM vendors WHERE uid = ?',
+        [uid],
+      );
+      if (!existing) {
+        res.status(404).json({ error: 'Vendor not found.' });
+        return;
+      }
+      const banned = Boolean(req.body?.banned);
+      const reason = String(req.body?.reason || '').trim().slice(0, 260);
+      const nextStatus = banned ? 'suspended' : 'active';
+      const nextNote = banned
+        ? reason || 'Suspended by Portal Administrator'
+        : reason || 'Account restored by Portal Administrator';
+
+      await db.execute(
+        'UPDATE vendors SET status = ?, admin_note = ?, updated_at = ? WHERE uid = ?',
+        [nextStatus, nextNote, new Date().toISOString(), uid],
+      );
+
+      if (banned) {
+        await db.execute('DELETE FROM active_sessions WHERE user_key = ?', [uid]);
+        await revokeRememberTokensForUser(uid);
+      }
+
+      const updated = await db.queryOne<Record<string, unknown>>(
+        'SELECT * FROM vendors WHERE uid = ?',
+        [uid],
+      );
+      res.json({ ok: true, banned, vendor: await mapVendorRow(updated!, true) });
     }),
   );
 

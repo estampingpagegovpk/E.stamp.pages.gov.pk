@@ -63,6 +63,9 @@ export interface PortalConfig {
   ratesUpdatedAt?: string;
   lowStampTemplate?: StampTemplateConfig;
   highStampTemplate?: StampTemplateConfig;
+  siteOffline?: boolean;
+  siteOfflineMessage?: string;
+  siteOfflineAt?: string;
 }
 
 export type QrPosition = 'top-right' | 'top-left' | 'bottom-right' | 'bottom-left';

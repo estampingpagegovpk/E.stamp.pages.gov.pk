@@ -31,6 +31,7 @@ interface AdminAlertItem {
   id: string;
   type:
     | 'challan_paid'
+    | 'challan_created'
     | 'hv_challan_paid'
     | 'hv_challan_created'
     | 'vendor_application'
@@ -93,6 +94,8 @@ function getAlertIcon(type: AdminAlertItem['type']) {
   switch (type) {
     case 'challan_paid':
       return <Wallet className="w-4 h-4 text-amber-700 shrink-0" />;
+    case 'challan_created':
+      return <Wallet className="w-4 h-4 text-[#1a7a3a] shrink-0" />;
     case 'hv_challan_paid':
     case 'hv_challan_created':
       return <Banknote className="w-4 h-4 text-[#145c2c] shrink-0" />;
@@ -375,7 +378,7 @@ export function AdminNotificationBar({ onNavigate }: AdminNotificationBarProps) 
 
   if (!data || data.alerts.length === 0) {
     return (
-      <div className="no-print max-w-[1000px] mx-auto mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white border border-neutral-200 rounded-md px-3.5 py-2">
+      <div className="no-print max-w-[1120px] mx-auto mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white border border-neutral-200 rounded-md px-3.5 py-2">
         <div className="flex items-center gap-2 text-[11px] text-neutral-600">
           <BellRing className="w-3.5 h-3.5 text-[#1a7a3a] shrink-0" />
           <span>Admin alerts &amp; app controls</span>
@@ -388,14 +391,17 @@ export function AdminNotificationBar({ onNavigate }: AdminNotificationBarProps) 
 
   const { counts, alerts } = data;
   const topAlert = alerts[0];
-  const signature = `${counts.pendingChallans}|${counts.pendingHvChallans}|${counts.pendingVendors}|${counts.failedEmails24h}|${topAlert?.id || ''}`;
+  const latestEventId = alerts
+    .reduce((best, item) => (item.createdAt > best.createdAt ? item : best), topAlert)
+    ?.id || '';
+  const signature = `${counts.pendingChallans}|${counts.pendingHvChallans}|${counts.pendingVendors}|${counts.failedEmails24h}|${counts.recentStamps24h}|${topAlert?.id || ''}|${latestEventId}`;
 
   const hasPending = counts.totalPendingAction > 0 || counts.failedEmails24h > 0;
 
   // Hide alert summary only if dismissed AND no new event has arrived since dismissal
   if (dismissedSig === signature) {
     return (
-      <div className="no-print max-w-[1000px] mx-auto mb-3 space-y-1">
+      <div className="no-print max-w-[1120px] mx-auto mb-3 space-y-1">
         <div className="flex flex-wrap items-center justify-between gap-2">
           {renderPushControls()}
           <button
@@ -458,7 +464,7 @@ export function AdminNotificationBar({ onNavigate }: AdminNotificationBarProps) 
 
   return (
     <div
-      className={`no-print max-w-[1000px] mx-auto mb-5 border rounded-md shadow-xs overflow-hidden ${barTheme}`}
+      className={`no-print max-w-[1120px] mx-auto mb-5 border rounded-md shadow-xs overflow-hidden ${barTheme}`}
     >
       <div className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
         <div className="flex items-start gap-2.5 min-w-0">
