@@ -128,27 +128,27 @@ export function ChallanSlipDocument({
       : 'border-neutral-800 text-neutral-900 bg-neutral-100';
 
   return (
-    <div className="print-only-sheet bg-white border-2 border-neutral-800 p-5 sm:p-7 max-w-[780px] mx-auto text-black shadow-xs text-[11px] leading-snug outline outline-1 outline-neutral-400 outline-offset-[-6px]">
-      {/* Official e-Stamping Government Challan Form 32-A Header */}
-      <div className="border-b-2 border-black pb-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <div className="print-only-sheet bg-white border-2 border-[#1f2421] p-5 sm:p-7 max-w-[780px] mx-auto text-[#111] shadow-xs text-[11px] leading-snug outline outline-1 outline-[#9aa19c] outline-offset-[-5px]">
+      {/* Official Treasury Challan Form 32-A Header */}
+      <div className="border-b-2 border-[#1f2421] pb-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-[#1a7a3a]">
-            {config.portalName} · GOVERNMENT TREASURY E-STAMP DEPOSIT VOUCHER
+          <p className="font-sans text-[10px] font-bold uppercase tracking-[0.08em] text-[#15803d]">
+            {config.portalName} · Treasury E-Stamp Deposit Voucher
           </p>
-          <h2 className="text-lg font-extrabold tracking-wide uppercase text-black mt-0.5">
-            CHALLAN FORM 32-A
+          <h2 className="font-display text-[20px] font-bold uppercase text-[#111] mt-0.5">
+            Challan Form No. 32-A
           </h2>
-          <p className="text-[11px] font-semibold text-neutral-700 mt-0.5">
-            {config.subTitle || 'PRIVATE ID — STAMP VENDOR PORTAL'}
+          <p className="font-sans text-[11px] font-normal text-[#4b5650] mt-0.5">
+            {config.subTitle || 'Private ID — Stamp Vendor Portal'}
           </p>
         </div>
 
         <div className="flex flex-col sm:items-end shrink-0">
           <svg ref={barcodeRef} className="max-w-[210px] h-[36px]" />
           <div className="flex items-center gap-2 mt-1">
-            <span className="font-mono text-xs font-bold">{challan.id}</span>
+            <span className="font-mono text-[11.5px] font-bold">{challan.id}</span>
             <span
-              className={`px-2 py-0.5 text-[10px] font-bold uppercase border rounded-xs ${statusClass}`}
+              className={`px-2 py-0.5 text-[9.5px] font-bold uppercase border rounded-[2px] ${statusClass}`}
             >
               {statusLabel}
             </span>
@@ -157,57 +157,57 @@ export function ChallanSlipDocument({
       </div>
 
       {/* Challan Metadata Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 py-2.5 border-b border-neutral-300 bg-neutral-50 px-3 mt-3 border text-[11px]">
-        <div>
-          <span className="text-neutral-500 block text-[10px] uppercase">Challan No.</span>
-          <strong className="font-mono text-neutral-950">{challan.id}</strong>
+      <div className="grid grid-cols-2 sm:grid-cols-4 border border-[#bfc5c0] mt-3 text-[11px] divide-y sm:divide-y-0 sm:divide-x divide-[#cfd4d0] bg-[#f8f9f8]">
+        <div className="px-3 py-2">
+          <span className="text-[#5a635d] block text-[10px] font-normal">Challan No.</span>
+          <strong className="font-mono text-[#111]">{challan.id}</strong>
         </div>
-        <div>
-          <span className="text-neutral-500 block text-[10px] uppercase">Generated Date</span>
-          <strong className="font-mono tabular-nums text-neutral-950">
+        <div className="px-3 py-2">
+          <span className="text-[#5a635d] block text-[10px] font-normal">Generated Date</span>
+          <strong className="font-sans tabular-nums text-[#111]">
             {challan.createdDisplay || challan.createdAt.slice(0, 10)}
           </strong>
         </div>
-        <div>
-          <span className="text-neutral-500 block text-[10px] uppercase">Total Stamps</span>
-          <strong className="font-mono tabular-nums text-neutral-950">{totalQty} Stamps</strong>
+        <div className="px-3 py-2">
+          <span className="text-[#5a635d] block text-[10px] font-normal">Total Stamps</span>
+          <strong className="font-sans tabular-nums text-[#111]">{totalQty} Stamps</strong>
         </div>
-        <div className="sm:text-right">
-          <span className="text-neutral-500 block text-[10px] uppercase">Total Payable</span>
-          <strong className="font-mono tabular-nums text-sm text-[#1a7a3a]">
+        <div className="px-3 py-2 sm:text-right bg-[#f2f7f3]">
+          <span className="text-[#4b5650] block text-[10px] font-normal">Total Payable</span>
+          <strong className="font-sans tabular-nums text-[13.5px] font-bold text-[#15803d]">
             Rs {challan.totalAmount.toLocaleString()}/-
           </strong>
         </div>
       </div>
 
       {/* Section 1: Vendor Details */}
-      <div className="mt-4 border border-neutral-400">
-        <div className="bg-[#1a7a3a] text-white px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider">
+      <div className="mt-4 border border-[#bfc5c0]">
+        <div className="bg-[#efefef] border-b border-[#cfd4d0] text-[#141b17] px-3 py-1.5 font-display text-[11.5px] font-bold">
           1. Vendor Details (Depositor Particulars)
         </div>
-        <div className="p-3 grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-1.5">
+        <div className="p-3 grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-1.5 font-sans">
           <div className="grid grid-cols-[118px_1fr] gap-y-1.5">
-            <span className="text-neutral-600 font-semibold">Vendor Name :</span>
+            <span className="text-[#525c56] font-normal">Vendor Name :</span>
             <span className="font-bold text-black uppercase">{challan.vendorName}</span>
 
-            <span className="text-neutral-600 font-semibold">Private Vendor ID :</span>
+            <span className="text-[#525c56] font-normal">Private Vendor ID :</span>
             <span className="font-mono font-bold text-black">{challan.vendorCode}</span>
 
-            <span className="text-neutral-600 font-semibold">Account Type :</span>
-            <span className="font-semibold">Private Stamp Vendor</span>
+            <span className="text-[#525c56] font-normal">Account Type :</span>
+            <span className="font-normal">Private Stamp Vendor</span>
           </div>
 
           <div className="grid grid-cols-[118px_1fr] gap-y-1.5">
-            <span className="text-neutral-600 font-semibold">CNIC Number :</span>
-            <span className="font-mono font-semibold text-black">{challan.vendorCnic}</span>
+            <span className="text-[#525c56] font-normal">CNIC Number :</span>
+            <span className="font-mono font-normal text-black">{challan.vendorCnic}</span>
 
-            <span className="text-neutral-600 font-semibold">Mobile Number :</span>
-            <span className="font-mono text-black">{challan.vendorPhone}</span>
+            <span className="text-[#525c56] font-normal">Mobile Number :</span>
+            <span className="font-sans tabular-nums text-black">{challan.vendorPhone}</span>
 
             {officeLocation && (
               <>
-                <span className="text-neutral-600 font-semibold">Office / Tehsil :</span>
-                <span className="font-semibold text-black">{officeLocation}</span>
+                <span className="text-[#525c56] font-normal">Office / Tehsil :</span>
+                <span className="font-normal text-black">{officeLocation}</span>
               </>
             )}
           </div>
@@ -215,60 +215,60 @@ export function ChallanSlipDocument({
       </div>
 
       {/* Section 2: Stamp Quantities & Payable Amount Details */}
-      <div className="mt-4 border border-neutral-400">
-        <div className="bg-[#1a7a3a] text-white px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider">
+      <div className="mt-4 border border-[#bfc5c0]">
+        <div className="bg-[#efefef] border-b border-[#cfd4d0] text-[#141b17] px-3 py-1.5 font-display text-[11.5px] font-bold">
           2. Stamp Details &amp; Payable Amount
         </div>
-        <table className="w-full text-[11px] border-collapse">
+        <table className="w-full text-[11px] border-collapse font-sans">
           <thead>
-            <tr className="bg-neutral-100 text-neutral-900 border-b border-neutral-300">
-              <th className="py-2 px-3 text-left">Stamp Denomination</th>
-              <th className="py-2 px-3 text-center">Quantity</th>
-              <th className="py-2 px-3 text-right">Payable Amount (PKR)</th>
+            <tr className="bg-[#f8f9f8] text-[#222] border-b border-[#cfd4d0]">
+              <th className="py-2 px-3 text-left font-bold border-r border-[#e2e5e2]">Stamp Denomination</th>
+              <th className="py-2 px-3 text-center font-bold border-r border-[#e2e5e2]">Quantity</th>
+              <th className="py-2 px-3 text-right font-bold">Payable Amount (PKR)</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-neutral-200 font-mono tabular-nums">
+          <tbody className="divide-y divide-[#e2e5e2] tabular-nums">
             <tr>
-              <td className="py-2 px-3 font-sans font-semibold">Rs 100/- E-Stamp Paper</td>
-              <td className="py-2 px-3 text-center font-bold">{challan.qty100}</td>
+              <td className="py-2 px-3 font-normal border-r border-[#e2e5e2]">Rs 100/- E-Stamp Paper</td>
+              <td className="py-2 px-3 text-center font-bold border-r border-[#e2e5e2]">{challan.qty100}</td>
               <td className="py-2 px-3 text-right font-bold">
                 Rs {sub100.toLocaleString()}/-
               </td>
             </tr>
             <tr>
-              <td className="py-2 px-3 font-sans font-semibold">Rs 200/- E-Stamp Paper</td>
-              <td className="py-2 px-3 text-center font-bold">{challan.qty200}</td>
+              <td className="py-2 px-3 font-normal border-r border-[#e2e5e2]">Rs 200/- E-Stamp Paper</td>
+              <td className="py-2 px-3 text-center font-bold border-r border-[#e2e5e2]">{challan.qty200}</td>
               <td className="py-2 px-3 text-right font-bold">
                 Rs {sub200.toLocaleString()}/-
               </td>
             </tr>
             <tr>
-              <td className="py-2 px-3 font-sans font-semibold">Rs 300/- E-Stamp Paper</td>
-              <td className="py-2 px-3 text-center font-bold">{challan.qty300}</td>
+              <td className="py-2 px-3 font-normal border-r border-[#e2e5e2]">Rs 300/- E-Stamp Paper</td>
+              <td className="py-2 px-3 text-center font-bold border-r border-[#e2e5e2]">{challan.qty300}</td>
               <td className="py-2 px-3 text-right font-bold">
                 Rs {sub300.toLocaleString()}/-
               </td>
             </tr>
-            <tr className="bg-neutral-100 font-bold border-t border-neutral-400">
-              <td className="py-2 px-3 font-sans">Grand Total</td>
-              <td className="py-2 px-3 text-center">{totalQty}</td>
-              <td className="py-2 px-3 text-right text-sm text-[#1a7a3a]">
+            <tr className="bg-[#f2f7f3] font-bold border-t border-[#9aa19c]">
+              <td className="py-2 px-3 border-r border-[#d4ddd6]">Grand Total</td>
+              <td className="py-2 px-3 text-center border-r border-[#d4ddd6]">{totalQty}</td>
+              <td className="py-2 px-3 text-right text-[13px] text-[#15803d]">
                 Rs {challan.totalAmount.toLocaleString()}/-
               </td>
             </tr>
           </tbody>
         </table>
-        <div className="px-3 py-2 border-t border-neutral-300 bg-neutral-50 text-[11px]">
-          <span className="font-bold text-neutral-700">Amount in Words:</span>{' '}
-          <span className="font-semibold text-black">{amountToWords(challan.totalAmount)}</span>
+        <div className="px-3 py-2 border-t border-[#cfd4d0] bg-[#f8f9f8] text-[11px] font-sans">
+          <span className="font-bold text-[#3f4a44]">Amount in Words:</span>{' '}
+          <span className="font-normal text-black">{amountToWords(challan.totalAmount)}</span>
         </div>
       </div>
 
       {/* Section 3: Scan to Pay (QR Code) + Optional Account Details */}
-      <div className="mt-4 border border-neutral-700 break-inside-avoid">
-        <div className="bg-[#1a7a3a] text-white px-3 py-1.5 text-[11px] font-bold uppercase tracking-wider flex items-center justify-between gap-2">
+      <div className="mt-4 border border-[#8e9690] break-inside-avoid">
+        <div className="bg-[#efefef] border-b border-[#cfd4d0] text-[#141b17] px-3 py-1.5 font-display text-[11.5px] font-bold flex items-center justify-between gap-2">
           <span>3. {isCardMode ? 'Payment Details' : 'Scan to Pay — Official Challan Deposit'}</span>
-          <span className="font-mono text-[11px]">
+          <span className="font-sans tabular-nums text-[11.5px] text-[#15803d]">
             Payable: Rs {challan.totalAmount.toLocaleString()}/-
           </span>
         </div>

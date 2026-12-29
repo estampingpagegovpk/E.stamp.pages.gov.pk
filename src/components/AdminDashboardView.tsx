@@ -2253,10 +2253,15 @@ export function AdminDashboardView({
                 <div>
                   <label className="block text-xs font-semibold mb-1">Phone Number</label>
                   <input
-                    type="text"
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={11}
                     value={editPhone}
-                    onChange={(e) => setEditPhone(e.target.value)}
-                    className="w-full px-3 py-2 text-sm font-mono border border-[#dce2de] rounded bg-white"
+                    onChange={(e) =>
+                      setEditPhone(e.target.value.replace(/\D/g, '').slice(0, 11))
+                    }
+                    placeholder="03001234567"
+                    className="w-full px-3 py-2 text-sm font-sans tabular-nums border border-[#dce2de] rounded bg-white"
                   />
                 </div>
                 <div>
@@ -2315,28 +2320,43 @@ export function AdminDashboardView({
                 <div>
                   <label className="block text-xs font-semibold mb-1">Add Rs 100 Qty</label>
                   <input
-                    type="number"
-                    value={add100}
-                    onChange={(e) => setAdd100(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-[#dce2de] rounded bg-white"
+                    type="text"
+                    inputMode="numeric"
+                    value={add100 === 0 ? '0' : String(add100)}
+                    onFocus={(e) => e.currentTarget.select()}
+                    onChange={(e) => {
+                      const d = e.target.value.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+                      setAdd100(d === '' ? 0 : Math.min(100000, Number(d)));
+                    }}
+                    className="w-full px-3 py-2 text-sm font-sans tabular-nums border border-[#dce2de] rounded bg-white"
                   />
                 </div>
                 <div>
                   <label className="block text-xs font-semibold mb-1">Add Rs 200 Qty</label>
                   <input
-                    type="number"
-                    value={add200}
-                    onChange={(e) => setAdd200(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-[#dce2de] rounded bg-white"
+                    type="text"
+                    inputMode="numeric"
+                    value={add200 === 0 ? '0' : String(add200)}
+                    onFocus={(e) => e.currentTarget.select()}
+                    onChange={(e) => {
+                      const d = e.target.value.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+                      setAdd200(d === '' ? 0 : Math.min(100000, Number(d)));
+                    }}
+                    className="w-full px-3 py-2 text-sm font-sans tabular-nums border border-[#dce2de] rounded bg-white"
                   />
                 </div>
                 <div>
                   <label className="block text-xs font-semibold mb-1">Add Rs 300 Qty</label>
                   <input
-                    type="number"
-                    value={add300}
-                    onChange={(e) => setAdd300(Number(e.target.value))}
-                    className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-[#dce2de] rounded bg-white"
+                    type="text"
+                    inputMode="numeric"
+                    value={add300 === 0 ? '0' : String(add300)}
+                    onFocus={(e) => e.currentTarget.select()}
+                    onChange={(e) => {
+                      const d = e.target.value.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+                      setAdd300(d === '' ? 0 : Math.min(100000, Number(d)));
+                    }}
+                    className="w-full px-3 py-2 text-sm font-sans tabular-nums border border-[#dce2de] rounded bg-white"
                   />
                 </div>
                 <div>
@@ -3696,20 +3716,23 @@ export function AdminDashboardView({
                     New Vendor Rate (PKR)
                   </label>
                   <input
-                    type="number"
-                    min={1}
-                    max={50000}
+                    type="text"
+                    inputMode="numeric"
                     required
-                    value={rate100}
-                    onChange={(e) => setRate100(Math.max(1, Number(e.target.value) || 0))}
-                    className="w-full px-3 py-2 text-sm font-mono font-bold bg-white border border-neutral-300 rounded tabular-nums"
+                    value={String(rate100)}
+                    onFocus={(e) => e.currentTarget.select()}
+                    onChange={(e) => {
+                      const d = e.target.value.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+                      setRate100(Math.max(1, Math.min(50000, Number(d) || 0)));
+                    }}
+                    className="w-full px-3 py-2 text-sm font-sans font-bold bg-white border border-neutral-300 rounded tabular-nums"
                   />
                 </div>
 
                 <div className="border border-neutral-200 rounded p-3.5 bg-neutral-50 space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-neutral-900">Rs 200/- Stamp</span>
-                    <span className="text-[11px] font-mono text-neutral-500 tabular-nums">
+                    <span className="text-[11px] font-sans text-neutral-500 tabular-nums">
                       Current: Rs {config.rate200 ?? 100}
                     </span>
                   </div>
@@ -3717,20 +3740,23 @@ export function AdminDashboardView({
                     New Vendor Rate (PKR)
                   </label>
                   <input
-                    type="number"
-                    min={1}
-                    max={50000}
+                    type="text"
+                    inputMode="numeric"
                     required
-                    value={rate200}
-                    onChange={(e) => setRate200(Math.max(1, Number(e.target.value) || 0))}
-                    className="w-full px-3 py-2 text-sm font-mono font-bold bg-white border border-neutral-300 rounded tabular-nums"
+                    value={String(rate200)}
+                    onFocus={(e) => e.currentTarget.select()}
+                    onChange={(e) => {
+                      const d = e.target.value.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+                      setRate200(Math.max(1, Math.min(50000, Number(d) || 0)));
+                    }}
+                    className="w-full px-3 py-2 text-sm font-sans font-bold bg-white border border-neutral-300 rounded tabular-nums"
                   />
                 </div>
 
                 <div className="border border-neutral-200 rounded p-3.5 bg-neutral-50 space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-neutral-900">Rs 300/- Stamp</span>
-                    <span className="text-[11px] font-mono text-neutral-500 tabular-nums">
+                    <span className="text-[11px] font-sans text-neutral-500 tabular-nums">
                       Current: Rs {config.rate300 ?? 150}
                     </span>
                   </div>
@@ -3738,13 +3764,16 @@ export function AdminDashboardView({
                     New Vendor Rate (PKR)
                   </label>
                   <input
-                    type="number"
-                    min={1}
-                    max={50000}
+                    type="text"
+                    inputMode="numeric"
                     required
-                    value={rate300}
-                    onChange={(e) => setRate300(Math.max(1, Number(e.target.value) || 0))}
-                    className="w-full px-3 py-2 text-sm font-mono font-bold bg-white border border-neutral-300 rounded tabular-nums"
+                    value={String(rate300)}
+                    onFocus={(e) => e.currentTarget.select()}
+                    onChange={(e) => {
+                      const d = e.target.value.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+                      setRate300(Math.max(1, Math.min(50000, Number(d) || 0)));
+                    }}
+                    className="w-full px-3 py-2 text-sm font-sans font-bold bg-white border border-neutral-300 rounded tabular-nums"
                   />
                 </div>
               </div>

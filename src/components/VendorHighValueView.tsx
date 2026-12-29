@@ -400,11 +400,18 @@ function PartyFormCard({
               <div>
                 <label className="block font-semibold text-neutral-700 mb-1">Mobile Phone *</label>
                 <input
-                  type="text"
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={11}
                   value={party.phone}
-                  onChange={(e) => onChange({ ...party, phone: e.target.value })}
-                  placeholder="0300-1234567"
-                  className="w-full px-3 py-2 font-mono border border-neutral-300 rounded focus:outline-none focus:border-[#1a7a3a]"
+                  onChange={(e) =>
+                    onChange({
+                      ...party,
+                      phone: e.target.value.replace(/\D/g, '').slice(0, 11),
+                    })
+                  }
+                  placeholder="03001234567"
+                  className="w-full px-3 py-2 font-sans tabular-nums border border-neutral-300 rounded focus:outline-none focus:border-[#1a7a3a]"
                 />
               </div>
 
@@ -999,14 +1006,17 @@ export function VendorHighValueView({
               <span>Pages:</span>
               <input
                 type="number"
+                inputMode="numeric"
                 min={1}
                 max={20}
-                value={stampPageCount}
+                value={stampPageCount === 0 ? '' : stampPageCount}
+                onFocus={(e) => e.currentTarget.select()}
                 onChange={(e) => {
-                  const val = Math.max(1, Math.min(20, Math.floor(Number(e.target.value) || 1)));
+                  const cleaned = e.target.value.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+                  const val = Math.max(1, Math.min(20, Number(cleaned) || 1));
                   setStampPageCount(val);
                 }}
-                className="w-12 text-center font-mono font-bold text-neutral-900 bg-white border border-neutral-300 rounded px-1 py-0.5 focus:outline-none focus:border-[#1a7a3a]"
+                className="w-12 text-center font-sans tabular-nums font-bold text-neutral-900 bg-white border border-neutral-300 rounded px-1 py-0.5 focus:outline-none focus:border-[#1a7a3a]"
               />
             </label>
             <button
@@ -1787,11 +1797,18 @@ export function VendorHighValueView({
                       className="px-3 py-2 font-mono bg-white border border-neutral-300 rounded"
                     />
                     <input
-                      type="text"
+                      type="tel"
+                      inputMode="numeric"
+                      maxLength={11}
                       value={agent.phone}
-                      onChange={(e) => setAgent({ ...agent, phone: e.target.value })}
-                      placeholder="Agent Phone Number *"
-                      className="px-3 py-2 font-mono bg-white border border-neutral-300 rounded"
+                      onChange={(e) =>
+                        setAgent({
+                          ...agent,
+                          phone: e.target.value.replace(/\D/g, '').slice(0, 11),
+                        })
+                      }
+                      placeholder="03001234567 *"
+                      className="px-3 py-2 font-sans tabular-nums bg-white border border-neutral-300 rounded"
                     />
                   </div>
                 </div>

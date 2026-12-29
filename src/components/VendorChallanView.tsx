@@ -927,13 +927,18 @@ export function VendorChallanView({
                                 Amount (PKR)
                               </label>
                               <input
-                                type="number"
-                                min={1}
-                                step="any"
+                                type="text"
+                                inputMode="decimal"
                                 value={detectedAmountInput}
-                                onChange={(e) => setDetectedAmountInput(e.target.value)}
+                                onFocus={(e) => e.currentTarget.select()}
+                                onChange={(e) => {
+                                  const cleaned = e.target.value
+                                    .replace(/[^\d.]/g, '')
+                                    .replace(/^0+(?=\d)/, '');
+                                  setDetectedAmountInput(cleaned);
+                                }}
                                 placeholder={String(activeChallan.totalAmount)}
-                                className="w-full px-2.5 py-1.5 text-xs font-mono bg-white border border-neutral-300 rounded focus:outline-none focus:border-[#1a7a3a]"
+                                className="w-full px-2.5 py-1.5 text-xs font-sans tabular-nums bg-white border border-neutral-300 rounded focus:outline-none focus:border-[#1a7a3a]"
                               />
                             </div>
                             <div>
@@ -1064,29 +1069,21 @@ export function VendorChallanView({
 
           {mode === 'create' && (
             <div className="max-w-3xl mx-auto space-y-5">
-              {/* Pre-Generation Quantity Builder — ZERO Payment Destination Details Shown Before Generation */}
-              <div className="bg-white border-2 border-[#1a7a3a]/25 rounded-md overflow-hidden shadow-xs">
-                <div className="bg-gradient-to-r from-[#145c2c] via-[#1a7a3a] to-[#1f8a42] text-white px-5 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-emerald-100">
-                      E-Stamp Requisition · Form 32-A
-                    </p>
-                    <h2 className="text-base sm:text-lg font-extrabold tracking-tight mt-0.5">
-                      Select Stamp Quantity (Rs 100, 200 &amp; 300)
-                    </h2>
-                  </div>
+              <div className="portal-form-section">
+                <div className="portal-form-header flex flex-wrap items-center justify-between gap-2">
+                  <span>Challan Form No. 32-A — Select Stamp Quantity (Rs 100, 200 &amp; 300)</span>
                 </div>
 
                 <div className="p-5 sm:p-6">
-                  <p className="text-xs text-neutral-600 mb-3">
+                  <p className="text-[12.5px] font-normal text-[#4b5650] mb-3 leading-relaxed">
                     Enter how many stamps you need for Rs 100, Rs 200, or Rs 300 to calculate your
                     total and generate Challan Form 32-A. Payment QR code is displayed only on the
                     generated Challan slip.
                   </p>
 
-                  <div className="mb-5 px-3.5 py-2.5 bg-[#f7faf7] border border-[#cde3cd] rounded flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs">
-                    <span className="font-bold text-neutral-800">Current Balance in Private ID:</span>
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums">
+                  <div className="mb-5 px-3.5 py-2.5 bg-[#f7faf7] border border-[#d2dfd5] rounded-[3px] flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs">
+                    <span className="font-bold text-[#1c221e]">Current Balance in Private ID:</span>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-sans tabular-nums">
                       <span>
                         Rs 100:{' '}
                         <strong className={vendor.stock100 > 0 ? 'text-[#1a7a3a]' : 'text-red-700'}>
@@ -1169,25 +1166,25 @@ export function VendorChallanView({
                                   −
                                 </button>
                                 <input
-                                  type="number"
+                                  type="text"
                                   inputMode="numeric"
-                                  min={0}
-                                  max={5000}
-                                  step={1}
                                   aria-label={`${item.label} quantity`}
-                                  value={item.qty}
+                                  value={String(item.qty)}
+                                  onFocus={(e) => e.currentTarget.select()}
                                   onChange={(e) => {
-                                    const raw = e.target.value;
+                                    const raw = e.target.value
+                                      .replace(/\D/g, '')
+                                      .replace(/^0+(?=\d)/, '');
                                     if (raw === '') {
                                       item.setQty(0);
                                       return;
                                     }
-                                    const parsed = Math.floor(Number(raw));
+                                    const parsed = Number(raw);
                                     if (Number.isFinite(parsed)) {
-                                      item.setQty(Math.max(0, Math.min(5000, parsed)));
+                                      item.setQty(Math.max(0, Math.min(5000, Math.floor(parsed))));
                                     }
                                   }}
-                                  className="w-20 h-9 text-center font-mono text-sm font-extrabold text-neutral-900 focus:outline-none tabular-nums"
+                                  className="w-20 h-9 text-center font-sans text-sm font-bold text-[#141b17] focus:outline-none tabular-nums"
                                 />
                                 <button
                                   type="button"

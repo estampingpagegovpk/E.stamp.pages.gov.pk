@@ -1429,11 +1429,15 @@ export function AuthView({
                   </label>
                   <input
                     type="tel"
+                    inputMode="numeric"
+                    maxLength={11}
                     required
                     value={regPhone}
-                    onChange={(e) => setRegPhone(e.target.value)}
-                    placeholder="03**-*******"
-                    className="w-full px-3 py-2 text-sm font-mono bg-white border border-neutral-300 rounded focus:outline-none focus:border-[#1a7a3a]"
+                    onChange={(e) =>
+                      setRegPhone(e.target.value.replace(/\D/g, '').slice(0, 11))
+                    }
+                    placeholder="03001234567"
+                    className="w-full px-3 py-2 text-sm font-sans tabular-nums bg-white border border-neutral-300 rounded focus:outline-none focus:border-[#1a7a3a]"
                   />
                 </div>
 

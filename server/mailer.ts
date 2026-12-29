@@ -305,24 +305,34 @@ function wrapEmailHtml(
   return `<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
-<body style="margin:0;padding:24px;background:#f5f0e6;font-family:Arial,Helvetica,sans-serif;color:#222;">
-  <div style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #d8d8d8;border-radius:6px;overflow:hidden;">
-    <div style="background:#1a7a3a;color:#ffffff;padding:18px 24px;">
-      <div style="font-size:22px;font-weight:800;letter-spacing:-0.3px;">${escHtml(cfg.portalName)}</div>
-      <div style="font-size:11px;opacity:0.9;text-transform:uppercase;margin-top:3px;">Private Vendor ID Portal — Automated Notification</div>
-    </div>
-    <div style="padding:22px 24px;">
-      <div style="display:inline-block;padding:4px 10px;border-radius:4px;background:${escHtml(badgeColor)};color:#ffffff;font-size:11px;font-weight:700;text-transform:uppercase;margin-bottom:10px;">
-        ${escHtml(badgeText)}
-      </div>
-      <h2 style="margin:4px 0 14px;font-size:18px;color:#111;">${escHtml(heading)}</h2>
-      ${bodyHtml}
-    </div>
-    <div style="background:#f3f3f3;border-top:1px solid #e2e2e2;padding:14px 24px;font-size:11px;color:#666;line-height:1.5;">
-      <div><strong>Helpline:</strong> ${escHtml(cfg.helpline)}</div>
-      <div><strong>Support Email:</strong> ${escHtml(cfg.contactEmail)}</div>
-    </div>
-  </div>
+<body style="margin:0;padding:24px 12px;background:#f4f3ef;font-family:Arial,Helvetica,sans-serif;color:#1c221e;">
+  <table role="presentation" style="width:100%;max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #cfd4d0;border-collapse:collapse;">
+    <tr>
+      <td style="background:#166534;height:5px;padding:0;font-size:0;line-height:0;">&nbsp;</td>
+    </tr>
+    <tr>
+      <td style="padding:18px 26px;border-bottom:1px solid #d9ddda;background:#ffffff;">
+        <div style="font-family:Georgia,'Times New Roman',serif;font-size:21px;font-weight:700;color:#14532d;line-height:1.2;">${escHtml(cfg.portalName)}</div>
+        <div style="font-size:11px;color:#525e57;margin-top:4px;">Official Stamp Vendor Portal — Automated Notice</div>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding:24px 26px;">
+        <div style="font-size:10.5px;font-weight:700;letter-spacing:0.6px;text-transform:uppercase;color:${escHtml(badgeColor)};margin-bottom:6px;">
+          ${escHtml(badgeText)}
+        </div>
+        <h2 style="margin:0 0 14px;font-family:Georgia,'Times New Roman',serif;font-size:18px;font-weight:700;color:#141b17;line-height:1.35;">${escHtml(heading)}</h2>
+        ${bodyHtml}
+      </td>
+    </tr>
+    <tr>
+      <td style="background:#f7f7f6;border-top:1px solid #dfe2df;padding:14px 26px;font-size:11px;color:#525e57;line-height:1.6;">
+        <div><strong style="color:#222;">Helpline:</strong> ${escHtml(cfg.helpline)}</div>
+        <div><strong style="color:#222;">Support Email:</strong> ${escHtml(cfg.contactEmail)}</div>
+        <div style="margin-top:6px;color:#737b76;font-size:10.5px;">This is a system-generated email from ${escHtml(cfg.portalName)}. Please do not reply directly to this message.</div>
+      </td>
+    </tr>
+  </table>
 </body>
 </html>`;
 }
@@ -332,12 +342,12 @@ function buildRowsTable(rows: Array<[string, string]>): string {
     .map(
       ([k, v]) =>
         `<tr>
-          <td style="padding:7px 10px;border-bottom:1px solid #eee;font-weight:700;color:#555;width:165px;font-size:12px;">${escHtml(k)}</td>
-          <td style="padding:7px 10px;border-bottom:1px solid #eee;color:#111;font-size:12px;">${escHtml(v)}</td>
+          <td style="padding:8px 12px;border-bottom:1px solid #e5e8e5;border-right:1px solid #e5e8e5;background:#f7f7f6;font-weight:700;color:#3d4741;width:165px;font-size:12px;">${escHtml(k)}</td>
+          <td style="padding:8px 12px;border-bottom:1px solid #e5e8e5;color:#141b17;font-size:12px;">${escHtml(v)}</td>
         </tr>`,
     )
     .join('');
-  return `<table style="width:100%;border-collapse:collapse;border:1px solid #e5e5e5;margin:14px 0;">${trs}</table>`;
+  return `<table style="width:100%;border-collapse:collapse;border:1px solid #cfd4d0;margin:16px 0;">${trs}</table>`;
 }
 
 export interface SendMailResult {
@@ -782,8 +792,10 @@ export async function createAndSendStampOtp(
     'One-Time Code',
     '#1a7a3a',
     `<p style="font-size:13px;line-height:1.6;">Use this 6-digit one-time verification code to confirm issuance of the e-Stamp listed below:</p>
-     <div style="margin:16px 0;padding:14px;background:#eef7f0;border:2px dashed #1a7a3a;border-radius:6px;text-align:center;">
-       <span style="font-family:monospace;font-size:32px;font-weight:900;letter-spacing:8px;color:#14612e;">${escHtml(code)}</span>
+     <div style="margin:18px 0;padding:16px 20px;background:#f8faf8;border:1px solid #166534;border-top:3px solid #166534;text-align:center;">
+       <div style="font-size:10px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:#4b5650;margin-bottom:6px;">One-Time Verification Code</div>
+       <span style="font-family:'Courier New',Courier,monospace;font-size:30px;font-weight:700;letter-spacing:10px;color:#14532d;">${escHtml(code)}</span>
+       <div style="font-size:11px;color:#66706a;margin-top:6px;">Valid for 10 minutes · Do not share</div>
      </div>
      ${table}
      <p style="font-size:11px;color:#777;">Do not share this code with anyone unless you are confirming this e-Stamp issuance. If you did not request this stamp, simply ignore this email.</p>`,
@@ -874,8 +886,10 @@ export async function createAndSendProfileOtp(
     'Security OTP',
     '#1a7a3a',
     `<p style="font-size:13px;line-height:1.6;">Use this 6-digit verification code on the portal to confirm changes to your profile or password:</p>
-     <div style="margin:16px 0;padding:14px;background:#eef7f0;border:2px dashed #1a7a3a;border-radius:6px;text-align:center;">
-       <span style="font-family:monospace;font-size:32px;font-weight:900;letter-spacing:8px;color:#14612e;">${escHtml(code)}</span>
+     <div style="margin:18px 0;padding:16px 20px;background:#f8faf8;border:1px solid #166534;border-top:3px solid #166534;text-align:center;">
+       <div style="font-size:10px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:#4b5650;margin-bottom:6px;">One-Time Security Code</div>
+       <span style="font-family:'Courier New',Courier,monospace;font-size:30px;font-weight:700;letter-spacing:10px;color:#14532d;">${escHtml(code)}</span>
+       <div style="font-size:11px;color:#66706a;margin-top:6px;">Valid for 10 minutes · Do not share</div>
      </div>
      ${table}
      <p style="font-size:11px;color:#777;">If you did not request a profile or password update, ignore this email and secure your account.</p>`,
@@ -961,8 +975,10 @@ export async function createAndSendPasswordResetOtp(
     'Password Reset OTP',
     '#b45309',
     `<p style="font-size:13px;line-height:1.6;">Use this 6-digit verification code on the portal to reset your forgotten Private Vendor ID password:</p>
-     <div style="margin:16px 0;padding:14px;background:#eef7f0;border:2px dashed #1a7a3a;border-radius:6px;text-align:center;">
-       <span style="font-family:monospace;font-size:32px;font-weight:900;letter-spacing:8px;color:#14612e;">${escHtml(code)}</span>
+     <div style="margin:18px 0;padding:16px 20px;background:#fdfaf5;border:1px solid #b45309;border-top:3px solid #b45309;text-align:center;">
+       <div style="font-size:10px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:#6b5b47;margin-bottom:6px;">Password Reset Code</div>
+       <span style="font-family:'Courier New',Courier,monospace;font-size:30px;font-weight:700;letter-spacing:10px;color:#92400e;">${escHtml(code)}</span>
+       <div style="font-size:11px;color:#786854;margin-top:6px;">Valid for 10 minutes · Do not share</div>
      </div>
      ${table}
      <p style="font-size:11px;color:#777;">Do not share this code with anyone. If you did not request a password reset, you can ignore this email.</p>`,
@@ -1046,8 +1062,10 @@ export async function createAndSendRegistrationOtp(
     'Registration OTP',
     '#1a7a3a',
     `<p style="font-size:13px;line-height:1.6;">Enter this 6-digit verification code on the portal to verify your Gmail address and confirm your new Private Vendor ID application:</p>
-     <div style="margin:16px 0;padding:14px;background:#eef7f0;border:2px dashed #1a7a3a;border-radius:6px;text-align:center;">
-       <span style="font-family:monospace;font-size:32px;font-weight:900;letter-spacing:8px;color:#14612e;">${escHtml(code)}</span>
+     <div style="margin:18px 0;padding:16px 20px;background:#f8faf8;border:1px solid #166534;border-top:3px solid #166534;text-align:center;">
+       <div style="font-size:10px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:#4b5650;margin-bottom:6px;">Registration Verification Code</div>
+       <span style="font-family:'Courier New',Courier,monospace;font-size:30px;font-weight:700;letter-spacing:10px;color:#14532d;">${escHtml(code)}</span>
+       <div style="font-size:11px;color:#66706a;margin-top:6px;">Valid for 10 minutes · Do not share</div>
      </div>
      ${table}
      <p style="font-size:11px;color:#777;">Do not share this code with anyone. If you did not apply for a Vendor ID, you can ignore this email.</p>`,

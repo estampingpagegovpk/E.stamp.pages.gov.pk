@@ -632,29 +632,79 @@ export function IssueStampView({
 
   return (
     <div className="space-y-4">
-      <h1 className="text-center text-[22px] font-bold text-[#222]">Generate E-Stamp</h1>
+      <h1 className="font-display text-center text-[21px] sm:text-[23px] font-bold text-[#1a1f1c]">
+        Challan &amp; E-Stamp Issuance
+      </h1>
 
-      {/* Main Issuance Card with Progress Bar */}
-      <div className="bg-white border border-[#ddd] rounded p-5 sm:p-6 space-y-5">
-        {/* Progress Indicator */}
-        <div>
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-[#222] mb-2">
-            <span>
-              {step === 1 && 'Step 1 of 3 — Details, Select Serials & Add Stamps (Up to 4)'}
-              {step === 2 && `Step 2 of 3 — Verify & Copy ${queuedItems.length} Stamp Serial(s)`}
-              {step === 3 &&
-                `Step 3 of 3 — Paste Serials, 1 Email OTP & Issue All (${queuedItems.length})`}
-            </span>
-            <span className="font-mono text-neutral-600">
-              Private Vendor ID: <strong className="text-neutral-900">{vendor.vendorCode}</strong>
-            </span>
+      {/* Authentic Government Form Stepper Ribbon */}
+      <div className="space-y-2 pt-1 pb-1">
+        <div className="grid grid-cols-3 gap-2 text-center">
+          {[
+            { num: 1, label: 'Basic Details' },
+            { num: 2, label: 'Verify Serials' },
+            { num: 3, label: 'OTP & Issue' },
+          ].map((item) => {
+            const active = step === item.num;
+            const done = step > item.num;
+            return (
+              <div key={item.num} className="flex flex-col items-center">
+                <span
+                  className={`font-sans text-[11px] sm:text-[12px] px-2.5 py-1 rounded-[3px] border mb-1.5 ${
+                    active
+                      ? 'bg-white border-[#cfd6d1] font-bold text-[#141b17] shadow-[0_1px_2px_rgba(0,0,0,0.04)]'
+                      : done
+                      ? 'bg-[#f4f8f5] border-[#d3e2d7] font-normal text-[#15803d]'
+                      : 'bg-transparent border-transparent font-normal text-[#6b756f]'
+                  }`}
+                >
+                  {item.label}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="relative flex items-center h-3 bg-[#d9e7dc] rounded-[2px]">
+          <div
+            className="absolute left-0 top-0 bottom-0 bg-[#15803d]/35 transition-all duration-300"
+            style={{ width: step === 1 ? '16.6%' : step === 2 ? '50%' : '100%' }}
+          />
+          <div className="relative z-10 w-full grid grid-cols-3">
+            {[1, 2, 3].map((num) => {
+              const active = step === num;
+              const done = step > num;
+              return (
+                <div key={num} className="flex justify-center">
+                  <span
+                    className={`w-5 h-5 rounded-full border-2 flex items-center justify-center text-[10px] font-bold ${
+                      done
+                        ? 'bg-[#15803d] border-[#15803d] text-white'
+                        : active
+                        ? 'bg-white border-[#15803d] text-[#15803d]'
+                        : 'bg-white border-[#b7c7bc] text-[#7a877e]'
+                    }`}
+                  >
+                    {done ? '✓' : ''}
+                  </span>
+                </div>
+              );
+            })}
           </div>
-          <div className="w-full h-4 bg-[#e5ece5] rounded-full overflow-hidden border border-[#d0dcd0]">
-            <div
-              className="h-full bg-[#1a7a3a] transition-all duration-300"
-              style={{ width: step === 1 ? '33.3%' : step === 2 ? '66.6%' : '100%' }}
-            />
-          </div>
+        </div>
+      </div>
+
+      {/* Main Issuance Card */}
+      <div className="portal-form-section p-5 sm:p-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#e5e8e5] text-xs">
+          <span className="font-sans font-normal text-[#4b5650]">
+            {step === 1 && 'Step 1 of 3 — Enter details, select serials & add stamps (up to 4).'}
+            {step === 2 && `Step 2 of 3 — Verify & copy ${queuedItems.length} stamp serial(s).`}
+            {step === 3 &&
+              `Step 3 of 3 — Paste serials, enter Email OTP & issue all (${queuedItems.length}).`}
+          </span>
+          <span className="font-sans font-normal text-[#5b655f]">
+            Private Vendor ID: <strong className="font-bold text-[#141b17]">{vendor.vendorCode}</strong>
+          </span>
         </div>
 
         {step === 1 && (
@@ -719,11 +769,15 @@ export function IssueStampView({
                     </label>
                     <input
                       type="tel"
+                      inputMode="numeric"
+                      maxLength={11}
                       required
                       value={agentPhone}
-                      onChange={(e) => setAgentPhone(e.target.value)}
-                      placeholder="03**-*******"
-                      className="w-full px-3 py-2 text-sm font-mono bg-white border border-[#ccc] rounded focus:outline-none focus:border-[#1a7a3a]"
+                      onChange={(e) =>
+                        setAgentPhone(e.target.value.replace(/\D/g, '').slice(0, 11))
+                      }
+                      placeholder="03001234567"
+                      className="w-full px-3 py-2 text-sm font-sans tabular-nums bg-white border border-[#ccc] rounded focus:outline-none focus:border-[#1a7a3a]"
                     />
                   </div>
                 </div>
@@ -823,11 +877,15 @@ export function IssueStampView({
                   </label>
                   <input
                     type="tel"
+                    inputMode="numeric"
+                    maxLength={11}
                     required
                     value={applicantContact}
-                    onChange={(e) => setApplicantContact(e.target.value)}
-                    placeholder="03**-*******"
-                    className="w-full px-3 py-2 text-sm font-mono border border-[#ccc] rounded focus:outline-none focus:border-[#1a7a3a]"
+                    onChange={(e) =>
+                      setApplicantContact(e.target.value.replace(/\D/g, '').slice(0, 11))
+                    }
+                    placeholder="03001234567"
+                    className="w-full px-3 py-2 text-sm font-sans tabular-nums border border-[#ccc] rounded focus:outline-none focus:border-[#1a7a3a]"
                   />
                 </div>
 

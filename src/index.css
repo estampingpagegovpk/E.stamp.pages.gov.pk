@@ -1,9 +1,9 @@
 @import "tailwindcss";
 
 @theme {
-  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
-  --font-sans: "Public Sans", "Noto Naskh Arabic", system-ui, -apple-system, sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-display: "Merriweather", Georgia, "Times New Roman", serif;
+  --font-sans: "Roboto", "Noto Naskh Arabic", Arial, sans-serif;
+  --font-mono: "Courier New", ui-monospace, SFMono-Regular, monospace;
   --font-urdu: "Noto Nastaliq Urdu", "Noto Naskh Arabic", serif;
   --color-portal-green: #1a7a3a;
   --color-portal-green-dark: #145e2d;
@@ -21,14 +21,17 @@
 
   body {
     font-family: var(--font-sans);
-    background-color: #f5f7f6;
-    color: #1f2924;
+    font-weight: 400;
+    font-variant-numeric: lining-nums tabular-nums;
+    background-color: #f6f5f2;
+    color: #1c221e;
     line-height: 1.5;
   }
 
   h1, h2, h3, h4 {
     font-family: var(--font-display);
-    letter-spacing: -0.015em;
+    font-weight: 700;
+    letter-spacing: -0.01em;
     text-wrap: balance;
   }
 
@@ -47,7 +50,7 @@
   input:focus-visible,
   select:focus-visible,
   textarea:focus-visible {
-    outline: 2px solid #1a7a3a;
+    outline: 2px solid #009c3d;
     outline-offset: 2px;
   }
 }
@@ -69,8 +72,61 @@
 
 .portal-card {
   background-color: #ffffff;
-  border: 1px solid #dce2de;
-  border-radius: 6px;
+  border: 1px solid #d9ddda;
+  border-radius: 4px;
+}
+
+.portal-official-card {
+  background-color: #ffffff;
+  border: 1px solid #e3e5e2;
+  border-radius: 14px;
+  box-shadow: 0 3px 12px rgba(20, 28, 22, 0.06);
+  overflow: hidden;
+  position: relative;
+}
+
+.portal-official-card::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 5px;
+  background-color: #00a843;
+}
+
+.portal-official-card:hover {
+  border-color: #cbd5ce;
+  box-shadow: 0 6px 18px rgba(20, 28, 22, 0.09);
+}
+
+.portal-form-section {
+  background-color: #ffffff;
+  border: 1px solid #dee1de;
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.portal-form-header {
+  background-color: #efefef;
+  border-bottom: 1px solid #dfe2df;
+  padding: 10px 16px;
+  color: #1f2421;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 13.5px;
+}
+
+.portal-btn-bronze {
+  background-color: #9a6324;
+  color: #ffffff;
+  border-radius: 4px;
+  font-family: var(--font-sans);
+  font-weight: 700;
+}
+
+.portal-btn-bronze:hover {
+  background-color: #7d4e1a;
 }
 
 .portal-service-tile {

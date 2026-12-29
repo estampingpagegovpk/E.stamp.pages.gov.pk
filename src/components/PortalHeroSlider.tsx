@@ -1,5 +1,4 @@
-import React, { useEffect, useState } from 'react';
-import { ChevronRight } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { PortalMedallion, type MedallionVariant } from './PortalMedallions';
 
 export interface HeroSlide {
@@ -27,7 +26,10 @@ export function PortalHeroSlider({ portalName, slides }: PortalHeroSliderProps) 
 
   useEffect(() => {
     if (paused || slides.length <= 1) return;
-    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    if (
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    ) {
       return;
     }
     const timer = window.setInterval(() => {
@@ -40,46 +42,52 @@ export function PortalHeroSlider({ portalName, slides }: PortalHeroSliderProps) 
 
   return (
     <div
-      className="no-print mb-6"
+      className="no-print mb-5"
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
     >
       <div
-        className="relative overflow-hidden rounded-xl border border-[#145e2d]/30 text-white shadow-[0_6px_20px_rgba(20,94,45,0.14)]"
+        className="relative overflow-hidden rounded-[6px] text-white shadow-[0_3px_12px_rgba(0,0,0,0.12)]"
         style={{ backgroundColor: active.accentBg }}
       >
-        {/* Subtle geometric emerald facets */}
+        {/* Soft natural depth wave along bottom edge */}
         <svg
           viewBox="0 0 960 220"
-          preserveAspectRatio="xMidYMid slice"
+          preserveAspectRatio="none"
           className="absolute inset-0 w-full h-full pointer-events-none"
           aria-hidden="true"
         >
-          <polygon points="0,0 320,0 140,220 0,220" fill="#ffffff" opacity="0.06" />
-          <polygon points="240,0 560,0 380,220 120,220" fill="#000000" opacity="0.06" />
-          <polygon points="520,0 960,0 780,220 420,220" fill="#ffffff" opacity="0.05" />
-          <polygon points="740,0 960,0 960,220 620,220" fill="#000000" opacity="0.09" />
+          <path
+            d="M0,165 C180,120 340,195 540,155 C720,118 850,155 960,132 L960,220 L0,220 Z"
+            fill="#000000"
+            opacity="0.16"
+          />
+          <path
+            d="M0,192 C220,156 440,210 690,175 C820,156 900,172 960,164 L960,220 L0,220 Z"
+            fill="#000000"
+            opacity="0.14"
+          />
+          <polygon points="580,0 960,0 960,220 480,220" fill="#ffffff" opacity="0.06" />
         </svg>
 
-        <div className="relative z-10 flex flex-col sm:flex-row items-center justify-between gap-4 px-5 sm:px-8 py-5 sm:py-6 min-h-[168px]">
-          <div className="space-y-1.5 text-center sm:text-left max-w-lg">
-            <div className="text-[11px] font-semibold uppercase tracking-[0.09em] text-white/80">
+        <div className="relative z-10 flex items-center justify-between gap-4 px-5 sm:px-8 pt-6 pb-9 sm:py-7 min-h-[178px]">
+          <div className="space-y-1.5 text-left max-w-md">
+            <div className="font-sans text-[11.5px] font-normal text-white/85">
               {portalName} · {active.eyebrow}
             </div>
-            <h2 className="font-display text-[22px] sm:text-[26px] font-bold leading-tight tracking-[-0.02em] text-white">
+            <h2 className="font-display text-[21px] sm:text-[26px] font-bold leading-snug text-white">
               {active.title}
             </h2>
-            <p className="text-[12.5px] sm:text-[13px] text-white/85 leading-relaxed">
+            <p className="font-sans text-[12.5px] sm:text-[13.5px] font-normal text-white/90 leading-relaxed">
               {active.subtitle}
             </p>
             <div className="pt-2">
               <button
                 type="button"
                 onClick={active.onAction}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-white text-[#14532d] text-xs font-bold hover:bg-[#ecfdf5] shadow-xs transition-colors cursor-pointer"
+                className="inline-flex items-center px-4 py-1.5 rounded-[4px] bg-white/95 text-[#1c221e] font-sans text-[12px] font-bold hover:bg-white shadow-xs transition-colors cursor-pointer"
               >
                 {active.ctaLabel}
-                <ChevronRight className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
@@ -87,36 +95,41 @@ export function PortalHeroSlider({ portalName, slides }: PortalHeroSliderProps) 
           <button
             type="button"
             onClick={active.onAction}
-            className="group relative shrink-0 rounded-2xl bg-white/12 backdrop-blur-[2px] border border-white/25 p-3.5 sm:p-4 hover:bg-white/18 transition-colors cursor-pointer"
+            className="group relative shrink-0 rounded-full bg-white p-1.5 shadow-[0_6px_18px_rgba(0,0,0,0.22)] hover:scale-[1.03] transition-transform cursor-pointer hidden min-[400px]:flex"
             aria-label={active.ctaLabel}
           >
-            <PortalMedallion variant={active.medallion} size="lg" showCursor={false} />
+            <PortalMedallion variant={active.medallion} size="md" showCursor={false} />
           </button>
         </div>
-      </div>
 
-      {slides.length > 1 && (
-        <div className="flex items-center justify-center gap-2 mt-3" role="tablist" aria-label="Featured services">
-          {slides.map((slide, idx) => {
-            const isActive = idx === safeIndex;
-            return (
-              <button
-                key={slide.id}
-                type="button"
-                role="tab"
-                aria-selected={isActive}
-                aria-label={slide.title}
-                onClick={() => setIndex(idx)}
-                className={`h-2.5 rounded-full transition-[width,background-color] duration-200 cursor-pointer ${
-                  isActive
-                    ? 'w-6 bg-[#15803d]'
-                    : 'w-2.5 bg-[#94d3ab] hover:bg-[#4ade80]'
-                }`}
-              />
-            );
-          })}
-        </div>
-      )}
+        {/* Authentic bottom-left horizontal dash indicators */}
+        {slides.length > 1 && (
+          <div
+            className="relative z-10 flex items-center gap-2 px-5 sm:px-8 pb-4 -mt-5"
+            role="tablist"
+            aria-label="Featured services"
+          >
+            {slides.map((slide, idx) => {
+              const isActive = idx === safeIndex;
+              return (
+                <button
+                  key={slide.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  aria-label={slide.title}
+                  onClick={() => setIndex(idx)}
+                  className={`h-[4px] rounded-full transition-all duration-200 cursor-pointer ${
+                    isActive
+                      ? 'w-7 bg-white'
+                      : 'w-5 bg-white/45 hover:bg-white/75'
+                  }`}
+                />
+              );
+            })}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
