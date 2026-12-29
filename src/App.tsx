@@ -94,6 +94,20 @@ function getSetupFlagFromUrl(): boolean {
   return params.get('setup') === '1';
 }
 
+const ADMIN_DEEP_LINK_PAGES: ReadonlySet<PageId> = new Set([
+  'admin-challans',
+  'admin-hv-challans',
+  'admin-vendors',
+  'admin-stamps',
+  'admin-email',
+]);
+
+function getAdminDeepLinkFromUrl(): PageId | null {
+  if (typeof window === 'undefined') return null;
+  const raw = (new URLSearchParams(window.location.search).get('page') || '').trim() as PageId;
+  return ADMIN_DEEP_LINK_PAGES.has(raw) ? raw : null;
+}
+
 interface PortalTileProps {
   colorClass: string;
   icon: React.ReactNode;
@@ -165,6 +179,7 @@ function PortalApp() {
   const pageRef = useRef<PageId>(page);
   const publicVerifyRef = useRef(showPublicVerify);
   const formDirtyRef = useRef(formDirty);
+  const pendingAdminPageRef = useRef<PageId | null>(getAdminDeepLinkFromUrl());
   useEffect(() => {
     pageRef.current = page;
   }, [page]);
@@ -222,6 +237,18 @@ function PortalApp() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (role !== 'admin') return;
+    const target = pendingAdminPageRef.current;
+    if (!target) return;
+    pendingAdminPageRef.current = null;
+    setShowPublicVerify(false);
+    setPage(target);
+    if (typeof window !== 'undefined') {
+      window.history.replaceState({ portalPage: target, showPublicVerify: false }, '', '/');
+    }
+  }, [role]);
 
   useEffect(() => {
     setOnUnauthorized(() => {
@@ -362,7 +389,10 @@ function PortalApp() {
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    window.history.replaceState({ portalPage: 'home', showPublicVerify: false }, '');
+    const initialDeepLink = pendingAdminPageRef.current;
+    if (!initialDeepLink) {
+      window.history.replaceState({ portalPage: 'home', showPublicVerify: false }, '');
+    }
 
     const onPopState = (event: PopStateEvent) => {
       const state = event.state as { portalPage?: PageId; showPublicVerify?: boolean } | null;

@@ -12,6 +12,8 @@ import {
   verifySlipRecipient,
   type ExpectedRecipientHints,
 } from './slipReader.ts';
+import { sendAdminPushNotification } from './push.ts';
+import { sendTelegramAdminAlert } from './telegram.ts';
 
 interface SessionPayload {
   uid: string;
@@ -894,6 +896,22 @@ export function registerHighValueRoutes(app: Express, deps: HighValueRouteDeps):
       );
       const cfg = await getPortalConfig();
       const [withQr] = await attachHvQrs([created!], cfg);
+      void sendAdminPushNotification(db, {
+        title: 'New High-Value Challan Created',
+        body: `${String(vendorRow.name)} created Challan ${id} for Rs ${denomination.toLocaleString()}/- (${partyMode === 'single-party' ? 'Single-Party' : 'Two-Party'}).`,
+        url: '/?page=admin-hv-challans',
+        tag: `hv-new-${id}`,
+      });
+      void sendTelegramAdminAlert(db, {
+        title: '🏛 New High-Value Challan Created',
+        lines: [
+          `Challan: ${id}`,
+          `PSID: ${String(withQr.psid || '')}`,
+          `Vendor: ${String(vendorRow.name)}`,
+          `Amount: Rs ${denomination.toLocaleString()}/-`,
+          `Mode: ${partyMode === 'single-party' ? 'Single-Party' : 'Two-Party'}`,
+        ],
+      });
       res.status(201).json({ challan: withQr });
     }),
   );
@@ -1017,6 +1035,25 @@ export function registerHighValueRoutes(app: Express, deps: HighValueRouteDeps):
         [id],
       );
       const [withQr] = await attachHvQrs([updated!], cfg);
+      void sendAdminPushNotification(db, {
+        title: 'High-Value Payment Submitted',
+        body: `${withQr.vendorName} paid Rs ${withQr.denomination.toLocaleString()}/- (+ Rs 15 fee) · PSID ${withQr.psid}.`,
+        url: '/?page=admin-hv-challans',
+        tag: `hv-paid-${withQr.id}`,
+      });
+      void sendTelegramAdminAlert(db, {
+        title: '💰 High-Value Payment Submitted',
+        lines: [
+          `Challan: ${withQr.id}`,
+          `PSID: ${withQr.psid}`,
+          `Vendor: ${withQr.vendorName}`,
+          `Amount: Rs ${withQr.denomination.toLocaleString()}/- (+ Rs 15 fee)`,
+          `TID: ${withQr.transactionId || 'SLIP-UPLOADED'}`,
+          `Method: ${withQr.paymentMethod || 'N/A'}`,
+        ],
+        slipImage,
+        action: { kind: 'hv_challan', id: String(withQr.id) },
+      });
       res.json({ ok: true, challan: withQr });
     }),
   );

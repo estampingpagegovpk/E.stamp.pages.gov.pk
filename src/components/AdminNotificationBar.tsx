@@ -2,24 +2,30 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Banknote,
+  Bell,
+  BellOff,
   BellRing,
+  Bot,
   ChevronDown,
   ChevronUp,
   FileCheck2,
   MailWarning,
   RefreshCw,
+  Send,
   UserPlus,
   Wallet,
   X,
 } from 'lucide-react';
 import { apiFetch } from '../api';
+import { PWAInstallButton } from './PWAInstallButton';
 
 export type AdminAlertTarget =
   | 'admin-challans'
   | 'admin-hv-challans'
   | 'admin-vendors'
   | 'admin-stamps'
-  | 'admin-email';
+  | 'admin-email'
+  | 'admin-settings';
 
 interface AdminAlertItem {
   id: string;
@@ -49,11 +55,28 @@ interface AdminAlertsResponse {
   alerts: AdminAlertItem[];
 }
 
+interface PushStatusResponse {
+  publicKey: string;
+  subscriptionCount: number;
+}
+
 interface AdminNotificationBarProps {
   onNavigate: (target: AdminAlertTarget) => void;
 }
 
 const DISMISS_KEY = 'estamp_admin_alerts_dismissed_sig';
+
+function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const buffer = new ArrayBuffer(rawData.length);
+  const outputArray = new Uint8Array(buffer);
+  for (let i = 0; i < rawData.length; i += 1) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
 
 function formatRelativeTime(iso: string): string {
   if (!iso) return '';
@@ -95,6 +118,13 @@ export function AdminNotificationBar({ onNavigate }: AdminNotificationBarProps) 
     }
   });
 
+  // Web Push notification state
+  const [pushSupported, setPushSupported] = useState(false);
+  const [pushPermission, setPushPermission] = useState<NotificationPermission>('default');
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushMessage, setPushMessage] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+
   const loadAlerts = useCallback(async (manual = false) => {
     if (manual) setRefreshing(true);
     try {
@@ -107,8 +137,32 @@ export function AdminNotificationBar({ onNavigate }: AdminNotificationBarProps) 
     }
   }, []);
 
+  const syncPushState = useCallback(async () => {
+    const supported =
+      typeof window !== 'undefined' &&
+      'Notification' in window &&
+      'serviceWorker' in navigator &&
+      'PushManager' in window;
+    setPushSupported(supported);
+    if (!supported) return;
+
+    setPushPermission(Notification.permission);
+    try {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (!reg) {
+        setPushSubscribed(false);
+        return;
+      }
+      const existing = await reg.pushManager.getSubscription();
+      setPushSubscribed(Boolean(existing));
+    } catch {
+      setPushSubscribed(false);
+    }
+  }, []);
+
   useEffect(() => {
     void loadAlerts(false);
+    void syncPushState();
     const interval = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         void loadAlerts(false);
@@ -117,6 +171,7 @@ export function AdminNotificationBar({ onNavigate }: AdminNotificationBarProps) 
     const onVisible = () => {
       if (document.visibilityState === 'visible') {
         void loadAlerts(false);
+        void syncPushState();
       }
     };
     document.addEventListener('visibilitychange', onVisible);
@@ -124,9 +179,212 @@ export function AdminNotificationBar({ onNavigate }: AdminNotificationBarProps) 
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [loadAlerts]);
+  }, [loadAlerts, syncPushState]);
 
-  if (!data || data.alerts.length === 0) return null;
+  useEffect(() => {
+    if (!pushMessage) return;
+    const timer = window.setTimeout(() => setPushMessage(null), 5000);
+    return () => window.clearTimeout(timer);
+  }, [pushMessage]);
+
+  const handleEnablePush = async () => {
+    if (!pushSupported) return;
+    setPushBusy(true);
+    setPushMessage(null);
+    try {
+      const permission = await Notification.requestPermission();
+      setPushPermission(permission);
+      if (permission !== 'granted') {
+        setPushMessage({
+          kind: 'err',
+          text: 'Notifications blocked. Allow Notifications in browser/app settings.',
+        });
+        return;
+      }
+
+      let reg = await navigator.serviceWorker.getRegistration();
+      if (!reg) {
+        reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+      }
+      await navigator.serviceWorker.ready;
+
+      const status = await apiFetch<PushStatusResponse>('/api/admin/push/status');
+      if (!status.publicKey) {
+        throw new Error('Server push key is unavailable.');
+      }
+
+      const existing = await reg.pushManager.getSubscription();
+      const subscription =
+        existing ||
+        (await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(status.publicKey),
+        }));
+
+      await apiFetch('/api/admin/push/subscribe', {
+        method: 'POST',
+        body: JSON.stringify({ subscription: subscription.toJSON() }),
+      });
+
+      setPushSubscribed(true);
+      setPushMessage({
+        kind: 'ok',
+        text: 'Push alerts enabled on this device. Tap Test Push to verify.',
+      });
+    } catch (err) {
+      setPushMessage({
+        kind: 'err',
+        text: err instanceof Error ? err.message : 'Could not enable push alerts.',
+      });
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleTestPush = async () => {
+    setPushBusy(true);
+    setPushMessage(null);
+    try {
+      const res = await apiFetch<{ ok: boolean; sent: number; failed: number }>(
+        '/api/admin/push/test',
+        { method: 'POST', body: JSON.stringify({}) },
+      );
+      if (res.sent > 0) {
+        setPushMessage({
+          kind: 'ok',
+          text: `Test notification sent (${res.sent} device${res.sent > 1 ? 's' : ''}).`,
+        });
+      } else {
+        setPushMessage({
+          kind: 'err',
+          text: 'No active push devices found. Tap Enable Push Alerts first.',
+        });
+        setPushSubscribed(false);
+      }
+    } catch (err) {
+      setPushMessage({
+        kind: 'err',
+        text: err instanceof Error ? err.message : 'Failed to send test alert.',
+      });
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleDisablePush = async () => {
+    setPushBusy(true);
+    setPushMessage(null);
+    try {
+      const reg = await navigator.serviceWorker.getRegistration();
+      const existing = await reg?.pushManager.getSubscription();
+      const endpoint = existing?.endpoint || '';
+      if (existing) {
+        await existing.unsubscribe();
+      }
+      if (endpoint) {
+        await apiFetch('/api/admin/push/unsubscribe', {
+          method: 'POST',
+          body: JSON.stringify({ endpoint }),
+        });
+      }
+      setPushSubscribed(false);
+      setPushMessage({
+        kind: 'ok',
+        text: 'Push alerts turned off on this device.',
+      });
+    } catch (err) {
+      setPushMessage({
+        kind: 'err',
+        text: err instanceof Error ? err.message : 'Could not disable push alerts.',
+      });
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const renderPushControls = () => (
+    <div className="flex flex-wrap items-center gap-1.5">
+      {pushSupported ? (
+        pushSubscribed ? (
+          <>
+            <button
+              type="button"
+              disabled={pushBusy}
+              onClick={() => void handleTestPush()}
+              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold bg-white border border-[#1a7a3a] text-[#1a7a3a] rounded hover:bg-[#eef7f0] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+              title="Send a test push notification to subscribed devices"
+            >
+              <Send className="w-3 h-3" />
+              Test Push
+            </button>
+            <button
+              type="button"
+              disabled={pushBusy}
+              onClick={() => void handleDisablePush()}
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-white border border-neutral-300 text-neutral-600 rounded hover:bg-neutral-50 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+              title="Turn off push alerts on this device"
+            >
+              <BellOff className="w-3 h-3" />
+              Turn Off
+            </button>
+          </>
+        ) : pushPermission === 'denied' ? (
+          <span
+            className="text-[11px] font-medium text-red-700 bg-red-50 border border-red-200 px-2 py-0.5 rounded"
+            title="Chrome: Tap lock/tune icon next to URL -> Permissions -> Notifications -> Allow"
+          >
+            Blocked — Chrome lock icon &gt; Permissions &gt; Notifications &gt; Allow
+          </span>
+        ) : (
+          <button
+            type="button"
+            disabled={pushBusy}
+            onClick={() => void handleEnablePush()}
+            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold bg-[#1a7a3a] text-white rounded hover:bg-[#14612e] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+          >
+            <Bell className="w-3 h-3" />
+            {pushBusy ? 'Enabling...' : 'Enable Push Alerts'}
+          </button>
+        )
+      ) : null}
+      <button
+        type="button"
+        onClick={() => onNavigate('admin-settings')}
+        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold bg-white border border-neutral-300 text-neutral-800 rounded hover:bg-neutral-50 cursor-pointer whitespace-nowrap"
+        title="Open Telegram Bot settings"
+      >
+        <Bot className="w-3 h-3 text-[#1a7a3a]" />
+        Telegram Bot
+      </button>
+      <PWAInstallButton compact />
+    </div>
+  );
+
+  const renderPushFeedback = () => {
+    if (!pushMessage) return null;
+    return (
+      <p
+        className={`text-[11px] font-medium ${
+          pushMessage.kind === 'ok' ? 'text-[#1a7a3a]' : 'text-red-700'
+        }`}
+      >
+        {pushMessage.text}
+      </p>
+    );
+  };
+
+  if (!data || data.alerts.length === 0) {
+    return (
+      <div className="no-print max-w-[1000px] mx-auto mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white border border-neutral-200 rounded-md px-3.5 py-2">
+        <div className="flex items-center gap-2 text-[11px] text-neutral-600">
+          <BellRing className="w-3.5 h-3.5 text-[#1a7a3a] shrink-0" />
+          <span>Admin alerts &amp; app controls</span>
+          {renderPushFeedback()}
+        </div>
+        {renderPushControls()}
+      </div>
+    );
+  }
 
   const { counts, alerts } = data;
   const topAlert = alerts[0];
@@ -134,25 +392,30 @@ export function AdminNotificationBar({ onNavigate }: AdminNotificationBarProps) 
 
   const hasPending = counts.totalPendingAction > 0 || counts.failedEmails24h > 0;
 
-  // Hide only if dismissed AND no new event has arrived since dismissal
+  // Hide alert summary only if dismissed AND no new event has arrived since dismissal
   if (dismissedSig === signature) {
     return (
-      <div className="no-print max-w-[1000px] mx-auto mb-3 flex justify-end">
-        <button
-          type="button"
-          onClick={() => {
-            setDismissedSig('');
-            try {
-              localStorage.removeItem(DISMISS_KEY);
-            } catch {
-              // ignore
-            }
-          }}
-          className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-neutral-600 hover:text-[#1a7a3a] cursor-pointer"
-        >
-          <BellRing className="w-3.5 h-3.5" />
-          Show Notifications{counts.totalPendingAction > 0 ? ` (${counts.totalPendingAction} pending)` : ''}
-        </button>
+      <div className="no-print max-w-[1000px] mx-auto mb-3 space-y-1">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {renderPushControls()}
+          <button
+            type="button"
+            onClick={() => {
+              setDismissedSig('');
+              try {
+                localStorage.removeItem(DISMISS_KEY);
+              } catch {
+                // ignore
+              }
+            }}
+            className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-neutral-600 hover:text-[#1a7a3a] cursor-pointer"
+          >
+            <BellRing className="w-3.5 h-3.5" />
+            Show Notifications
+            {counts.totalPendingAction > 0 ? ` (${counts.totalPendingAction} pending)` : ''}
+          </button>
+        </div>
+        {renderPushFeedback()}
       </div>
     );
   }
@@ -169,16 +432,24 @@ export function AdminNotificationBar({ onNavigate }: AdminNotificationBarProps) 
 
   const summaryParts: string[] = [];
   if (counts.pendingChallans > 0) {
-    summaryParts.push(`${counts.pendingChallans} Challan Payment${counts.pendingChallans > 1 ? 's' : ''}`);
+    summaryParts.push(
+      `${counts.pendingChallans} Challan Payment${counts.pendingChallans > 1 ? 's' : ''}`,
+    );
   }
   if (counts.pendingHvChallans > 0) {
-    summaryParts.push(`${counts.pendingHvChallans} High-Value Payment${counts.pendingHvChallans > 1 ? 's' : ''}`);
+    summaryParts.push(
+      `${counts.pendingHvChallans} High-Value Payment${counts.pendingHvChallans > 1 ? 's' : ''}`,
+    );
   }
   if (counts.pendingVendors > 0) {
-    summaryParts.push(`${counts.pendingVendors} Vendor Application${counts.pendingVendors > 1 ? 's' : ''}`);
+    summaryParts.push(
+      `${counts.pendingVendors} Vendor Application${counts.pendingVendors > 1 ? 's' : ''}`,
+    );
   }
   if (counts.failedEmails24h > 0) {
-    summaryParts.push(`${counts.failedEmails24h} Failed Email${counts.failedEmails24h > 1 ? 's' : ''}`);
+    summaryParts.push(
+      `${counts.failedEmails24h} Failed Email${counts.failedEmails24h > 1 ? 's' : ''}`,
+    );
   }
 
   const barTheme = hasPending
@@ -186,7 +457,9 @@ export function AdminNotificationBar({ onNavigate }: AdminNotificationBarProps) 
     : 'bg-[#f1faf3] border-[#1a7a3a]/40 text-neutral-900';
 
   return (
-    <div className={`no-print max-w-[1000px] mx-auto mb-5 border rounded-md shadow-xs overflow-hidden ${barTheme}`}>
+    <div
+      className={`no-print max-w-[1000px] mx-auto mb-5 border rounded-md shadow-xs overflow-hidden ${barTheme}`}
+    >
       <div className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
         <div className="flex items-start gap-2.5 min-w-0">
           {hasPending ? (
@@ -196,9 +469,7 @@ export function AdminNotificationBar({ onNavigate }: AdminNotificationBarProps) 
           )}
           <div className="min-w-0 space-y-0.5">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-extrabold">
-              <span>
-                {hasPending ? 'Action Needed:' : 'Recent Portal Activity:'}
-              </span>
+              <span>{hasPending ? 'Action Needed:' : 'Recent Portal Activity:'}</span>
               <span className={hasPending ? 'text-amber-900' : 'text-[#1a7a3a]'}>
                 {summaryParts.length > 0
                   ? summaryParts.join(' · ')
@@ -286,6 +557,20 @@ export function AdminNotificationBar({ onNavigate }: AdminNotificationBarProps) 
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
+      </div>
+
+      {/* Mobile Push Notification & Install Controls Row */}
+      <div className="px-4 py-2 bg-white/75 border-t border-black/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2 text-[11px] text-neutral-700">
+          <span className="font-semibold text-neutral-800">
+            Mobile Push Alerts:{' '}
+            <span className={pushSubscribed ? 'text-[#1a7a3a]' : 'text-neutral-500'}>
+              {pushSubscribed ? 'On' : 'Off'}
+            </span>
+          </span>
+          {renderPushFeedback()}
+        </div>
+        {renderPushControls()}
       </div>
 
       {expanded && (

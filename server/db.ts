@@ -378,6 +378,15 @@ async function initSchema(db: DbClient): Promise<void> {
         updated_at TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS admin_push_subscriptions (
+        endpoint TEXT PRIMARY KEY,
+        p256dh TEXT NOT NULL,
+        auth TEXT NOT NULL,
+        user_agent TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
       ALTER TABLE vendors ADD COLUMN IF NOT EXISTS email TEXT NOT NULL DEFAULT '';
       ALTER TABLE vendors ADD COLUMN IF NOT EXISTS phone_norm TEXT NOT NULL DEFAULT '';
       ALTER TABLE vendors ADD COLUMN IF NOT EXISTS photo_image TEXT NOT NULL DEFAULT '';
@@ -583,6 +592,15 @@ async function initSchema(db: DbClient): Promise<void> {
         admin_note TEXT NOT NULL DEFAULT '',
         printed_on_display TEXT NOT NULL,
         valid_till_display TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS admin_push_subscriptions (
+        endpoint TEXT PRIMARY KEY,
+        p256dh TEXT NOT NULL,
+        auth TEXT NOT NULL,
+        user_agent TEXT NOT NULL DEFAULT '',
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );

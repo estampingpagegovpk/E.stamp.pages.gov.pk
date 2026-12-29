@@ -43,6 +43,7 @@ import {
   VendorProfile,
 } from '../types';
 import { AdminAmountQrManager } from './AdminAmountQrManager';
+import { AdminTelegramSettings } from './AdminTelegramSettings';
 import { AdminHighValueChallansTab } from './AdminHighValueChallansTab';
 import { AdminTemplateEditorView } from './AdminTemplateEditorView';
 import { ChallanSlipDocument } from './ChallanSlipDocument';
@@ -3390,6 +3391,8 @@ export function AdminDashboardView({
               {savingConfig ? 'Saving...' : 'Save Settings'}
             </button>
           </form>
+
+          <AdminTelegramSettings />
         </div>
       )}
 

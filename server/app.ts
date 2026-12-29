@@ -17,6 +17,23 @@ import {
 } from './slipReader.ts';
 import { registerHighValueRoutes } from './highValueRoutes.ts';
 import {
+  getAdminPushStatus,
+  removeAdminPushSubscription,
+  saveAdminPushSubscription,
+  sendAdminPushNotification,
+} from './push.ts';
+import {
+  detectTelegramChatIds,
+  getTelegramStatusForAdmin,
+  handleTelegramUpdate,
+  saveTelegramConfig,
+  sendTelegramAdminAlert,
+  sendTelegramTestMessage,
+  startTelegramPollingIfEnabled,
+  verifyTelegramWebhookSecret,
+  type TelegramActionHandlers,
+} from './telegram.ts';
+import {
   countActiveEmailSenders,
   createAndSendPasswordResetOtp,
   createAndSendProfileOtp,
@@ -754,30 +771,54 @@ async function buildApiApp(): Promise<express.Express> {
     return '';
   }
 
+  const ADMIN_SESSION_IDLE_MS = 365 * 24 * 60 * 60 * 1000;
+
   async function claimSingleSession(
     userKey: string,
     role: 'admin' | 'vendor',
   ): Promise<{ sid: string; token: string } | null> {
     const now = Date.now();
     const sid = crypto.randomBytes(16).toString('hex');
+    const effectiveKey = role === 'admin' ? `admin:${sid}` : userKey;
+    const ttlMs = role === 'admin' ? ADMIN_SESSION_IDLE_MS : SESSION_IDLE_MS;
+    const tokenExp = role === 'admin' ? now + ADMIN_SESSION_IDLE_MS : now + 1000 * 60 * 60 * 24;
+
+    if (role === 'admin') {
+      await db.execute(
+        'DELETE FROM active_sessions WHERE role = ? AND expires_at <= ?',
+        ['admin', now],
+      );
+      await db.execute(
+        'INSERT INTO active_sessions (user_key, session_id, role, last_seen, expires_at, tab_closing_at) VALUES (?, ?, ?, ?, ?, 0)',
+        [effectiveKey, sid, 'admin', now, now + ttlMs],
+      );
+      const token = signSession({
+        uid: effectiveKey,
+        role: 'admin',
+        sid,
+        exp: tokenExp,
+      });
+      return { sid, token };
+    }
+
     try {
       const claimed = await db.transaction(async (tx) => {
         await tx.execute(
           'DELETE FROM active_sessions WHERE user_key = ? AND (expires_at <= ? OR (tab_closing_at > 0 AND tab_closing_at <= ?))',
-          [userKey, now, now - TAB_CLOSE_GRACE_MS],
+          [effectiveKey, now, now - TAB_CLOSE_GRACE_MS],
         );
         const existing = await tx.queryOne<{ session_id: string }>(
           db.isPostgres
             ? 'SELECT session_id FROM active_sessions WHERE user_key = ? FOR UPDATE'
             : 'SELECT session_id FROM active_sessions WHERE user_key = ?',
-          [userKey],
+          [effectiveKey],
         );
         if (existing) {
           return false;
         }
         await tx.execute(
           'INSERT INTO active_sessions (user_key, session_id, role, last_seen, expires_at, tab_closing_at) VALUES (?, ?, ?, ?, ?, 0)',
-          [userKey, sid, role, now, now + SESSION_IDLE_MS],
+          [effectiveKey, sid, role, now, now + ttlMs],
         );
         return true;
       });
@@ -790,10 +831,10 @@ async function buildApiApp(): Promise<express.Express> {
       throw err;
     }
     const token = signSession({
-      uid: userKey,
+      uid: effectiveKey,
       role,
       sid,
-      exp: now + 1000 * 60 * 60 * 24,
+      exp: tokenExp,
     });
     return { sid, token };
   }
@@ -828,6 +869,7 @@ async function buildApiApp(): Promise<express.Express> {
       return null;
     }
 
+    const idleMs = parsed.role === 'admin' ? ADMIN_SESSION_IDLE_MS : SESSION_IDLE_MS;
     if (
       forceRefresh ||
       Number(row.tab_closing_at) > 0 ||
@@ -835,7 +877,7 @@ async function buildApiApp(): Promise<express.Express> {
     ) {
       await db.execute(
         'UPDATE active_sessions SET last_seen = ?, expires_at = ?, tab_closing_at = 0 WHERE user_key = ? AND session_id = ?',
-        [now, now + SESSION_IDLE_MS, parsed.uid, parsed.sid],
+        [now, now + idleMs, parsed.uid, parsed.sid],
       );
     }
 
@@ -843,6 +885,7 @@ async function buildApiApp(): Promise<express.Express> {
   }
 
   const REMEMBER_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+  const ADMIN_REMEMBER_TTL_MS = 365 * 24 * 60 * 60 * 1000;
 
   function hashRememberToken(rawToken: string): string {
     return crypto
@@ -870,7 +913,7 @@ async function buildApiApp(): Promise<express.Express> {
         role,
         cnicDisplay.slice(0, 40),
         displayName.slice(0, 100),
-        now + REMEMBER_TTL_MS,
+        now + (role === 'admin' ? ADMIN_REMEMBER_TTL_MS : REMEMBER_TTL_MS),
         new Date(now).toISOString(),
       ],
     );
@@ -1292,11 +1335,16 @@ async function buildApiApp(): Promise<express.Express> {
       }
 
       if (rec.role === 'admin') {
+        // Sliding renewal so Admin always stays logged in on mobile PWA / app
+        await db.execute(
+          'UPDATE remember_tokens SET expires_at = ? WHERE token_hash = ?',
+          [Date.now() + ADMIN_REMEMBER_TTL_MS, tokenHash],
+        );
         const claimed = await claimSingleSession('admin', 'admin');
         if (!claimed) {
           res.status(409).json({
             error:
-              'This ID is already logged in on another tab or device. Only 1 active login is allowed at a time — please close that tab or log out first.',
+              'Could not start admin session. Please try signing in again.',
           });
           return;
         }
@@ -1860,6 +1908,24 @@ async function buildApiApp(): Promise<express.Express> {
         console.error('Application email error:', err);
       }
 
+      void sendAdminPushNotification(db, {
+        title: 'New Vendor Application',
+        body: `${name} (${cnicDisplay}) applied for a Vendor ID (${vendorCode}).`,
+        url: '/?page=admin-vendors',
+        tag: `vendor-${vendorCode}`,
+      });
+      void sendTelegramAdminAlert(db, {
+        title: '🆕 New Vendor Application',
+        lines: [
+          `Name: ${name}`,
+          `CNIC: ${cnicDisplay}`,
+          `Code: ${vendorCode}`,
+          `Phone: ${phone}`,
+          `Office: ${officeLocation}`,
+        ],
+        action: { kind: 'vendor', id: uid },
+      });
+
       res.status(201).json({
         pending: true,
         vendorCode,
@@ -1907,7 +1973,7 @@ async function buildApiApp(): Promise<express.Express> {
     wrap(async (req, res) => {
       const token = extractBearerToken(req) || String(req.body?.token || '').trim();
       const parsed = verifySessionToken(token);
-      if (parsed) {
+      if (parsed && parsed.role !== 'admin') {
         await db.execute(
           'UPDATE active_sessions SET tab_closing_at = ? WHERE user_key = ? AND session_id = ?',
           [Date.now(), parsed.uid, parsed.sid],
@@ -2501,6 +2567,25 @@ async function buildApiApp(): Promise<express.Express> {
       }
 
       const [withQr] = await attachAmountQrs([mapChallanRow(outcome.row)], cfg);
+      void sendAdminPushNotification(db, {
+        title: 'Challan Payment Submitted',
+        body: `${withQr.vendorName} paid Rs ${withQr.totalAmount.toLocaleString()}/- for Challan ${withQr.id}.`,
+        url: '/?page=admin-challans',
+        tag: `challan-${withQr.id}`,
+      });
+      void sendTelegramAdminAlert(db, {
+        title: '💳 Challan Payment Submitted',
+        lines: [
+          `Challan: ${withQr.id}`,
+          `Vendor: ${withQr.vendorName} (${withQr.vendorCode})`,
+          `Amount: Rs ${withQr.totalAmount.toLocaleString()}/-`,
+          `Stock: 100×${withQr.qty100}, 200×${withQr.qty200}, 300×${withQr.qty300}`,
+          `TID: ${withQr.transactionId || 'SLIP-UPLOADED'}`,
+          `Method: ${withQr.paymentMethod || 'N/A'}`,
+        ],
+        slipImage,
+        action: { kind: 'challan', id: withQr.id },
+      });
       res.json({ challan: withQr });
     }),
   );
@@ -3080,6 +3165,22 @@ async function buildApiApp(): Promise<express.Express> {
       const baseOrigin =
         (process.env.APP_URL || '').replace(/\/+$/, '') || (host ? `${proto}://${host}` : '');
 
+      void sendAdminPushNotification(db, {
+        title: stampsOut.length > 1 ? `${stampsOut.length} E-Stamps Issued` : 'E-Stamp Issued',
+        body: `${vendorOut.name} issued ${stampsOut.length} stamp(s) for ${applicantName} (total Rs ${stampsOut.reduce((s, x) => s + x.amount, 0).toLocaleString()}/-).`,
+        url: '/?page=admin-stamps',
+        tag: `stamp-${stampsOut[0]?.id || 'batch'}`,
+      });
+      void sendTelegramAdminAlert(db, {
+        title: stampsOut.length > 1 ? `📄 ${stampsOut.length} E-Stamps Issued` : '📄 E-Stamp Issued',
+        lines: [
+          `Vendor: ${vendorOut.name} (${vendorOut.vendorCode})`,
+          `Applicant: ${applicantName}`,
+          `Total: Rs ${stampsOut.reduce((s, x) => s + x.amount, 0).toLocaleString()}/-`,
+          `Serials: ${stampsOut.map((x) => x.id).join(', ')}`,
+        ],
+      });
+
       for (const st of stampsOut) {
         const verifyUrl = `${baseOrigin}/zameen.gov/${encodeURIComponent(st.id)}`;
         if (vendorOut.email) {
@@ -3426,6 +3527,22 @@ async function buildApiApp(): Promise<express.Express> {
       const baseOrigin =
         (process.env.APP_URL || '').replace(/\/+$/, '') || (host ? `${proto}://${host}` : '');
       const verifyUrl = `${baseOrigin}/zameen.gov/${encodeURIComponent(txOutcome.stampId)}`;
+
+      void sendAdminPushNotification(db, {
+        title: 'E-Stamp Issued',
+        body: `${vendorOut.name} issued Rs ${amount.toLocaleString()}/- stamp (${txOutcome.stampId}) for ${applicantName}.`,
+        url: '/?page=admin-stamps',
+        tag: `stamp-${txOutcome.stampId}`,
+      });
+      void sendTelegramAdminAlert(db, {
+        title: '📄 E-Stamp Issued',
+        lines: [
+          `Vendor: ${vendorOut.name} (${vendorOut.vendorCode})`,
+          `Applicant: ${applicantName}`,
+          `Amount: Rs ${amount.toLocaleString()}/-`,
+          `Serial: ${txOutcome.stampId}`,
+        ],
+      });
 
       if (vendorOut.email) {
         try {
@@ -3847,6 +3964,354 @@ async function buildApiApp(): Promise<express.Express> {
         },
         alerts: alerts.slice(0, 15),
       });
+    }),
+  );
+
+  // Admin Web Push Notification Subscriptions (PWA)
+  app.get(
+    '/api/admin/push/status',
+    requireAdmin,
+    wrap(async (_req, res) => {
+      const status = await getAdminPushStatus(db);
+      res.json(status);
+    }),
+  );
+
+  app.post(
+    '/api/admin/push/subscribe',
+    requireAdmin,
+    wrap(async (req, res) => {
+      const subscription = req.body?.subscription;
+      const ua = String(req.headers['user-agent'] || '');
+      try {
+        await saveAdminPushSubscription(db, subscription, ua);
+        const status = await getAdminPushStatus(db);
+        res.json({ ok: true, ...status });
+      } catch (err) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : 'Invalid push subscription.',
+        });
+      }
+    }),
+  );
+
+  app.post(
+    '/api/admin/push/unsubscribe',
+    requireAdmin,
+    wrap(async (req, res) => {
+      const endpoint = String(req.body?.endpoint || '');
+      await removeAdminPushSubscription(db, endpoint);
+      const status = await getAdminPushStatus(db);
+      res.json({ ok: true, ...status });
+    }),
+  );
+
+  app.post(
+    '/api/admin/push/test',
+    requireAdmin,
+    wrap(async (_req, res) => {
+      const result = await sendAdminPushNotification(db, {
+        title: 'E-Stamp Push Alerts Active',
+        body: 'Test notification received! You will get live alerts for challans, payments & applications.',
+        url: '/?page=admin-challans',
+        tag: 'estamp-push-test',
+      });
+      res.json({ ok: true, ...result });
+    }),
+  );
+
+  // Admin Telegram Bot Settings & One-Tap Approval Webhook
+  const telegramHandlers: TelegramActionHandlers = {
+    approveChallan: async (id) => {
+      const adminNote = 'Approved via Telegram Bot';
+      const outcome = await db.transaction(async (tx) => {
+        const selectSql = db.isPostgres
+          ? 'SELECT * FROM challans WHERE id = ? FOR UPDATE'
+          : 'SELECT * FROM challans WHERE id = ?';
+        const challan = await tx.queryOne<Record<string, unknown>>(selectSql, [id]);
+        if (!challan) return { ok: false, message: 'Challan not found.' } as const;
+        if (challan.status !== 'pending') {
+          return { ok: false, message: `Already ${String(challan.status)}.` } as const;
+        }
+        const now = new Date().toISOString();
+        await tx.execute(
+          `UPDATE challans SET status = 'approved', admin_note = ?, updated_at = ? WHERE id = ?`,
+          [adminNote, now, id],
+        );
+        await tx.execute(
+          `UPDATE vendors SET stock_100 = stock_100 + ?, stock_200 = stock_200 + ?, stock_300 = stock_300 + ?, updated_at = ? WHERE uid = ?`,
+          [
+            Number(challan.qty_100) || 0,
+            Number(challan.qty_200) || 0,
+            Number(challan.qty_300) || 0,
+            now,
+            String(challan.vendor_uid),
+          ],
+        );
+        return { ok: true, challan } as const;
+      });
+      if (!outcome.ok) return { ok: false, message: outcome.message };
+
+      const challan = outcome.challan;
+      const vRow = await db.queryOne<Record<string, unknown>>(
+        'SELECT name, email, vendor_code, stock_100, stock_200, stock_300 FROM vendors WHERE uid = ?',
+        [String(challan.vendor_uid)],
+      );
+      if (vRow && String(vRow.email || '').trim()) {
+        try {
+          await notifyChallanApproved(db, await getPortalConfig(), {
+            vendorName: String(vRow.name || challan.vendor_name),
+            vendorEmail: String(vRow.email),
+            vendorCode: String(vRow.vendor_code || challan.vendor_code),
+            challanId: id,
+            totalAmount: Number(challan.total_amount) || 0,
+            paymentMethod: String(challan.payment_method || ''),
+            transactionId: String(challan.transaction_id || ''),
+            qty100: Number(challan.qty_100) || 0,
+            qty200: Number(challan.qty_200) || 0,
+            qty300: Number(challan.qty_300) || 0,
+            newStock100: Number(vRow.stock_100) || 0,
+            newStock200: Number(vRow.stock_200) || 0,
+            newStock300: Number(vRow.stock_300) || 0,
+          });
+        } catch (err) {
+          console.error('Telegram challan approval email error:', err);
+        }
+      }
+      return { ok: true, message: `Challan ${id} approved & stock credited.` };
+    },
+
+    rejectChallan: async (id) => {
+      const adminNote = 'Rejected via Telegram Bot — payment not verified';
+      const challan = await db.queryOne<{
+        status: string;
+        vendor_uid: string;
+        vendor_name: string;
+        total_amount: number;
+      }>('SELECT status, vendor_uid, vendor_name, total_amount FROM challans WHERE id = ?', [id]);
+      if (!challan) return { ok: false, message: 'Challan not found.' };
+      if (challan.status !== 'pending') {
+        return { ok: false, message: `Already ${challan.status}.` };
+      }
+      await db.execute(
+        `UPDATE challans SET status = 'rejected', admin_note = ?, updated_at = ? WHERE id = ?`,
+        [adminNote, new Date().toISOString(), id],
+      );
+      const vRow = await db.queryOne<{ email?: string }>('SELECT email FROM vendors WHERE uid = ?', [
+        challan.vendor_uid,
+      ]);
+      if (vRow?.email) {
+        try {
+          await notifyChallanRejected(db, await getPortalConfig(), {
+            vendorName: challan.vendor_name,
+            vendorEmail: vRow.email,
+            challanId: id,
+            totalAmount: Number(challan.total_amount) || 0,
+            reason: adminNote,
+          });
+        } catch (err) {
+          console.error('Telegram challan rejection email error:', err);
+        }
+      }
+      return { ok: true, message: `Challan ${id} rejected.` };
+    },
+
+    approveHvChallan: async (id) => {
+      const row = await db.queryOne<Record<string, unknown>>(
+        'SELECT status FROM high_value_challans WHERE id = ?',
+        [id],
+      );
+      if (!row) return { ok: false, message: 'High-value challan not found.' };
+      const st = String(row.status);
+      if (st !== 'pending' && st !== 'unpaid') {
+        return { ok: false, message: `Already ${st}.` };
+      }
+      await db.execute(
+        "UPDATE high_value_challans SET status = 'approved', admin_note = ?, updated_at = ? WHERE id = ?",
+        ['Marked paid via Telegram Bot', new Date().toISOString(), id],
+      );
+      return { ok: true, message: `High-value challan ${id} marked Paid.` };
+    },
+
+    rejectHvChallan: async (id) => {
+      const row = await db.queryOne<Record<string, unknown>>(
+        'SELECT status FROM high_value_challans WHERE id = ?',
+        [id],
+      );
+      if (!row) return { ok: false, message: 'High-value challan not found.' };
+      const st = String(row.status);
+      if (st === 'issued') return { ok: false, message: 'Stamp already issued.' };
+      if (st === 'rejected') return { ok: false, message: 'Already rejected.' };
+      await db.execute(
+        "UPDATE high_value_challans SET status = 'rejected', admin_note = ?, updated_at = ? WHERE id = ?",
+        ['Rejected via Telegram Bot', new Date().toISOString(), id],
+      );
+      return { ok: true, message: `High-value challan ${id} rejected.` };
+    },
+
+    approveVendor: async (uid) => {
+      const existing = await db.queryOne<Record<string, unknown>>(
+        'SELECT * FROM vendors WHERE uid = ?',
+        [uid],
+      );
+      if (!existing) return { ok: false, message: 'Vendor not found.' };
+      if (String(existing.status) === 'active') {
+        return { ok: false, message: 'Already approved.' };
+      }
+      const adminNote = 'Approved via Telegram Bot';
+      await db.execute(
+        `UPDATE vendors SET status = 'active', admin_note = ?, updated_at = ? WHERE uid = ?`,
+        [adminNote, new Date().toISOString(), uid],
+      );
+      const updated = await db.queryOne<Record<string, unknown>>(
+        'SELECT * FROM vendors WHERE uid = ?',
+        [uid],
+      );
+      const mapped = await mapVendorRow(updated!, true);
+      if (mapped.email) {
+        try {
+          await notifyVendorApproved(db, await getPortalConfig(), {
+            name: mapped.name,
+            email: mapped.email,
+            cnic: mapped.cnic,
+            vendorCode: mapped.vendorCode,
+            officeLocation: mapped.officeLocation,
+            adminNote,
+          });
+        } catch (err) {
+          console.error('Telegram vendor approval email error:', err);
+        }
+      }
+      return { ok: true, message: `Vendor ${mapped.vendorCode} approved.` };
+    },
+
+    rejectVendor: async (uid) => {
+      const existing = await db.queryOne<Record<string, unknown>>(
+        'SELECT * FROM vendors WHERE uid = ?',
+        [uid],
+      );
+      if (!existing) return { ok: false, message: 'Vendor not found.' };
+      if (String(existing.status) === 'rejected') {
+        return { ok: false, message: 'Already rejected.' };
+      }
+      const adminNote = 'Rejected via Telegram Bot';
+      await db.execute(
+        `UPDATE vendors SET status = 'rejected', admin_note = ?, updated_at = ? WHERE uid = ?`,
+        [adminNote, new Date().toISOString(), uid],
+      );
+      const updated = await db.queryOne<Record<string, unknown>>(
+        'SELECT * FROM vendors WHERE uid = ?',
+        [uid],
+      );
+      const mapped = await mapVendorRow(updated!, true);
+      if (mapped.email) {
+        try {
+          await notifyVendorRejected(db, await getPortalConfig(), {
+            name: mapped.name,
+            email: mapped.email,
+            cnic: mapped.cnic,
+            reason: adminNote,
+          });
+        } catch (err) {
+          console.error('Telegram vendor rejection email error:', err);
+        }
+      }
+      return { ok: true, message: `Vendor ${mapped.vendorCode} rejected.` };
+    },
+
+    getPendingSummary: async () => {
+      const [cRow, hvRow, vRow] = await Promise.all([
+        db.queryOne<{ cnt: number | string }>(
+          "SELECT COUNT(*) AS cnt FROM challans WHERE status = 'pending'",
+        ),
+        db.queryOne<{ cnt: number | string }>(
+          "SELECT COUNT(*) AS cnt FROM high_value_challans WHERE status = 'pending'",
+        ),
+        db.queryOne<{ cnt: number | string }>(
+          "SELECT COUNT(*) AS cnt FROM vendors WHERE status = 'pending'",
+        ),
+      ]);
+      return [
+        '📊 Pending Portal Actions:',
+        `• Challan Payments: ${Number(cRow?.cnt) || 0}`,
+        `• High-Value Payments: ${Number(hvRow?.cnt) || 0}`,
+        `• Vendor Applications: ${Number(vRow?.cnt) || 0}`,
+      ].join('\n');
+    },
+  };
+
+  app.get(
+    '/api/admin/telegram/status',
+    requireAdmin,
+    wrap(async (_req, res) => {
+      const status = await getTelegramStatusForAdmin(db);
+      res.json(status);
+    }),
+  );
+
+  app.post(
+    '/api/admin/telegram/config',
+    requireAdmin,
+    wrap(async (req, res) => {
+      try {
+        const status = await saveTelegramConfig(db, {
+          enabled: typeof req.body?.enabled === 'boolean' ? req.body.enabled : undefined,
+          botToken: typeof req.body?.botToken === 'string' ? req.body.botToken : undefined,
+          adminChatId: typeof req.body?.adminChatId === 'string' ? req.body.adminChatId : undefined,
+          clearToken: Boolean(req.body?.clearToken),
+        });
+        res.json({ ok: true, status });
+      } catch (err) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : 'Could not save Telegram settings.',
+        });
+      }
+    }),
+  );
+
+  app.post(
+    '/api/admin/telegram/detect-chat',
+    requireAdmin,
+    wrap(async (req, res) => {
+      try {
+        const tokenOverride =
+          typeof req.body?.botToken === 'string' ? req.body.botToken : undefined;
+        const result = await detectTelegramChatIds(db, tokenOverride);
+        res.json({ ok: true, ...result });
+      } catch (err) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : 'Could not detect Chat ID.',
+        });
+      }
+    }),
+  );
+
+  app.post(
+    '/api/admin/telegram/test',
+    requireAdmin,
+    wrap(async (_req, res) => {
+      const result = await sendTelegramTestMessage(db);
+      if (!result.ok) {
+        res.status(400).json({ error: result.error || 'Failed to send test message.' });
+        return;
+      }
+      res.json({ ok: true });
+    }),
+  );
+
+  app.post(
+    '/api/telegram/webhook',
+    wrap(async (req, res) => {
+      const secretHeader = String(req.headers['x-telegram-bot-api-secret-token'] || '');
+      const valid = await verifyTelegramWebhookSecret(db, secretHeader);
+      if (!valid) {
+        res.status(403).json({ ok: false });
+        return;
+      }
+      if (req.body && typeof req.body === 'object') {
+        void handleTelegramUpdate(db, req.body, telegramHandlers);
+      }
+      res.json({ ok: true });
     }),
   );
 
@@ -5524,6 +5989,8 @@ async function buildApiApp(): Promise<express.Express> {
       res.status(500).json({ error: 'Internal server error.' });
     }
   });
+
+  startTelegramPollingIfEnabled(db, telegramHandlers);
 
   return app;
 }
