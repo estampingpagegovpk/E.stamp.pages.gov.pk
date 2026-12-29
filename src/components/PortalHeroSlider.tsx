@@ -47,7 +47,7 @@ export function PortalHeroSlider({ portalName, slides }: PortalHeroSliderProps) 
       onMouseLeave={() => setPaused(false)}
     >
       <div
-        className="relative overflow-hidden rounded-[6px] text-white shadow-[0_3px_12px_rgba(0,0,0,0.12)]"
+        className="relative overflow-hidden rounded-[6px] text-white shadow-[0_3px_12px_rgba(0,0,0,0.12)] transition-colors duration-300 ease-out"
         style={{ backgroundColor: active.accentBg }}
       >
         {/* Soft natural depth wave along bottom edge */}
@@ -70,7 +70,10 @@ export function PortalHeroSlider({ portalName, slides }: PortalHeroSliderProps) 
           <polygon points="580,0 960,0 960,220 480,220" fill="#ffffff" opacity="0.06" />
         </svg>
 
-        <div className="relative z-10 flex items-center justify-between gap-4 px-5 sm:px-8 pt-6 pb-9 sm:py-7 min-h-[178px]">
+        <div
+          key={active.id}
+          className="portal-slide-enter relative z-10 flex items-center justify-between gap-4 px-5 sm:px-8 pt-6 pb-9 sm:py-7 min-h-[178px]"
+        >
           <div className="space-y-1.5 text-left max-w-md">
             <div className="font-sans text-[11.5px] font-normal text-white/85">
               {portalName} · {active.eyebrow}
@@ -85,7 +88,7 @@ export function PortalHeroSlider({ portalName, slides }: PortalHeroSliderProps) 
               <button
                 type="button"
                 onClick={active.onAction}
-                className="inline-flex items-center px-4 py-1.5 rounded-[4px] bg-white/95 text-[#1c221e] font-sans text-[12px] font-bold hover:bg-white shadow-xs transition-colors cursor-pointer"
+                className="inline-flex items-center px-4 py-1.5 rounded-[4px] bg-white/95 text-[#1c221e] font-sans text-[12px] font-bold hover:bg-white hover:shadow-sm transition-all cursor-pointer"
               >
                 {active.ctaLabel}
               </button>
@@ -95,7 +98,7 @@ export function PortalHeroSlider({ portalName, slides }: PortalHeroSliderProps) 
           <button
             type="button"
             onClick={active.onAction}
-            className="group relative shrink-0 rounded-full bg-white p-1.5 shadow-[0_6px_18px_rgba(0,0,0,0.22)] hover:scale-[1.03] transition-transform cursor-pointer hidden min-[400px]:flex"
+            className="group relative shrink-0 rounded-full bg-white p-1.5 shadow-[0_6px_18px_rgba(0,0,0,0.22)] hover:scale-[1.03] active:scale-[0.97] transition-transform duration-200 cursor-pointer hidden min-[400px]:flex"
             aria-label={active.ctaLabel}
           >
             <PortalMedallion variant={active.medallion} size="md" showCursor={false} />

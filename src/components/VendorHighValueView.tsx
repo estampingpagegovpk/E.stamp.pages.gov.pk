@@ -75,6 +75,7 @@ const EMPTY_AGENT: HighValueAgent = {
   fatherName: '',
   cnic: '',
   phone: '',
+  email: '',
 };
 
 function compressSlipImage(file: File): Promise<string> {
@@ -532,6 +533,12 @@ export function VendorHighValueView({
   const [reason, setReason] = useState('');
   const [dutyPaidBy, setDutyPaidBy] = useState<'First Party' | 'Second Party'>('First Party');
   const [agent, setAgent] = useState<HighValueAgent>(EMPTY_AGENT);
+  const [agentToken, setAgentToken] = useState('');
+  const [agentOtpSent, setAgentOtpSent] = useState(false);
+  const [agentOtpCode, setAgentOtpCode] = useState('');
+  const [agentOtpBusy, setAgentOtpBusy] = useState(false);
+  const [agentOtpErr, setAgentOtpErr] = useState('');
+  const [agentOtpMsg, setAgentOtpMsg] = useState('');
 
   const [firstParty, setFirstParty] = useState<HighValueParty>(EMPTY_PARTY);
   const [firstPartyToken, setFirstPartyToken] = useState('');
@@ -694,6 +701,7 @@ export function VendorHighValueView({
       return;
     }
     if (tenderedBy === 'Agent') {
+      const aEmail = (agent.email || '').trim().toLowerCase();
       if (
         agent.name.trim().length < 2 ||
         agent.fatherName.trim().length < 2 ||
@@ -701,6 +709,14 @@ export function VendorHighValueView({
         agent.phone.replace(/\D/g, '').length < 10
       ) {
         setCreateErr('Complete all Agent details (Name, Father Name, 13-digit CNIC, Phone).');
+        return;
+      }
+      if (!aEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(aEmail)) {
+        setCreateErr('Enter a valid Gmail / Email address for the Agent.');
+        return;
+      }
+      if (!agentToken) {
+        setCreateErr('Please verify the Agent via 6-digit Email OTP code first.');
         return;
       }
     }
@@ -740,6 +756,7 @@ export function VendorHighValueView({
             tenderedBy,
             dutyPaidBy: partyMode === 'single-party' ? 'First Party' : dutyPaidBy,
             agent: tenderedBy === 'Agent' ? agent : null,
+            agentToken: tenderedBy === 'Agent' ? agentToken : '',
             firstParty,
             firstPartyToken,
             secondParty: partyMode === 'two-party' ? secondParty : EMPTY_PARTY,
@@ -754,6 +771,11 @@ export function VendorHighValueView({
       setSecondParty(EMPTY_PARTY);
       setSecondPartyToken('');
       setAgent(EMPTY_AGENT);
+      setAgentToken('');
+      setAgentOtpSent(false);
+      setAgentOtpCode('');
+      setAgentOtpErr('');
+      setAgentOtpMsg('');
       setReason('');
       setDutyPaidBy('First Party');
       setContractAmount('');
@@ -1794,7 +1816,17 @@ export function VendorHighValueView({
 
               {tenderedBy === 'Agent' && (
                 <div className="p-4 bg-neutral-50 border border-neutral-300 rounded space-y-3">
-                  <p className="font-bold text-neutral-900">Agent Details (Required)</p>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-bold text-neutral-900">
+                      Agent Details &amp; Gmail OTP Verification (Required)
+                    </p>
+                    {agentToken && (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-bold bg-[#eef7f0] text-[#145c2c] border border-[#1a7a3a] rounded">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        Agent Email Verified
+                      </span>
+                    )}
+                  </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <input
                       type="text"
@@ -1833,7 +1865,127 @@ export function VendorHighValueView({
                       placeholder="03001234567 *"
                       className="px-3 py-2 font-sans tabular-nums bg-white border border-neutral-300 rounded"
                     />
+                    <div className="sm:col-span-2 flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="email"
+                        value={agent.email || ''}
+                        onChange={(e) => {
+                          setAgent({ ...agent, email: e.target.value });
+                          if (agentToken) setAgentToken('');
+                          setAgentOtpSent(false);
+                          setAgentOtpCode('');
+                          setAgentOtpMsg('');
+                          setAgentOtpErr('');
+                        }}
+                        placeholder="Agent Gmail / Email Address (for 6-digit OTP) *"
+                        className="flex-1 px-3 py-2 bg-white border border-neutral-300 rounded focus:outline-none focus:border-[#1a7a3a]"
+                      />
+                      <button
+                        type="button"
+                        disabled={agentOtpBusy}
+                        onClick={async () => {
+                          setAgentOtpErr('');
+                          setAgentOtpMsg('');
+                          const email = (agent.email || '').trim().toLowerCase();
+                          if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+                            setAgentOtpErr('Enter a valid Agent Gmail / Email address first.');
+                            return;
+                          }
+                          setAgentOtpBusy(true);
+                          try {
+                            await apiFetch('/api/vendor/high-value/party/send-otp', {
+                              method: 'POST',
+                              body: JSON.stringify({
+                                partyRole: 'agent',
+                                email,
+                                name: agent.name.trim() || 'Agent',
+                                cnic: agent.cnic,
+                                denomination: Math.floor(denomination) || 500,
+                              }),
+                            });
+                            setAgentOtpSent(true);
+                            setAgentToken('');
+                            setAgentOtpMsg(`6-digit code sent to ${email}`);
+                          } catch (err) {
+                            setAgentOtpErr(
+                              err instanceof Error ? err.message : 'Failed to send OTP code.',
+                            );
+                          } finally {
+                            setAgentOtpBusy(false);
+                          }
+                        }}
+                        className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                      >
+                        {agentOtpBusy ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Mail className="w-3.5 h-3.5" />
+                        )}
+                        {agentOtpSent ? 'Resend Code' : 'Send Code'}
+                      </button>
+                    </div>
                   </div>
+
+                  {agentOtpSent && !agentToken && (
+                    <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={6}
+                        value={agentOtpCode}
+                        onChange={(e) =>
+                          setAgentOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))
+                        }
+                        placeholder="Enter 6-digit OTP code from Agent Gmail"
+                        className="flex-1 px-3 py-2 font-mono tracking-[0.25em] text-center bg-white border border-[#1a7a3a] rounded focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={agentOtpBusy || agentOtpCode.length !== 6}
+                        onClick={async () => {
+                          setAgentOtpErr('');
+                          setAgentOtpMsg('');
+                          setAgentOtpBusy(true);
+                          try {
+                            const res = await apiFetch<{ ok: boolean; partyToken: string }>(
+                              '/api/vendor/high-value/party/verify-otp',
+                              {
+                                method: 'POST',
+                                body: JSON.stringify({
+                                  partyRole: 'agent',
+                                  email: (agent.email || '').trim().toLowerCase(),
+                                  otp: agentOtpCode,
+                                }),
+                              },
+                            );
+                            setAgentToken(res.partyToken);
+                            setAgentOtpMsg('Agent Gmail verified successfully.');
+                          } catch (err) {
+                            setAgentOtpErr(
+                              err instanceof Error ? err.message : 'Invalid or expired OTP code.',
+                            );
+                          } finally {
+                            setAgentOtpBusy(false);
+                          }
+                        }}
+                        className="inline-flex items-center justify-center gap-1.5 px-5 py-2 text-xs font-bold text-white bg-[#145e2d] rounded hover:bg-[#0f4a23] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                      >
+                        {agentOtpBusy ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                        )}
+                        Verify Agent OTP
+                      </button>
+                    </div>
+                  )}
+
+                  {agentOtpErr && (
+                    <p className="text-[11px] font-bold text-red-700">{agentOtpErr}</p>
+                  )}
+                  {agentOtpMsg && (
+                    <p className="text-[11px] font-bold text-[#145c2c]">{agentOtpMsg}</p>
+                  )}
                 </div>
               )}
             </div>
@@ -1910,7 +2062,8 @@ export function VendorHighValueView({
               disabled={
                 creating ||
                 !firstPartyToken ||
-                (partyMode === 'two-party' && !secondPartyToken)
+                (partyMode === 'two-party' && !secondPartyToken) ||
+                (tenderedBy === 'Agent' && !agentToken)
               }
               className="inline-flex items-center gap-2 px-6 py-2.5 text-xs font-bold text-white bg-[#1a7a3a] rounded hover:bg-[#14612e] disabled:opacity-50 cursor-pointer"
             >

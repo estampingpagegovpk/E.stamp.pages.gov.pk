@@ -258,7 +258,7 @@ export function registerHighValueRoutes(app: Express, deps: HighValueRouteDeps):
 
   async function signPartyToken(payload: {
     vendorUid: string;
-    partyRole: 'first' | 'second';
+    partyRole: 'first' | 'second' | 'agent';
     email: string;
   }): Promise<string> {
     const secret = await getOrCreateSettingSecret(db, 'hv_party_token_secret');
@@ -277,7 +277,7 @@ export function registerHighValueRoutes(app: Express, deps: HighValueRouteDeps):
   async function verifyPartyToken(
     token: string,
     expectedVendorUid: string,
-    expectedRole: 'first' | 'second',
+    expectedRole: 'first' | 'second' | 'agent',
     expectedEmail: string,
   ): Promise<boolean> {
     try {
@@ -601,10 +601,17 @@ export function registerHighValueRoutes(app: Express, deps: HighValueRouteDeps):
         res.status(403).json({ error: 'High-value stamp access is not unlocked for your ID.' });
         return;
       }
-      const partyRole = req.body?.partyRole === 'second' ? 'second' : 'first';
+      const partyRole: 'first' | 'second' | 'agent' =
+        req.body?.partyRole === 'agent'
+          ? 'agent'
+          : req.body?.partyRole === 'second'
+          ? 'second'
+          : 'first';
+      const roleLabel =
+        partyRole === 'agent' ? 'Agent' : partyRole === 'second' ? 'Second Party' : 'First Party';
       const email = String(req.body?.email || '').trim().toLowerCase();
       if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-        res.status(400).json({ error: `Enter a valid email address for the ${partyRole} party.` });
+        res.status(400).json({ error: `Enter a valid email address for the ${roleLabel}.` });
         return;
       }
       const cfg = await getPortalConfig();
@@ -621,7 +628,7 @@ export function registerHighValueRoutes(app: Express, deps: HighValueRouteDeps):
         vendorCode: String(vendorRow.vendor_code),
         targetEmail: email,
         amount,
-        applicantName: String(req.body?.name || '').trim() || `${partyRole === 'first' ? 'First' : 'Second'} Party`,
+        applicantName: String(req.body?.name || '').trim() || roleLabel,
         applicantCnic: formatCnicDisplay(String(req.body?.cnic || '')),
       });
       if (!result.ok) {
@@ -645,7 +652,12 @@ export function registerHighValueRoutes(app: Express, deps: HighValueRouteDeps):
         res.status(403).json({ error: 'High-value stamp access is not unlocked for your ID.' });
         return;
       }
-      const partyRole: 'first' | 'second' = req.body?.partyRole === 'second' ? 'second' : 'first';
+      const partyRole: 'first' | 'second' | 'agent' =
+        req.body?.partyRole === 'agent'
+          ? 'agent'
+          : req.body?.partyRole === 'second'
+          ? 'second'
+          : 'first';
       const email = String(req.body?.email || '').trim().toLowerCase();
       const otp = String(req.body?.otp || '').replace(/\D/g, '').slice(0, 6);
       if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -819,7 +831,14 @@ export function registerHighValueRoutes(app: Express, deps: HighValueRouteDeps):
         return;
       }
 
-      let agentObj: { name: string; fatherName: string; cnic: string; phone: string } | null = null;
+      let agentObj: {
+        name: string;
+        fatherName: string;
+        cnic: string;
+        phone: string;
+        email: string;
+        verifiedAt: string;
+      } | null = null;
       if (tenderedBy === 'Agent') {
         const rawAgent = (req.body?.agent || {}) as Record<string, unknown>;
         const aName = String(rawAgent.name || '').trim().slice(0, 100);
@@ -827,13 +846,44 @@ export function registerHighValueRoutes(app: Express, deps: HighValueRouteDeps):
         const aCnicDigits = String(rawAgent.cnic || '').replace(/\D/g, '');
         const aCnic = formatCnicDisplay(String(rawAgent.cnic || ''));
         const aPhone = String(rawAgent.phone || '').trim().slice(0, 30);
-        if (aName.length < 2 || aFather.length < 2 || aCnicDigits.length !== 13 || aPhone.replace(/\D/g, '').length < 10) {
+        const aEmail = String(rawAgent.email || '').trim().toLowerCase().slice(0, 120);
+        if (
+          aName.length < 2 ||
+          aFather.length < 2 ||
+          aCnicDigits.length !== 13 ||
+          aPhone.replace(/\D/g, '').length < 10
+        ) {
           res.status(400).json({
             error: 'Complete Agent Name, Father Name, 13-digit CNIC, and Phone Number are required.',
           });
           return;
         }
-        agentObj = { name: aName, fatherName: aFather, cnic: aCnic, phone: aPhone };
+        if (!aEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(aEmail)) {
+          res.status(400).json({
+            error: 'Valid Agent Gmail / Email address is required for OTP verification.',
+          });
+          return;
+        }
+        const agentOk = await verifyPartyToken(
+          String(req.body?.agentToken || ''),
+          String(vendorRow.uid),
+          'agent',
+          aEmail,
+        );
+        if (!agentOk) {
+          res.status(400).json({
+            error: 'Agent email OTP verification has expired or is missing. Please verify Agent email first.',
+          });
+          return;
+        }
+        agentObj = {
+          name: aName,
+          fatherName: aFather,
+          cnic: aCnic,
+          phone: aPhone,
+          email: aEmail,
+          verifiedAt: new Date().toISOString(),
+        };
       }
 
       let firstParty: ReturnType<typeof sanitizePartyInput>;

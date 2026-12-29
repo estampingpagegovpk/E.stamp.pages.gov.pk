@@ -121,15 +121,17 @@ export function PortalMedallion({
 
   return (
     <div
-      className={`relative ${dim} shrink-0 transition-transform duration-200 group-hover:-translate-y-0.5`}
+      className={`relative ${dim} shrink-0 transition-transform duration-200 ease-out group-hover:-translate-y-1 group-active:scale-[0.96]`}
     >
-      <div className="w-full h-full rounded-full overflow-hidden bg-white border-[2px] border-white shadow-[0_3px_10px_rgba(15,35,24,0.16)]">
-        <img
-          src={asset.src}
-          alt={asset.alt}
-          draggable={false}
-          className={`w-full h-full object-cover object-center select-none pointer-events-none ${asset.scale}`}
-        />
+      <div className="w-full h-full rounded-full overflow-hidden bg-white border-[2px] border-white shadow-[0_3px_10px_rgba(15,35,24,0.16)] transition-all duration-200 ease-out group-hover:ring-2 group-hover:ring-[#1a7a3a]/30 group-hover:shadow-[0_8px_20px_rgba(20,94,45,0.2)]">
+        <div className="w-full h-full transition-transform duration-200 ease-out group-hover:scale-[1.04]">
+          <img
+            src={asset.src}
+            alt={asset.alt}
+            draggable={false}
+            className={`w-full h-full object-cover object-center select-none pointer-events-none ${asset.scale}`}
+          />
+        </div>
       </div>
 
       {showCursor && (

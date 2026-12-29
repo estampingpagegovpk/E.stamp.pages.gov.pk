@@ -392,6 +392,8 @@ export interface HighValueAgent {
   fatherName: string;
   cnic: string;
   phone: string;
+  email?: string;
+  verifiedAt?: string;
 }
 
 export interface HighValueChallan {
