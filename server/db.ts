@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync as SqliteDatabaseSync } from 'node:sqlite';
 import pg from 'pg';
+import { backfillStampIssuanceLogs } from './stampLog.ts';
 
 export interface DbExecutor {
   queryAll<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T[]>;
@@ -208,6 +209,7 @@ async function initSchema(db: DbClient): Promise<void> {
         warning_message TEXT NOT NULL DEFAULT '',
         warning_at TEXT NOT NULL DEFAULT '',
         high_value_enabled INTEGER NOT NULL DEFAULT 0,
+        high_value_free_access INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -387,6 +389,29 @@ async function initSchema(db: DbClient): Promise<void> {
         updated_at TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS stamp_issuance_logs (
+        id TEXT PRIMARY KEY,
+        log_date TEXT NOT NULL,
+        issued_time_display TEXT NOT NULL,
+        issued_at_display TEXT NOT NULL,
+        vendor_uid TEXT NOT NULL,
+        vendor_name TEXT NOT NULL,
+        vendor_code TEXT NOT NULL,
+        category TEXT NOT NULL,
+        access_mode TEXT NOT NULL,
+        stamp_id TEXT UNIQUE NOT NULL,
+        challan_id TEXT NOT NULL DEFAULT '',
+        psid TEXT NOT NULL DEFAULT '',
+        amount INTEGER NOT NULL,
+        party_mode TEXT NOT NULL DEFAULT 'low',
+        purpose TEXT NOT NULL DEFAULT '',
+        reason TEXT NOT NULL DEFAULT '',
+        applicant_name TEXT NOT NULL DEFAULT '',
+        applicant_cnic TEXT NOT NULL DEFAULT '',
+        second_party_name TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+      );
+
       ALTER TABLE vendors ADD COLUMN IF NOT EXISTS email TEXT NOT NULL DEFAULT '';
       ALTER TABLE vendors ADD COLUMN IF NOT EXISTS phone_norm TEXT NOT NULL DEFAULT '';
       ALTER TABLE vendors ADD COLUMN IF NOT EXISTS photo_image TEXT NOT NULL DEFAULT '';
@@ -396,6 +421,7 @@ async function initSchema(db: DbClient): Promise<void> {
       ALTER TABLE vendors ADD COLUMN IF NOT EXISTS warning_message TEXT NOT NULL DEFAULT '';
       ALTER TABLE vendors ADD COLUMN IF NOT EXISTS warning_at TEXT NOT NULL DEFAULT '';
       ALTER TABLE vendors ADD COLUMN IF NOT EXISTS high_value_enabled INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE vendors ADD COLUMN IF NOT EXISTS high_value_free_access INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE stamps ADD COLUMN IF NOT EXISTS vendor_seq INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE challans ADD COLUMN IF NOT EXISTS rate_100 INTEGER NOT NULL DEFAULT 50;
       ALTER TABLE challans ADD COLUMN IF NOT EXISTS rate_200 INTEGER NOT NULL DEFAULT 100;
@@ -604,6 +630,29 @@ async function initSchema(db: DbClient): Promise<void> {
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS stamp_issuance_logs (
+        id TEXT PRIMARY KEY,
+        log_date TEXT NOT NULL,
+        issued_time_display TEXT NOT NULL,
+        issued_at_display TEXT NOT NULL,
+        vendor_uid TEXT NOT NULL,
+        vendor_name TEXT NOT NULL,
+        vendor_code TEXT NOT NULL,
+        category TEXT NOT NULL,
+        access_mode TEXT NOT NULL,
+        stamp_id TEXT UNIQUE NOT NULL,
+        challan_id TEXT NOT NULL DEFAULT '',
+        psid TEXT NOT NULL DEFAULT '',
+        amount INTEGER NOT NULL,
+        party_mode TEXT NOT NULL DEFAULT 'low',
+        purpose TEXT NOT NULL DEFAULT '',
+        reason TEXT NOT NULL DEFAULT '',
+        applicant_name TEXT NOT NULL DEFAULT '',
+        applicant_cnic TEXT NOT NULL DEFAULT '',
+        second_party_name TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+      );
     `);
 
     const challanCols = await db.queryAll<{ name: string }>('PRAGMA table_info(challans)');
@@ -655,6 +704,9 @@ async function initSchema(db: DbClient): Promise<void> {
     if (!vendorColNames.has('high_value_enabled')) {
       await db.execute('ALTER TABLE vendors ADD COLUMN high_value_enabled INTEGER NOT NULL DEFAULT 0;');
     }
+    if (!vendorColNames.has('high_value_free_access')) {
+      await db.execute('ALTER TABLE vendors ADD COLUMN high_value_free_access INTEGER NOT NULL DEFAULT 0;');
+    }
 
     const hvCols = await db.queryAll<{ name: string }>('PRAGMA table_info(high_value_challans)');
     const hvColNames = new Set(hvCols.map((c) => c.name));
@@ -687,6 +739,8 @@ async function initSchema(db: DbClient): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_vendor_notif_uid_dismissed ON vendor_notifications (vendor_uid, dismissed);
     CREATE INDEX IF NOT EXISTS idx_email_otps_uid_purpose ON email_otps (vendor_uid, purpose);
     CREATE INDEX IF NOT EXISTS idx_email_logs_created ON email_logs (created_at);
+    CREATE INDEX IF NOT EXISTS idx_stamp_logs_date ON stamp_issuance_logs (log_date, created_at);
+    CREATE INDEX IF NOT EXISTS idx_stamp_logs_vendor_date ON stamp_issuance_logs (vendor_uid, log_date);
   `);
 
   // Backfill phone_norm for existing vendor rows
@@ -718,6 +772,9 @@ async function initSchema(db: DbClient): Promise<void> {
       await db.execute('UPDATE stamps SET vendor_seq = ? WHERE id = ?', [nextSeq, row.id]);
     }
   }
+
+  // Ensure every existing low-value and issued high-value stamp is present in the daily log
+  await backfillStampIssuanceLogs(db);
 }
 
 export async function getOrCreateSettingSecret(db: DbClient, key: string): Promise<string> {

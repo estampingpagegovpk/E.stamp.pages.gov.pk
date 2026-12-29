@@ -16,6 +16,7 @@ import {
   type ExpectedRecipientHints,
 } from './slipReader.ts';
 import { registerHighValueRoutes } from './highValueRoutes.ts';
+import { recordStampIssuanceLog } from './stampLog.ts';
 import {
   getAdminPushStatus,
   removeAdminPushSubscription,
@@ -1080,6 +1081,7 @@ async function buildApiApp(): Promise<express.Express> {
       warningMessage: String(row.warning_message || ''),
       warningAt: String(row.warning_at || ''),
       highValueEnabled: Boolean(Number(row.high_value_enabled)),
+      highValueFreeAccess: Boolean(Number(row.high_value_free_access)),
       ...(includeDocs
         ? {
             photoImage: String(row.photo_image || ''),
@@ -3217,6 +3219,21 @@ async function buildApiApp(): Promise<express.Express> {
               nowIso,
             ],
           );
+          await recordStampIssuanceLog(tx, {
+            vendorUid,
+            vendorName: String(vendorRow.name),
+            vendorCode: String(vendorRow.vendor_code),
+            category: 'low',
+            accessMode: 'stock',
+            stampId,
+            amount: item.amount,
+            partyMode: 'low',
+            purpose: item.description,
+            reason: item.reason,
+            applicantName,
+            applicantCnic,
+            issuedAtIso: nowIso,
+          });
           const createdStamp = await tx.queryOne<Record<string, unknown>>(
             'SELECT * FROM stamps WHERE id = ?',
             [stampId],
@@ -3587,6 +3604,22 @@ async function buildApiApp(): Promise<express.Express> {
             nowIso,
           ],
         );
+
+        await recordStampIssuanceLog(tx, {
+          vendorUid,
+          vendorName: String(vendorRow.name),
+          vendorCode: String(vendorRow.vendor_code),
+          category: 'low',
+          accessMode: 'stock',
+          stampId,
+          amount,
+          partyMode: 'low',
+          purpose: description,
+          reason,
+          applicantName,
+          applicantCnic,
+          issuedAtIso: nowIso,
+        });
 
         const updatedVendor = await tx.queryOne<Record<string, unknown>>(
           'SELECT * FROM vendors WHERE uid = ?',

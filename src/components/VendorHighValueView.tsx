@@ -723,27 +723,30 @@ export function VendorHighValueView({
 
     setCreating(true);
     try {
-      const res = await apiFetch<{ challan: HighValueChallan }>('/api/vendor/high-value/challans', {
-        method: 'POST',
-        body: JSON.stringify({
-          stampType,
-          district: district.trim(),
-          tehsil: tehsil.trim(),
-          denomination: Math.floor(denomination),
-          purpose: effectivePurpose,
-          partyMode,
-          reason: partyMode === 'single-party' ? reason.trim() : '',
-          contractAmount: contractAmount ? Math.floor(Number(contractAmount) || 0) : 0,
-          propertyAddress: propertyAddress.trim(),
-          tenderedBy,
-          dutyPaidBy: partyMode === 'single-party' ? 'First Party' : dutyPaidBy,
-          agent: tenderedBy === 'Agent' ? agent : null,
-          firstParty,
-          firstPartyToken,
-          secondParty: partyMode === 'two-party' ? secondParty : EMPTY_PARTY,
-          secondPartyToken: partyMode === 'two-party' ? secondPartyToken : '',
-        }),
-      });
+      const res = await apiFetch<{ challan: HighValueChallan; directIssued?: boolean }>(
+        '/api/vendor/high-value/challans',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            stampType,
+            district: district.trim(),
+            tehsil: tehsil.trim(),
+            denomination: Math.floor(denomination),
+            purpose: effectivePurpose,
+            partyMode,
+            reason: partyMode === 'single-party' ? reason.trim() : '',
+            contractAmount: contractAmount ? Math.floor(Number(contractAmount) || 0) : 0,
+            propertyAddress: propertyAddress.trim(),
+            tenderedBy,
+            dutyPaidBy: partyMode === 'single-party' ? 'First Party' : dutyPaidBy,
+            agent: tenderedBy === 'Agent' ? agent : null,
+            firstParty,
+            firstPartyToken,
+            secondParty: partyMode === 'two-party' ? secondParty : EMPTY_PARTY,
+            secondPartyToken: partyMode === 'two-party' ? secondPartyToken : '',
+          }),
+        },
+      );
       setChallans((prev) => [res.challan, ...prev]);
       // Reset party tokens so next challan requires fresh OTPs
       setFirstParty(EMPTY_PARTY);
@@ -755,7 +758,12 @@ export function VendorHighValueView({
       setDutyPaidBy('First Party');
       setContractAmount('');
       setPropertyAddress('');
-      openChallan(res.challan);
+      if (res.directIssued || res.challan.status === 'issued') {
+        setStampPreview(res.challan);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      } else {
+        openChallan(res.challan);
+      }
     } catch (err) {
       setCreateErr(err instanceof Error ? err.message : 'Failed to generate high-value challan.');
     } finally {
@@ -1481,6 +1489,21 @@ export function VendorHighValueView({
             </div>
 
             <div className="p-5 space-y-4 text-xs">
+              {Boolean(vendor.highValueFreeAccess) && (
+                <div className="bg-[#eef7f0] border border-[#1a7a3a] rounded-[4px] p-3 text-[#14532d] flex items-start gap-2.5">
+                  <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5 text-[#1a7a3a]" />
+                  <div className="space-y-0.5">
+                    <p className="font-bold text-xs">
+                      Direct Free High-Value Access Active
+                    </p>
+                    <p className="text-[11px] leading-relaxed">
+                      You can issue High-Value stamps directly without payment or admin approval.
+                      Every issued stamp is recorded in the daily issuance log. Low-value stamps
+                      (Rs 100 – 300) still require admin-added stock.
+                    </p>
+                  </div>
+                </div>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block font-bold text-neutral-800 mb-1.5">Stamp Type *</label>
@@ -1859,17 +1882,29 @@ export function VendorHighValueView({
           )}
 
           <div className="bg-white border border-neutral-200 rounded-md p-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="text-xs space-y-0.5">
-              <div>
-                <span className="text-neutral-600">Payable Challan Amount:</span>{' '}
-                <strong className="font-mono text-base text-[#1a7a3a] tabular-nums">
-                  Rs {(Math.max(0, Math.floor(denomination)) + HIGH_VALUE_SERVICE_FEE).toLocaleString()}/-
-                </strong>
+            {Boolean(vendor.highValueFreeAccess) ? (
+              <div className="text-xs space-y-0.5">
+                <div className="font-bold text-[#145c2c] text-sm">
+                  Direct Issuance — No Payment Required
+                </div>
+                <p className="text-[11px] text-neutral-600">
+                  Stamp Rs {Math.max(0, Math.floor(denomination)).toLocaleString()}/- will be issued
+                  immediately and added to today&apos;s daily report log.
+                </p>
               </div>
-              <p className="text-[11px] text-neutral-500 font-mono tabular-nums">
-                Stamp Rs {Math.max(0, Math.floor(denomination)).toLocaleString()}/- + Rs {HIGH_VALUE_SERVICE_FEE}/- processing fee
-              </p>
-            </div>
+            ) : (
+              <div className="text-xs space-y-0.5">
+                <div>
+                  <span className="text-neutral-600">Payable Challan Amount:</span>{' '}
+                  <strong className="font-mono text-base text-[#1a7a3a] tabular-nums">
+                    Rs {(Math.max(0, Math.floor(denomination)) + HIGH_VALUE_SERVICE_FEE).toLocaleString()}/-
+                  </strong>
+                </div>
+                <p className="text-[11px] text-neutral-500 font-mono tabular-nums">
+                  Stamp Rs {Math.max(0, Math.floor(denomination)).toLocaleString()}/- + Rs {HIGH_VALUE_SERVICE_FEE}/- processing fee
+                </p>
+              </div>
+            )}
             <button
               type="submit"
               disabled={
@@ -1881,10 +1916,18 @@ export function VendorHighValueView({
             >
               {creating ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
+              ) : vendor.highValueFreeAccess ? (
+                <ShieldCheck className="w-4 h-4" />
               ) : (
                 <FileSpreadsheet className="w-4 h-4" />
               )}
-              {creating ? 'Generating Challan 32-A...' : 'Generate High-Value Challan 32-A'}
+              {creating
+                ? vendor.highValueFreeAccess
+                  ? 'Issuing E-Stamp Directly...'
+                  : 'Generating Challan 32-A...'
+                : vendor.highValueFreeAccess
+                ? 'Issue High-Value E-Stamp Directly'
+                : 'Generate High-Value Challan 32-A'}
             </button>
           </div>
         </form>
@@ -2000,6 +2043,17 @@ export function VendorHighValueView({
                             Print E-Stamp
                           </button>
                         )}
+                        {Boolean(vendor.highValueFreeAccess) &&
+                          (ch.status === 'unpaid' || ch.status === 'pending') && (
+                            <button
+                              type="button"
+                              disabled={issuingBusy}
+                              onClick={() => void handleIssueStamp(ch.id)}
+                              className="px-3 py-1.5 text-[11px] font-bold bg-[#145e2d] text-white rounded hover:bg-[#0f4a23] disabled:opacity-50 cursor-pointer"
+                            >
+                              Issue Directly
+                            </button>
+                          )}
                         <button
                           type="button"
                           onClick={() => openChallan(ch)}
@@ -2165,10 +2219,16 @@ export function VendorHighValueView({
                 </div>
               )}
 
-              {lookupResult.status === 'approved' && (
+              {(lookupResult.status === 'approved' ||
+                (Boolean(vendor.highValueFreeAccess) &&
+                  (lookupResult.status === 'unpaid' || lookupResult.status === 'pending'))) && (
                 <div className="p-4 bg-[#eef7f0] border border-[#1a7a3a] rounded flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <p className="font-bold text-[#145c2c]">Payment Confirmed (Paid) ✓</p>
+                    <p className="font-bold text-[#145c2c]">
+                      {lookupResult.status === 'approved'
+                        ? 'Payment Confirmed (Paid) ✓'
+                        : 'Direct Free High-Value Access Active'}
+                    </p>
                     <p className="text-[11px] text-neutral-700">
                       Click below to issue your unique High-Value Stamp ID.
                     </p>

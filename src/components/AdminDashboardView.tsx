@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   Ban,
   BellRing,
+  Calendar,
   CheckCircle2,
   Clock,
   CreditCard,
@@ -30,6 +31,7 @@ import {
   Users,
   Wallet,
   XCircle,
+  Zap,
 } from 'lucide-react';
 import { apiFetch } from '../api';
 import { COPY } from '../i18n';
@@ -46,6 +48,7 @@ import {
   VendorProfile,
 } from '../types';
 import { AdminAmountQrManager } from './AdminAmountQrManager';
+import { AdminDailyStampReport } from './AdminDailyStampReport';
 import { AdminTelegramSettings } from './AdminTelegramSettings';
 import { SiteStatusControl } from './SiteStatusControl';
 import { AdminHighValueChallansTab } from './AdminHighValueChallansTab';
@@ -70,6 +73,7 @@ interface AdminDashboardViewProps {
   lang: Language;
   onConfigUpdated: (cfg: PortalConfig) => void;
   onEmailOtpRequiredChange?: (required: boolean) => void;
+  onNavigateSection?: (section: AdminSection) => void;
 }
 
 function getPktDateIso(dateInput: Date | string = new Date()): string {
@@ -118,6 +122,7 @@ export function AdminDashboardView({
   lang,
   onConfigUpdated,
   onEmailOtpRequiredChange,
+  onNavigateSection,
 }: AdminDashboardViewProps) {
   const t = COPY[lang];
 
@@ -203,6 +208,9 @@ export function AdminDashboardView({
     text: string;
   } | null>(null);
   const [togglingHvUid, setTogglingHvUid] = useState('');
+  const [togglingFreeHvUid, setTogglingFreeHvUid] = useState('');
+  const [stampsSubTab, setStampsSubTab] = useState<'daily-report' | 'records'>('daily-report');
+  const [reportInitialVendorUid, setReportInitialVendorUid] = useState('');
 
   // Settings form state
   const [portalName, setPortalName] = useState(config.portalName);
@@ -846,6 +854,35 @@ export function AdminDashboardView({
       });
     } finally {
       setTogglingHvUid('');
+    }
+  };
+
+  const handleToggleHighValueFree = async (v: VendorProfile) => {
+    const nextEnabled = !v.highValueFreeAccess;
+    setTogglingFreeHvUid(v.uid);
+    setVendorActionNotice(null);
+    try {
+      const res = await apiFetch<{ ok: boolean; vendor: VendorProfile }>(
+        `/api/admin/vendors/${encodeURIComponent(v.uid)}/high-value-free`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ enabled: nextEnabled }),
+        },
+      );
+      setVendors((prev) => prev.map((item) => (item.uid === v.uid ? res.vendor : item)));
+      setVendorActionNotice({
+        type: 'ok',
+        text: nextEnabled
+          ? `Direct Free High-Value Access enabled for ${v.name} (${v.vendorCode}). They can issue unlimited 500+ stamps without payment/approval. Every stamp is logged daily. Low-value (100–300) still requires admin stock.`
+          : `Direct Free High-Value Access turned OFF for ${v.name} (${v.vendorCode}). High-value stamps now require challan payment & approval again.`,
+      });
+    } catch (err) {
+      setVendorActionNotice({
+        type: 'warn',
+        text: err instanceof Error ? err.message : 'Failed to update free High-Value access.',
+      });
+    } finally {
+      setTogglingFreeHvUid('');
     }
   };
 
@@ -2535,6 +2572,33 @@ export function AdminDashboardView({
                           </button>
                           <button
                             type="button"
+                            disabled={togglingFreeHvUid === v.uid}
+                            onClick={() => void handleToggleHighValueFree(v)}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded border cursor-pointer disabled:opacity-50 ${
+                              v.highValueFreeAccess
+                                ? 'text-white bg-[#1a7a3a] border-[#145e2d] hover:bg-[#145e2d]'
+                                : 'text-[#155e2d] bg-[#f4faf5] border-[#a9cfb2] hover:bg-[#e5f3e8]'
+                            }`}
+                            title="Allow this vendor to issue unlimited High-Value stamps without payment or admin approval (all stamps logged daily; Rs 100–300 still need admin stock)"
+                          >
+                            <Zap className="w-3 h-3" />
+                            {v.highValueFreeAccess ? 'Free HV: ON' : 'Allow Free HV'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReportInitialVendorUid(v.uid);
+                              setStampsSubTab('daily-report');
+                              onNavigateSection?.('stamps');
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-[#1f3f2d] bg-white border border-[#c8cec9] rounded hover:bg-neutral-100 cursor-pointer"
+                            title="Open daily stamp issuance log & totals for this vendor"
+                          >
+                            <Calendar className="w-3 h-3" />
+                            Daily Log
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => openVendorEdit(v)}
                             className="px-2.5 py-1 text-xs font-semibold bg-white border border-[#dce2de] rounded hover:bg-neutral-50 cursor-pointer"
                           >
@@ -2673,8 +2737,42 @@ export function AdminDashboardView({
         </div>
       )}
 
-      {/* Section 3: All Issued E-Stamps */}
+      {/* Section 3: All Issued E-Stamps & Daily Report */}
       {section === 'stamps' && (
+        <div className="space-y-4">
+          <div className="no-print flex flex-wrap items-center gap-2 border-b border-[#d6dbd7] pb-2">
+            <button
+              type="button"
+              onClick={() => setStampsSubTab('daily-report')}
+              className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-[4px] border cursor-pointer ${
+                stampsSubTab === 'daily-report'
+                  ? 'bg-[#1a7a3a] text-white border-[#1a7a3a]'
+                  : 'bg-white text-[#1f2924] border-[#cfd5d1] hover:bg-neutral-50'
+              }`}
+            >
+              <Calendar className="w-3.5 h-3.5" />
+              Daily Stamp Report &amp; Log
+            </button>
+            <button
+              type="button"
+              onClick={() => setStampsSubTab('records')}
+              className={`inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-[4px] border cursor-pointer ${
+                stampsSubTab === 'records'
+                  ? 'bg-[#1a7a3a] text-white border-[#1a7a3a]'
+                  : 'bg-white text-[#1f2924] border-[#cfd5d1] hover:bg-neutral-50'
+              }`}
+            >
+              All Stamp Records ({stampPage.total || filteredAdminStamps.length})
+            </button>
+          </div>
+
+          {stampsSubTab === 'daily-report' ? (
+            <AdminDailyStampReport
+              vendors={vendors}
+              initialVendorUid={reportInitialVendorUid}
+              onClearInitialVendor={() => setReportInitialVendorUid('')}
+            />
+          ) : (
         <div className="bg-white border border-neutral-200 rounded-md overflow-hidden">
           <div className="px-5 py-4 border-b border-neutral-200 flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-base font-bold text-neutral-900">
@@ -2829,6 +2927,8 @@ export function AdminDashboardView({
               label="stamps"
             />
           </div>
+        </div>
+          )}
         </div>
       )}
 

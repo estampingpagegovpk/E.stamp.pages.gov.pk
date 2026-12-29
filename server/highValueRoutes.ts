@@ -13,6 +13,7 @@ import {
   type ExpectedRecipientHints,
 } from './slipReader.ts';
 import { sendAdminPushNotification } from './push.ts';
+import { buildDailyStampReport, recordStampIssuanceLog } from './stampLog.ts';
 import { sendTelegramAdminAlert } from './telegram.ts';
 
 interface SessionPayload {
@@ -392,15 +393,70 @@ export function registerHighValueRoutes(app: Express, deps: HighValueRouteDeps):
         res.status(404).json({ error: 'Vendor not found.' });
         return;
       }
-      await db.execute(
-        'UPDATE vendors SET high_value_enabled = ?, updated_at = ? WHERE uid = ?',
-        [enabled ? 1 : 0, new Date().toISOString(), uid],
-      );
+      if (enabled) {
+        await db.execute(
+          'UPDATE vendors SET high_value_enabled = 1, updated_at = ? WHERE uid = ?',
+          [new Date().toISOString(), uid],
+        );
+      } else {
+        await db.execute(
+          'UPDATE vendors SET high_value_enabled = 0, high_value_free_access = 0, updated_at = ? WHERE uid = ?',
+          [new Date().toISOString(), uid],
+        );
+      }
       const updated = await db.queryOne<Record<string, unknown>>(
         'SELECT * FROM vendors WHERE uid = ?',
         [uid],
       );
       res.json({ ok: true, vendor: await mapVendorRow(updated!, true) });
+    }),
+  );
+
+  app.patch(
+    '/api/admin/vendors/:uid/high-value-free',
+    requireAdmin,
+    wrap(async (req, res) => {
+      const uid = String(req.params.uid || '').trim();
+      const enabled = Boolean(req.body?.enabled);
+      const row = await db.queryOne<Record<string, unknown>>(
+        'SELECT uid FROM vendors WHERE uid = ?',
+        [uid],
+      );
+      if (!row) {
+        res.status(404).json({ error: 'Vendor not found.' });
+        return;
+      }
+      if (enabled) {
+        await db.execute(
+          'UPDATE vendors SET high_value_enabled = 1, high_value_free_access = 1, updated_at = ? WHERE uid = ?',
+          [new Date().toISOString(), uid],
+        );
+      } else {
+        await db.execute(
+          'UPDATE vendors SET high_value_free_access = 0, updated_at = ? WHERE uid = ?',
+          [new Date().toISOString(), uid],
+        );
+      }
+      const updated = await db.queryOne<Record<string, unknown>>(
+        'SELECT * FROM vendors WHERE uid = ?',
+        [uid],
+      );
+      res.json({ ok: true, vendor: await mapVendorRow(updated!, true) });
+    }),
+  );
+
+  app.get(
+    '/api/admin/daily-stamp-report',
+    requireAdmin,
+    wrap(async (req, res) => {
+      const vendorUid = String(req.query.vendorUid || '').trim();
+      const date = String(req.query.date || '').trim();
+      const categoryRaw = String(req.query.category || 'all').trim().toLowerCase();
+      const category: 'all' | 'low' | 'high' =
+        categoryRaw === 'low' || categoryRaw === 'high' ? categoryRaw : 'all';
+      const q = String(req.query.q || '').trim();
+      const report = await buildDailyStampReport(db, { vendorUid, date, category, q });
+      res.json(report);
     }),
   );
 
@@ -842,6 +898,11 @@ export function registerHighValueRoutes(app: Express, deps: HighValueRouteDeps):
       const amountInWords = fullNumberToWordsPKR(denomination);
       const printedOnDisplay = formatPktDateTime(now);
       const validTillDisplay = formatPktValidityDate(now, 10);
+      const cfg = await getPortalConfig();
+      const hasFreeAccess = Boolean(Number(vendorRow.high_value_free_access));
+      const directStampId = hasFreeAccess
+        ? generateHvStampId(String(cfg.provincePrefix || 'PB'), String(vendorRow.city_code || 'MLT'))
+        : '';
 
       await db.execute(
         `INSERT INTO high_value_challans (
@@ -855,9 +916,9 @@ export function registerHighValueRoutes(app: Express, deps: HighValueRouteDeps):
           ?, ?, ?, ?, ?, ?, ?,
           ?, ?, ?, ?, ?, ?,
           ?, ?, ?, ?, ?, ?, ?, ?,
-          ?, ?, '', '',
-          '', '', '', 'unpaid', '', '',
-          '', ?, ?, ?, ?
+          ?, ?, ?, ?,
+          '', '', '', ?, ?, ?,
+          ?, ?, ?, ?, ?
         )`,
         [
           id,
@@ -883,6 +944,12 @@ export function registerHighValueRoutes(app: Express, deps: HighValueRouteDeps):
           agentObj ? JSON.stringify(agentObj) : '',
           JSON.stringify(firstParty),
           JSON.stringify(secondParty),
+          hasFreeAccess ? 'Direct Free Access (Admin Enabled)' : '',
+          hasFreeAccess ? 'DIRECT-FREE' : '',
+          hasFreeAccess ? 'issued' : 'unpaid',
+          directStampId,
+          hasFreeAccess ? nowIso : '',
+          hasFreeAccess ? 'Issued directly without payment/approval (vendor free access).' : '',
           printedOnDisplay,
           validTillDisplay,
           nowIso,
@@ -890,29 +957,70 @@ export function registerHighValueRoutes(app: Express, deps: HighValueRouteDeps):
         ],
       );
 
+      if (hasFreeAccess && directStampId) {
+        await recordStampIssuanceLog(db, {
+          vendorUid: String(vendorRow.uid),
+          vendorName: String(vendorRow.name),
+          vendorCode: String(vendorRow.vendor_code),
+          category: 'high',
+          accessMode: 'direct_free',
+          stampId: directStampId,
+          challanId: id,
+          psid,
+          amount: denomination,
+          partyMode,
+          purpose,
+          reason,
+          applicantName: firstParty.name,
+          applicantCnic: firstParty.cnic,
+          secondPartyName: partyMode === 'two-party' ? secondParty.name : '',
+          issuedAtIso: nowIso,
+        });
+      }
+
       const created = await db.queryOne<Record<string, unknown>>(
         'SELECT * FROM high_value_challans WHERE id = ?',
         [id],
       );
-      const cfg = await getPortalConfig();
       const [withQr] = await attachHvQrs([created!], cfg);
-      void sendAdminPushNotification(db, {
-        title: 'New High-Value Challan Created',
-        body: `${String(vendorRow.name)} created Challan ${id} for Rs ${denomination.toLocaleString()}/- (${partyMode === 'single-party' ? 'Single-Party' : 'Two-Party'}).`,
-        url: '/?page=admin-hv-challans',
-        tag: `hv-new-${id}`,
-      });
-      void sendTelegramAdminAlert(db, {
-        title: '🏛 New High-Value Challan Created',
-        lines: [
-          `Challan: ${id}`,
-          `PSID: ${String(withQr.psid || '')}`,
-          `Vendor: ${String(vendorRow.name)}`,
-          `Amount: Rs ${denomination.toLocaleString()}/-`,
-          `Mode: ${partyMode === 'single-party' ? 'Single-Party' : 'Two-Party'}`,
-        ],
-      });
-      res.status(201).json({ challan: withQr });
+      const modeLabel = partyMode === 'single-party' ? 'Single-Party' : 'Two-Party';
+      if (hasFreeAccess) {
+        void sendAdminPushNotification(db, {
+          title: 'High-Value Stamp Issued (Direct Free)',
+          body: `${String(vendorRow.name)} directly issued Rs ${denomination.toLocaleString()}/- (${modeLabel}) · ${directStampId}.`,
+          url: '/?page=admin-stamps',
+          tag: `hv-free-${directStampId}`,
+        });
+        void sendTelegramAdminAlert(db, {
+          title: '⚡ High-Value Stamp Issued (Direct Free Access)',
+          lines: [
+            `Vendor: ${String(vendorRow.name)} (${String(vendorRow.vendor_code)})`,
+            `Serial: ${directStampId}`,
+            `Challan: ${id}`,
+            `Amount: Rs ${denomination.toLocaleString()}/-`,
+            `Mode: ${modeLabel}`,
+            `Purpose: ${purpose}`,
+          ],
+        });
+      } else {
+        void sendAdminPushNotification(db, {
+          title: 'New High-Value Challan Created',
+          body: `${String(vendorRow.name)} created Challan ${id} for Rs ${denomination.toLocaleString()}/- (${modeLabel}).`,
+          url: '/?page=admin-hv-challans',
+          tag: `hv-new-${id}`,
+        });
+        void sendTelegramAdminAlert(db, {
+          title: '🏛 New High-Value Challan Created',
+          lines: [
+            `Challan: ${id}`,
+            `PSID: ${String(withQr.psid || '')}`,
+            `Vendor: ${String(vendorRow.name)}`,
+            `Amount: Rs ${denomination.toLocaleString()}/-`,
+            `Mode: ${modeLabel}`,
+          ],
+        });
+      }
+      res.status(201).json({ challan: withQr, directIssued: hasFreeAccess });
     }),
   );
 
@@ -1086,7 +1194,10 @@ export function registerHighValueRoutes(app: Express, deps: HighValueRouteDeps):
         res.json({ ok: true, challan: withQr });
         return;
       }
-      if (String(row.status) !== 'approved') {
+      const hasFreeAccess = Boolean(Number(vendorRow.high_value_free_access));
+      const rowStatus = String(row.status);
+      const canIssueDirectly = hasFreeAccess && (rowStatus === 'unpaid' || rowStatus === 'pending');
+      if (rowStatus !== 'approved' && !canIssueDirectly) {
         res.status(400).json({
           error: 'This challan is not paid/approved yet. Please wait for Admin confirmation (up to 2 days).',
         });
@@ -1099,25 +1210,54 @@ export function registerHighValueRoutes(app: Express, deps: HighValueRouteDeps):
         String(vendorRow.city_code || 'MLT'),
       );
       const now = new Date().toISOString();
-      await db.execute(
-        "UPDATE high_value_challans SET status = 'issued', stamp_id = ?, issued_at = ?, updated_at = ? WHERE id = ? AND vendor_uid = ?",
-        [stampId, now, now, id, req.session.uid],
-      );
+      if (canIssueDirectly) {
+        await db.execute(
+          "UPDATE high_value_challans SET status = 'issued', stamp_id = ?, issued_at = ?, payment_method = 'Direct Free Access (Admin Enabled)', transaction_id = 'DIRECT-FREE', updated_at = ? WHERE id = ? AND vendor_uid = ?",
+          [stampId, now, now, id, req.session.uid],
+        );
+      } else {
+        await db.execute(
+          "UPDATE high_value_challans SET status = 'issued', stamp_id = ?, issued_at = ?, updated_at = ? WHERE id = ? AND vendor_uid = ?",
+          [stampId, now, now, id, req.session.uid],
+        );
+      }
       const updated = await db.queryOne<Record<string, unknown>>(
         'SELECT * FROM high_value_challans WHERE id = ?',
         [id],
       );
       const [withQr] = await attachHvQrs([updated!], cfg);
+      const fpObj = withQr.firstParty as { name?: string; cnic?: string } | undefined;
+      const spObj = withQr.secondParty as { name?: string } | undefined;
+      await recordStampIssuanceLog(db, {
+        vendorUid: String(vendorRow.uid),
+        vendorName: String(withQr.vendorName || vendorRow.name),
+        vendorCode: String(withQr.vendorCode || vendorRow.vendor_code),
+        category: 'high',
+        accessMode: canIssueDirectly ? 'direct_free' : 'paid_challan',
+        stampId,
+        challanId: String(withQr.id),
+        psid: String(withQr.psid),
+        amount: Number(withQr.denomination) || 0,
+        partyMode: withQr.partyMode === 'single-party' ? 'single-party' : 'two-party',
+        purpose: String(withQr.purpose || ''),
+        reason: String(withQr.reason || ''),
+        applicantName: String(fpObj?.name || ''),
+        applicantCnic: String(fpObj?.cnic || ''),
+        secondPartyName: withQr.partyMode === 'two-party' ? String(spObj?.name || '') : '',
+        issuedAtIso: now,
+      });
       const modeLabel =
         withQr.partyMode === 'single-party' ? 'Single-Party' : 'Two-Party';
       void sendAdminPushNotification(db, {
-        title: 'High-Value E-Stamp Issued',
+        title: canIssueDirectly ? 'High-Value Stamp Issued (Direct Free)' : 'High-Value E-Stamp Issued',
         body: `${withQr.vendorName} issued Rs ${withQr.denomination.toLocaleString()}/- (${modeLabel}) stamp ${stampId}.`,
-        url: '/?page=admin-hv-challans',
+        url: '/?page=admin-stamps',
         tag: `hv-stamp-${stampId}`,
       });
       void sendTelegramAdminAlert(db, {
-        title: '📜 High-Value E-Stamp Issued',
+        title: canIssueDirectly
+          ? '⚡ High-Value E-Stamp Issued (Direct Free)'
+          : '📜 High-Value E-Stamp Issued',
         lines: [
           `Vendor: ${withQr.vendorName} (${withQr.vendorCode})`,
           `Serial: ${stampId}`,

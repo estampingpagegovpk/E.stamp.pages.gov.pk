@@ -1056,8 +1056,8 @@ function PortalApp() {
                   />
                   <PortalTile
                     variant="admin-stamps"
-                    title="All Issued E-Stamps"
-                    description="Search by CNIC, Serial #, or Date across all registered vendors."
+                    title="All Stamps & Daily Report"
+                    description="Daily denomination totals, exact-time issuance log, and all issued e-Stamps."
                     onClick={() => navigate('admin-stamps')}
                   />
                   <PortalTile
@@ -1106,6 +1106,19 @@ function PortalApp() {
               lang="en"
               onConfigUpdated={setConfig}
               onEmailOtpRequiredChange={setEmailOtpRequired}
+              onNavigateSection={(next) => {
+                const map: Record<AdminSection, PageId> = {
+                  challans: 'admin-challans',
+                  'hv-challans': 'admin-hv-challans',
+                  vendors: 'admin-vendors',
+                  stamps: 'admin-stamps',
+                  email: 'admin-email',
+                  settings: 'admin-settings',
+                  rates: 'admin-rates',
+                  templates: 'admin-templates',
+                };
+                navigate(map[next]);
+              }}
             />
           )}
           </div>

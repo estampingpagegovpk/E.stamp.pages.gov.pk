@@ -28,6 +28,7 @@ export interface VendorProfile {
   cnicFrontImage?: string;
   cnicBackImage?: string;
   highValueEnabled?: boolean;
+  highValueFreeAccess?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -504,3 +505,81 @@ export function formatLoginCnic(raw: string): string {
   }
   return formatCnicInput(raw);
 }
+
+export interface StampIssuanceLogEntry {
+  id: string;
+  logDate: string;
+  issuedTimeDisplay: string;
+  issuedAtDisplay: string;
+  vendorUid: string;
+  vendorName: string;
+  vendorCode: string;
+  category: 'low' | 'high';
+  accessMode: 'stock' | 'paid_challan' | 'direct_free';
+  stampId: string;
+  challanId: string;
+  psid: string;
+  amount: number;
+  partyMode: 'low' | 'single-party' | 'two-party';
+  purpose: string;
+  reason: string;
+  applicantName: string;
+  applicantCnic: string;
+  secondPartyName: string;
+  createdAt: string;
+}
+
+export interface DailyStampSummary {
+  date: string;
+  totalStamps: number;
+  totalAmount: number;
+  lowCount: number;
+  lowAmount: number;
+  highCount: number;
+  highAmount: number;
+  directFreeCount: number;
+  directFreeAmount: number;
+  byDenomination: Record<string, number>;
+}
+
+export interface DailyDenominationStat {
+  amount: number;
+  count: number;
+  totalAmount: number;
+  lowCount: number;
+  highCount: number;
+  directFreeCount: number;
+}
+
+export interface DailyVendorStat {
+  vendorUid: string;
+  vendorName: string;
+  vendorCode: string;
+  totalStamps: number;
+  totalAmount: number;
+  lowCount: number;
+  highCount: number;
+  directFreeCount: number;
+}
+
+export interface DailyStampReportResponse {
+  todayPkt: string;
+  selectedDate: string;
+  vendorUid: string;
+  category: 'all' | 'low' | 'high';
+  overallTotals: {
+    totalStamps: number;
+    totalAmount: number;
+    lowCount: number;
+    lowAmount: number;
+    highCount: number;
+    highAmount: number;
+    directFreeCount: number;
+    directFreeAmount: number;
+  };
+  denominationBreakdown: DailyDenominationStat[];
+  dailySummaries: DailyStampSummary[];
+  vendorBreakdown: DailyVendorStat[];
+  entries: StampIssuanceLogEntry[];
+}
+
