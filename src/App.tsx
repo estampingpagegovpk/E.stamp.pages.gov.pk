@@ -1,25 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
-  Banknote,
-  BarChart3,
   BellRing,
-  ChevronRight,
-  FileCheck2,
-  FilePlus2,
-  FileSpreadsheet,
-  Mail,
-  Palette,
   Phone,
   PowerOff,
-  Printer,
   Search,
-  Settings,
-  ShieldCheck,
   Tag,
-  UserCog,
-  Users,
-  Wallet,
   X,
 } from 'lucide-react';
 import { apiFetch, getAuthToken, setAuthToken, setOnUnauthorized } from './api';
@@ -29,6 +15,8 @@ import { AdminNotificationBar } from './components/AdminNotificationBar';
 import { AuthView } from './components/AuthView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { IssueStampView } from './components/IssueStampView';
+import { PortalHeroSlider, type HeroSlide } from './components/PortalHeroSlider';
+import { PortalMedallion, type MedallionVariant } from './components/PortalMedallions';
 import { PublicQrVerifyPage } from './components/PublicQrVerifyPage';
 import { SiteStatusControl } from './components/SiteStatusControl';
 import { VendorChallanView } from './components/VendorChallanView';
@@ -111,37 +99,49 @@ function getAdminDeepLinkFromUrl(): PageId | null {
 }
 
 interface PortalTileProps {
-  colorClass?: string;
-  icon: React.ReactNode;
+  variant: MedallionVariant;
   title: string;
   description: string;
+  layout?: 'vertical' | 'horizontal';
   onClick: () => void;
 }
 
 function PortalTile({
-  icon,
+  variant,
   title,
   description,
+  layout = 'vertical',
   onClick,
 }: PortalTileProps) {
+  if (layout === 'horizontal') {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className="group flex items-center gap-4 text-left cursor-pointer focus:outline-none py-3.5 px-3 rounded-xl hover:bg-[#f5faf7] transition-colors duration-150 w-full"
+      >
+        <PortalMedallion variant={variant} size="md" showCursor />
+        <div className="min-w-0">
+          <h3 className="text-[14px] font-bold text-[#1a241f] leading-snug group-hover:text-[#15803d]">
+            {title}
+          </h3>
+          <p className="text-[12px] text-[#55635c] mt-0.5 leading-relaxed">{description}</p>
+        </div>
+      </button>
+    );
+  }
+
   return (
     <button
       type="button"
       onClick={onClick}
-      className="portal-service-tile group w-full text-left p-5 flex items-start gap-4 cursor-pointer focus:outline-none"
+      className="group flex flex-col items-start text-left cursor-pointer focus:outline-none p-3.5 rounded-xl hover:bg-[#f5faf7] transition-colors duration-150 h-full"
     >
-      <div className="w-11 h-11 rounded-md shrink-0 flex items-center justify-center bg-[#eef5f0] text-[#1a7a3a] border border-[#d6e4da] group-hover:bg-[#1a7a3a] group-hover:text-white group-hover:border-[#1a7a3a]">
-        {icon}
-      </div>
-      <div className="min-w-0 flex-1">
-        <div className="flex items-start justify-between gap-2">
-          <h3 className="text-[14px] font-semibold text-[#1f2924] leading-snug group-hover:text-[#1a7a3a]">
-            {title}
-          </h3>
-          <ChevronRight className="w-4 h-4 text-neutral-400 shrink-0 mt-0.5 group-hover:text-[#1a7a3a] group-hover:translate-x-0.5" />
-        </div>
-        <p className="text-[12px] text-[#55615b] mt-1 leading-relaxed">{description}</p>
-      </div>
+      <PortalMedallion variant={variant} size="lg" showCursor />
+      <h3 className="text-[14.5px] font-bold text-[#1a241f] leading-snug mt-3.5 group-hover:text-[#15803d]">
+        {title}
+      </h3>
+      <p className="text-[12px] text-[#55635c] mt-1 leading-relaxed">{description}</p>
     </button>
   );
 }
@@ -642,19 +642,16 @@ function PortalApp() {
       {/* Main Content */}
       <main className="flex-1 max-w-[1120px] w-full mx-auto px-4 sm:px-6 py-4 pb-10">
         {booting ? (
-          <div className="max-w-[1000px] mx-auto space-y-5 py-4" aria-busy="true" aria-label="Loading portal">
-            <div className="h-7 w-64 mx-auto bg-[#e3e8e5] rounded" />
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div className="max-w-[1000px] mx-auto space-y-6 py-2" aria-busy="true" aria-label="Loading portal">
+            <div className="h-[168px] w-full rounded-xl bg-[#e3ebe6]" />
+            <div className="grid grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-5">
               {Array.from({ length: 6 }).map((_, idx) => (
-                <div
-                  key={idx}
-                  className="bg-white border border-[#dce2de] rounded-md p-5 flex items-start gap-4"
-                >
-                  <div className="w-11 h-11 rounded-md bg-[#e8edea] shrink-0" />
-                  <div className="flex-1 space-y-2 pt-0.5">
+                <div key={idx} className="p-3.5 flex flex-col items-start gap-3">
+                  <div className="w-[86px] h-[86px] rounded-full bg-[#e3e8e5] border-[3px] border-white shadow-[0_2px_8px_rgba(15,40,25,0.08)]" />
+                  <div className="w-full space-y-2">
                     <div className="h-4 w-3/4 bg-[#e3e8e5] rounded" />
-                    <div className="h-3 w-full bg-[#eef1ef] rounded" />
-                    <div className="h-3 w-2/3 bg-[#eef1ef] rounded" />
+                    <div className="h-3 w-full bg-[#edf1ee] rounded" />
+                    <div className="h-3 w-2/3 bg-[#edf1ee] rounded" />
                   </div>
                 </div>
               ))}
@@ -820,13 +817,60 @@ function PortalApp() {
             )}
 
             {page === 'home' ? (
-              <div className="pt-2 pb-6">
-                <h1 className="text-center text-[22px] sm:text-[24px] font-bold text-[#222] mb-5">
-                  Stamp Vendor Management Portal
-                </h1>
+              <div className="bg-white border border-[#e3e8e5] rounded-2xl p-4 sm:p-7 shadow-[0_1px_6px_rgba(15,40,25,0.04)]">
+                {(() => {
+                  const vendorSlides: HeroSlide[] = [
+                    {
+                      id: 'challan',
+                      eyebrow: 'Private Vendor ID',
+                      title: 'Generate Challan 32-A',
+                      subtitle: 'Create official Challan Form 32-A to replenish Rs 100, 200 & 300 e-Stamp stock.',
+                      ctaLabel: 'Open Challan 32-A',
+                      medallion: 'challan-create',
+                      accentBg: '#198743',
+                      onAction: () => navigate('challan-create'),
+                    },
+                    {
+                      id: 'issue',
+                      eyebrow: 'Instant Issuance',
+                      title: 'Issue QR-Verified E-Stamps',
+                      subtitle: 'Generate official Rs 100, 200 & 300 e-Stamps with instant A4 PDF print.',
+                      ctaLabel: 'Generate E-Stamp',
+                      medallion: 'issue-stamp',
+                      accentBg: '#1e3a5f',
+                      onAction: () => navigate('issue'),
+                    },
+                    ...(Boolean(vendor.highValueEnabled)
+                      ? [
+                          {
+                            id: 'hv',
+                            eyebrow: 'High Denomination',
+                            title: 'High-Value Stamps (500+)',
+                            subtitle: 'Create Rs 500, 1000, 1200 & 3000+ challans with verified issuance.',
+                            ctaLabel: 'Open High-Value',
+                            medallion: 'high-value' as MedallionVariant,
+                            accentBg: '#14532d',
+                            onAction: () => navigate('big-stamps'),
+                          },
+                        ]
+                      : []),
+                    {
+                      id: 'verify',
+                      eyebrow: 'Quick Check',
+                      title: 'Verify & Re-print E-Stamp',
+                      subtitle: 'Confirm authenticity or re-print any previously issued e-Stamp certificate.',
+                      ctaLabel: 'Verify Now',
+                      medallion: 'verify',
+                      accentBg: '#1d5b8c',
+                      onAction: () => navigate('verify'),
+                    },
+                  ];
+
+                  return <PortalHeroSlider portalName={config.portalName} slides={vendorSlides} />;
+                })()}
 
                 {vendor.warningMessage && (
-                  <div className="max-w-[1000px] mx-auto mb-6 bg-red-50 border border-red-300 rounded p-4 flex items-start gap-3 text-red-950">
+                  <div className="mb-6 bg-red-50 border border-red-300 rounded-lg p-4 flex items-start gap-3 text-red-950">
                     <AlertTriangle className="w-5 h-5 text-red-700 shrink-0 mt-0.5" />
                     <div className="space-y-1 text-xs">
                       <p className="font-bold text-sm text-red-800">
@@ -839,32 +883,30 @@ function PortalApp() {
                   </div>
                 )}
 
-                {/* Refined Institutional 3-Column Service Grid */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                <h1 className="sr-only">Stamp Vendor Management Portal</h1>
+
+                {/* Primary Illustrated Medallion Grid */}
+                <div className="grid grid-cols-2 lg:grid-cols-3 gap-x-4 sm:gap-x-8 gap-y-4 sm:gap-y-6">
                   <PortalTile
-                    colorClass=""
-                    icon={<FileSpreadsheet className="w-5 h-5" />}
+                    variant="challan-create"
                     title="Generate Challan 32-A"
                     description="Create official Challan Form 32-A to add Rs 100, 200 & 300 e-Stamps."
                     onClick={() => navigate('challan-create')}
                   />
                   <PortalTile
-                    colorClass=""
-                    icon={<Printer className="w-5 h-5" />}
+                    variant="challan-track"
                     title="Track & Re-print Challan"
-                    description="Check review status, search by Challan ID/TID, or re-print Challan Form 32-A."
+                    description="Check review status, search by Challan ID/TID, or re-print Form 32-A."
                     onClick={() => navigate('challan-track')}
                   />
                   <PortalTile
-                    colorClass=""
-                    icon={<FilePlus2 className="w-5 h-5" />}
+                    variant="issue-stamp"
                     title="Generate E-Stamp"
-                    description="Issue Rs 100, 200 & 300 e-Stamps with QR verification and A4 PDF download."
+                    description="Issue Rs 100, 200 & 300 e-Stamps with QR verification and A4 PDF."
                     onClick={() => navigate('issue')}
                   />
                   <PortalTile
-                    colorClass=""
-                    icon={<BarChart3 className="w-5 h-5" />}
+                    variant="reports"
                     title="Reports & Issued Register"
                     description="Search and download issued e-Stamps by CNIC, Serial #, or Date."
                     onClick={() => {
@@ -872,31 +914,33 @@ function PortalApp() {
                       navigate('reports');
                     }}
                   />
-                  <PortalTile
-                    colorClass=""
-                    icon={<Search className="w-5 h-5" />}
-                    title="Verify / Re-print E-Stamp"
-                    description="Verify authenticity or re-print an existing issued e-Stamp."
-                    onClick={() => navigate('verify')}
-                  />
-                  <PortalTile
-                    colorClass=""
-                    icon={<UserCog className="w-5 h-5" />}
-                    title="Profile & Password"
-                    description="View Private Vendor ID details, update email address, or change password."
-                    onClick={() => navigate('profile')}
-                  />
                   {Boolean(vendor.highValueEnabled) && (
                     <PortalTile
-                      colorClass=""
-                      icon={<Banknote className="w-5 h-5" />}
+                      variant="high-value"
                       title="High-Value Stamps (500+)"
-                      description="Create Rs 500, 1000, 1200 & 3000+ Challan 32-A with OTP verification and issue stamps."
+                      description="Rs 500, 1000, 1200 & 3000+ Challan 32-A with verified stamp issuance."
                       onClick={() => navigate('big-stamps')}
                     />
                   )}
+                  <PortalTile
+                    variant="profile"
+                    title="Profile & Password"
+                    description="View Private Vendor ID details, update email, or change password."
+                    onClick={() => navigate('profile')}
+                  />
                 </div>
-            </div>
+
+                {/* Secondary Utility Row */}
+                <div className="mt-6 pt-4 border-t border-[#e6ebe8] grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <PortalTile
+                    layout="horizontal"
+                    variant="verify"
+                    title="Verify / Re-print E-Stamp"
+                    description="Check stamp authenticity online or re-print an existing issued certificate."
+                    onClick={() => navigate('verify')}
+                  />
+                </div>
+              </div>
           ) : page === 'challan-create' ? (
             <VendorChallanView
               vendor={vendor}
@@ -953,21 +997,51 @@ function PortalApp() {
           <div>
             <AdminNotificationBar onNavigate={(target) => navigate(target)} />
             {page === 'home' ? (
-            <div className="pt-2 pb-6 space-y-5">
-              <div className="text-center space-y-1">
-                <h1 className="text-[22px] sm:text-[24px] font-semibold text-[#1f2924]">
-                  Administration Console
-                </h1>
-                <p className="text-xs text-[#55615b]">
-                  Manage vendor accounts, challan approvals, stamp rates, and portal availability.
-                </p>
-              </div>
+            <div className="bg-white border border-[#e3e8e5] rounded-2xl p-4 sm:p-7 shadow-[0_1px_6px_rgba(15,40,25,0.04)] space-y-5">
+              {(() => {
+                const adminSlides: HeroSlide[] = [
+                  {
+                    id: 'approvals',
+                    eyebrow: 'Administration Console',
+                    title: 'Challan Approvals & Slips',
+                    subtitle: 'Verify vendor TIDs and payment slips, then credit 100/200/300 stock immediately.',
+                    ctaLabel: 'Review Challans',
+                    medallion: 'admin-challans',
+                    accentBg: '#157347',
+                    onAction: () => navigate('admin-challans'),
+                  },
+                  {
+                    id: 'vendors',
+                    eyebrow: 'Account Control',
+                    title: 'Manage Vendor IDs',
+                    subtitle: 'Edit details, reset passwords, adjust stamp stock, or ban/unban vendor accounts.',
+                    ctaLabel: 'Open Vendors',
+                    medallion: 'admin-vendors',
+                    accentBg: '#831843',
+                    onAction: () => navigate('admin-vendors'),
+                  },
+                  {
+                    id: 'hv',
+                    eyebrow: 'High Denomination',
+                    title: 'High-Value Challans (500+)',
+                    subtitle: 'Review Rs 500, 1000, 1200 & 3000+ payment proofs and approve issuance.',
+                    ctaLabel: 'Review 500+',
+                    medallion: 'admin-hv',
+                    accentBg: '#45246b',
+                    onAction: () => navigate('admin-hv-challans'),
+                  },
+                ];
+
+                return <PortalHeroSlider portalName={config.portalName} slides={adminSlides} />;
+              })()}
+
+              <h1 className="sr-only">Administration Console</h1>
 
               <SiteStatusControl config={config} onConfigUpdated={setConfig} />
 
-              <div className="portal-card px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="bg-[#f6faf7] border border-[#dce6df] rounded-lg px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex items-start sm:items-center gap-2.5 text-xs">
-                  <Tag className="w-4 h-4 text-[#1a7a3a] shrink-0 mt-0.5 sm:mt-0" />
+                  <Tag className="w-4 h-4 text-[#15803d] shrink-0 mt-0.5 sm:mt-0" />
                   <div>
                     <span className="font-semibold text-[#1f2924]">Current Stamp Rates:</span>{' '}
                     <span className="font-mono tabular-nums text-[#3b4a43]">
@@ -980,66 +1054,65 @@ function PortalApp() {
                 <button
                   type="button"
                   onClick={() => navigate('admin-rates')}
-                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#1a7a3a] rounded hover:bg-[#145e2d] cursor-pointer whitespace-nowrap shrink-0"
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#15803d] rounded-md hover:bg-[#145e2d] cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Tag className="w-3.5 h-3.5" />
                   Update Stamp Rates
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {/* Primary Management Medallion Grid */}
+              <div className="grid grid-cols-2 lg:grid-cols-3 gap-x-4 sm:gap-x-8 gap-y-4 sm:gap-y-6 pt-1">
                 <PortalTile
-                  colorClass=""
-                  icon={<Wallet className="w-5 h-5" />}
+                  variant="admin-challans"
                   title="Challan Approvals & Slips"
                   description="Verify vendor TIDs & payment slips and credit 100/200/300 stamp stock."
                   onClick={() => navigate('admin-challans')}
                 />
                 <PortalTile
-                  colorClass=""
-                  icon={<Users className="w-5 h-5" />}
+                  variant="admin-vendors"
                   title="Vendors, Edit & Ban"
                   description="Edit vendor IDs, ban or unban accounts, adjust stock, and review KYC."
                   onClick={() => navigate('admin-vendors')}
                 />
                 <PortalTile
-                  colorClass=""
-                  icon={<ShieldCheck className="w-5 h-5" />}
+                  variant="admin-stamps"
                   title="All Issued E-Stamps"
                   description="Search by CNIC, Serial #, or Date across all registered vendors."
                   onClick={() => navigate('admin-stamps')}
                 />
                 <PortalTile
-                  colorClass=""
-                  icon={<Banknote className="w-5 h-5" />}
+                  variant="admin-hv"
                   title="High-Value Challans (500+)"
                   description="Review Rs 500, 1000, 1200 & 3000+ payment proofs and mark paid."
                   onClick={() => navigate('admin-hv-challans')}
                 />
                 <PortalTile
-                  colorClass=""
-                  icon={<Settings className="w-5 h-5" />}
+                  variant="admin-settings"
                   title="Settings & Telegram Bot"
                   description="Configure payments, Till ID, site ON/OFF status, and Telegram alerts."
                   onClick={() => navigate('admin-settings')}
                 />
                 <PortalTile
-                  colorClass=""
-                  icon={<Mail className="w-5 h-5" />}
+                  variant="admin-email"
                   title="Gmail Rotation & Logs"
                   description="Manage Gmail App Passwords for OTP codes, approvals, and delivery logs."
                   onClick={() => navigate('admin-email')}
                 />
+              </div>
+
+              {/* Secondary Utility Row */}
+              <div className="pt-4 border-t border-[#e6ebe8] grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <PortalTile
-                  colorClass=""
-                  icon={<FileCheck2 className="w-5 h-5" />}
+                  layout="horizontal"
+                  variant="verify"
                   title="Verify / Re-print E-Stamp"
                   description="Verify authenticity or re-print any issued e-Stamp certificate."
                   onClick={() => navigate('verify')}
                 />
                 <PortalTile
-                  colorClass=""
-                  icon={<Palette className="w-5 h-5" />}
+                  layout="horizontal"
+                  variant="admin-templates"
                   title="Template Layout Editor"
                   description="Customize logo, watermark, QR placement, headings, and Urdu notes."
                   onClick={() => navigate('admin-templates')}
