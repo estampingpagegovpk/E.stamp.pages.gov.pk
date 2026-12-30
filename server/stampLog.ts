@@ -392,6 +392,9 @@ export async function buildDailyStampReport(db: DbClient, filter: DailyReportFil
       lowCount: number;
       highCount: number;
       directFreeCount: number;
+      payableDue: number;
+      totalPaid: number;
+      remainingBalance: number;
     }
   >();
 
@@ -413,6 +416,9 @@ export async function buildDailyStampReport(db: DbClient, filter: DailyReportFil
         lowCount: 0,
         highCount: 0,
         directFreeCount: 0,
+        payableDue: 0,
+        totalPaid: 0,
+        remainingBalance: 0,
       };
       vendorMap.set(uid, v);
     }
@@ -423,9 +429,102 @@ export async function buildDailyStampReport(db: DbClient, filter: DailyReportFil
     if (isFree) v.directFreeCount += cnt;
   }
 
+  // All-time Direct Free payable due & paid ledger (independent of date/search filters so balances never drift)
+  const freeDueByVendorRows = await db.queryAll<{
+    vendor_uid: string;
+    total_due: number | string;
+    total_cnt: number | string;
+    settled_cnt: number | string;
+  }>(
+    `SELECT vendor_uid,
+            COALESCE(SUM(amount), 0) AS total_due,
+            COUNT(*) AS total_cnt,
+            COALESCE(SUM(CASE WHEN payment_settled = 1 THEN 1 ELSE 0 END), 0) AS settled_cnt
+     FROM stamp_issuance_logs
+     WHERE access_mode = 'direct_free'
+     GROUP BY vendor_uid`,
+  );
+  const dueByVendor = new Map<string, { due: number; cnt: number; settled: number }>();
+  for (const r of freeDueByVendorRows) {
+    dueByVendor.set(String(r.vendor_uid), {
+      due: Number(r.total_due) || 0,
+      cnt: Number(r.total_cnt) || 0,
+      settled: Number(r.settled_cnt) || 0,
+    });
+  }
+
+  const paidByVendorRows = await db.queryAll<{
+    vendor_uid: string;
+    total_paid: number | string;
+  }>(
+    `SELECT vendor_uid, COALESCE(SUM(amount_paid), 0) AS total_paid
+     FROM vendor_ledger_payments
+     GROUP BY vendor_uid`,
+  );
+  const paidByVendor = new Map<string, number>();
+  for (const r of paidByVendorRows) {
+    paidByVendor.set(String(r.vendor_uid), Number(r.total_paid) || 0);
+  }
+
+  for (const v of vendorMap.values()) {
+    const d = dueByVendor.get(v.vendorUid)?.due || 0;
+    const p = paidByVendor.get(v.vendorUid) || 0;
+    v.payableDue = d;
+    v.totalPaid = p;
+    v.remainingBalance = d - p;
+  }
+
   const vendorBreakdown = Array.from(vendorMap.values()).sort(
     (a, b) => b.totalStamps - a.totalStamps || b.totalAmount - a.totalAmount,
   );
+
+  let totalPayableDue = 0;
+  let totalPaid = 0;
+  let directFreeStampsCount = 0;
+  let settledStampsCount = 0;
+  if (vendorUid) {
+    const d = dueByVendor.get(vendorUid);
+    totalPayableDue = d?.due || 0;
+    directFreeStampsCount = d?.cnt || 0;
+    settledStampsCount = d?.settled || 0;
+    totalPaid = paidByVendor.get(vendorUid) || 0;
+  } else {
+    for (const d of dueByVendor.values()) {
+      totalPayableDue += d.due;
+      directFreeStampsCount += d.cnt;
+      settledStampsCount += d.settled;
+    }
+    for (const p of paidByVendor.values()) {
+      totalPaid += p;
+    }
+  }
+
+  const paymentRows = vendorUid
+    ? await db.queryAll<Record<string, unknown>>(
+        `SELECT * FROM vendor_ledger_payments WHERE vendor_uid = ? ORDER BY created_at DESC LIMIT 100`,
+        [vendorUid],
+      )
+    : await db.queryAll<Record<string, unknown>>(
+        `SELECT * FROM vendor_ledger_payments ORDER BY created_at DESC LIMIT 100`,
+      );
+
+  const payments = paymentRows.map((p) => ({
+    id: String(p.id),
+    vendorUid: String(p.vendor_uid || ''),
+    vendorName: String(p.vendor_name || ''),
+    vendorCode: String(p.vendor_code || ''),
+    amountPaid: Number(p.amount_paid) || 0,
+    stampsCovered: Number(p.stamps_covered) || 0,
+    paymentMethod: String(p.payment_method || 'Cash'),
+    note: String(p.note || ''),
+    linkedStampId: String(p.linked_stamp_id || ''),
+    paidDate: String(p.paid_date || ''),
+    paidTimeDisplay: String(p.paid_time_display || ''),
+    paidAtDisplay: String(p.paid_at_display || ''),
+    dueBefore: Number(p.due_before) || 0,
+    balanceAfter: Number(p.balance_after) || 0,
+    createdAt: String(p.created_at || ''),
+  }));
 
   const logRows = await db.queryAll<Record<string, unknown>>(
     `SELECT * FROM stamp_issuance_logs
@@ -463,6 +562,8 @@ export async function buildDailyStampReport(db: DbClient, filter: DailyReportFil
     applicantName: String(row.applicant_name || ''),
     applicantCnic: String(row.applicant_cnic || ''),
     secondPartyName: String(row.second_party_name || ''),
+    paymentSettled: Boolean(Number(row.payment_settled)),
+    paymentSettledAt: String(row.payment_settled_at || ''),
     createdAt: String(row.created_at || ''),
   }));
 
@@ -476,5 +577,35 @@ export async function buildDailyStampReport(db: DbClient, filter: DailyReportFil
     dailySummaries,
     vendorBreakdown,
     entries,
+    paymentLedger: {
+      totalPayableDue,
+      totalPaid,
+      remainingBalance: totalPayableDue - totalPaid,
+      directFreeStampsCount,
+      settledStampsCount,
+      unsettledStampsCount: Math.max(0, directFreeStampsCount - settledStampsCount),
+      payments,
+    },
   };
+}
+
+export async function getVendorLedgerBalance(
+  exec: DbExecutor,
+  vendorUid: string,
+): Promise<{ totalPayableDue: number; totalPaid: number; remainingBalance: number }> {
+  const dueRow = await exec.queryOne<{ total_due: number | string }>(
+    `SELECT COALESCE(SUM(amount), 0) AS total_due
+     FROM stamp_issuance_logs
+     WHERE vendor_uid = ? AND access_mode = 'direct_free'`,
+    [vendorUid],
+  );
+  const paidRow = await exec.queryOne<{ total_paid: number | string }>(
+    `SELECT COALESCE(SUM(amount_paid), 0) AS total_paid
+     FROM vendor_ledger_payments
+     WHERE vendor_uid = ?`,
+    [vendorUid],
+  );
+  const totalPayableDue = Number(dueRow?.total_due) || 0;
+  const totalPaid = Number(paidRow?.total_paid) || 0;
+  return { totalPayableDue, totalPaid, remainingBalance: totalPayableDue - totalPaid };
 }

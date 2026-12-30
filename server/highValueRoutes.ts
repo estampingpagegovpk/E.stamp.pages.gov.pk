@@ -4,6 +4,7 @@ import { getOrCreateSettingSecret, type DbClient } from './db.ts';
 import {
   createAndSendStampOtp,
   hasAnyConfiguredEmailSender,
+  notifyVendorPaymentReceived,
   verifyAndConsumeStampOtp,
   type PortalMailConfig,
 } from './mailer.ts';
@@ -13,7 +14,12 @@ import {
   type ExpectedRecipientHints,
 } from './slipReader.ts';
 import { sendAdminPushNotification } from './push.ts';
-import { buildDailyStampReport, recordStampIssuanceLog } from './stampLog.ts';
+import {
+  buildDailyStampReport,
+  getPktDateParts,
+  getVendorLedgerBalance,
+  recordStampIssuanceLog,
+} from './stampLog.ts';
 import { sendTelegramAdminAlert } from './telegram.ts';
 
 interface SessionPayload {
@@ -457,6 +463,209 @@ export function registerHighValueRoutes(app: Express, deps: HighValueRouteDeps):
       const q = String(req.query.q || '').trim();
       const report = await buildDailyStampReport(db, { vendorUid, date, category, q });
       res.json(report);
+    }),
+  );
+
+  app.post(
+    '/api/admin/vendor-ledger/payments',
+    requireAdmin,
+    wrap(async (req, res) => {
+      const vendorUid = String(req.body?.vendorUid || '').trim();
+      const amountPaid = Math.floor(Number(req.body?.amountPaid) || 0);
+      const stampsCovered = Math.max(0, Math.floor(Number(req.body?.stampsCovered) || 0));
+      const paymentMethod = String(req.body?.paymentMethod || 'Cash').trim().slice(0, 60) || 'Cash';
+      const note = String(req.body?.note || '').trim().slice(0, 260);
+      const linkedStampId = String(req.body?.linkedStampId || '').trim().slice(0, 80);
+
+      if (!vendorUid) {
+        res.status(400).json({ error: 'Please select a vendor.' });
+        return;
+      }
+      if (!Number.isFinite(amountPaid) || amountPaid <= 0) {
+        res.status(400).json({ error: 'Enter a valid paid amount greater than Rs 0.' });
+        return;
+      }
+
+      const vendorRow = await db.queryOne<Record<string, unknown>>(
+        'SELECT uid, name, vendor_code, email FROM vendors WHERE uid = ?',
+        [vendorUid],
+      );
+      if (!vendorRow) {
+        res.status(404).json({ error: 'Vendor not found.' });
+        return;
+      }
+
+      const now = new Date();
+      const nowIso = now.toISOString();
+      const pkt = getPktDateParts(now);
+      const payId = `PAY-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
+
+      const outcome = await db.transaction(async (tx) => {
+        if (linkedStampId) {
+          const logRow = await tx.queryOne<{
+            stamp_id: string;
+            vendor_uid: string;
+            payment_settled: number | string;
+          }>(
+            'SELECT stamp_id, vendor_uid, payment_settled FROM stamp_issuance_logs WHERE stamp_id = ?',
+            [linkedStampId],
+          );
+          if (!logRow || String(logRow.vendor_uid) !== vendorUid) {
+            return { error: 'Stamp log entry not found for this vendor.', status: 404 } as const;
+          }
+          if (Boolean(Number(logRow.payment_settled))) {
+            return { error: 'This stamp is already marked as paid.', status: 400 } as const;
+          }
+        }
+
+        const before = await getVendorLedgerBalance(tx, vendorUid);
+        const balanceAfter = before.remainingBalance - amountPaid;
+
+        await tx.execute(
+          `INSERT INTO vendor_ledger_payments (
+            id, vendor_uid, vendor_name, vendor_code,
+            amount_paid, stamps_covered, payment_method, note, linked_stamp_id,
+            paid_date, paid_time_display, paid_at_display,
+            due_before, balance_after, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            payId,
+            vendorUid,
+            String(vendorRow.name || ''),
+            String(vendorRow.vendor_code || ''),
+            amountPaid,
+            stampsCovered || (linkedStampId ? 1 : 0),
+            paymentMethod,
+            note,
+            linkedStampId,
+            pkt.logDate,
+            pkt.timeDisplay,
+            pkt.fullDisplay,
+            before.remainingBalance,
+            balanceAfter,
+            nowIso,
+          ],
+        );
+
+        if (linkedStampId) {
+          await tx.execute(
+            'UPDATE stamp_issuance_logs SET payment_settled = 1, payment_settled_at = ? WHERE stamp_id = ? AND vendor_uid = ?',
+            [pkt.fullDisplay, linkedStampId, vendorUid],
+          );
+        }
+
+        const after = await getVendorLedgerBalance(tx, vendorUid);
+        const remainingText =
+          after.remainingBalance > 0
+            ? `Remaining Balance: Rs ${after.remainingBalance.toLocaleString()}/-`
+            : after.remainingBalance < 0
+            ? `Advance Credit: Rs ${Math.abs(after.remainingBalance).toLocaleString()}/-`
+            : 'Remaining Balance: Rs 0/- (Cleared)';
+
+        const notifId = `NTF-${crypto.randomBytes(6).toString('hex').toUpperCase()}`;
+        const notifTitle = `Payment Received: Rs ${amountPaid.toLocaleString()}/-`;
+        const notifMessage = `Aap ne Rs ${amountPaid.toLocaleString()}/- pay kar diye hain (${paymentMethod}${linkedStampId ? ` · Stamp ${linkedStampId}` : ''}${stampsCovered > 0 ? ` · ${stampsCovered} stamps` : ''}). ${remainingText}. Total Paid: Rs ${after.totalPaid.toLocaleString()}/- / Total Due: Rs ${after.totalPayableDue.toLocaleString()}/-. Time: ${pkt.fullDisplay}${note ? ` · Note: ${note}` : ''}`;
+
+        await tx.execute(
+          `INSERT INTO vendor_notifications (id, vendor_uid, type, title, message, meta_json, dismissed, dismissed_at, created_at)
+           VALUES (?, ?, 'payment_received', ?, ?, '', 0, '', ?)`,
+          [notifId, vendorUid, notifTitle, notifMessage, nowIso],
+        );
+
+        return {
+          status: 201,
+          before,
+          after,
+          payment: {
+            id: payId,
+            vendorUid,
+            vendorName: String(vendorRow.name || ''),
+            vendorCode: String(vendorRow.vendor_code || ''),
+            amountPaid,
+            stampsCovered: stampsCovered || (linkedStampId ? 1 : 0),
+            paymentMethod,
+            note,
+            linkedStampId,
+            paidDate: pkt.logDate,
+            paidTimeDisplay: pkt.timeDisplay,
+            paidAtDisplay: pkt.fullDisplay,
+            dueBefore: before.remainingBalance,
+            balanceAfter: after.remainingBalance,
+            createdAt: nowIso,
+          },
+        } as const;
+      });
+
+      if ('error' in outcome) {
+        res.status(outcome.status).json({ error: outcome.error });
+        return;
+      }
+
+      let emailSent = false;
+      let emailError = '';
+      const vendorEmail = String(vendorRow.email || '').trim();
+      if (vendorEmail) {
+        try {
+          const cfg = await getPortalConfig();
+          const mailRes = await notifyVendorPaymentReceived(db, cfg, {
+            name: String(vendorRow.name || ''),
+            email: vendorEmail,
+            vendorCode: String(vendorRow.vendor_code || ''),
+            amountPaid,
+            stampsCovered: outcome.payment.stampsCovered,
+            totalPayable: outcome.after.totalPayableDue,
+            totalPaid: outcome.after.totalPaid,
+            remainingBalance: outcome.after.remainingBalance,
+            paymentMethod,
+            note,
+            linkedStampId,
+            timeDisplay: pkt.fullDisplay,
+          });
+          emailSent = Boolean(mailRes.sent);
+          emailError = mailRes.sent ? '' : mailRes.error || '';
+        } catch (err) {
+          emailError = err instanceof Error ? err.message : 'Email send failed.';
+        }
+      }
+
+      res.status(201).json({
+        ok: true,
+        payment: outcome.payment,
+        totals: outcome.after,
+        notificationCreated: true,
+        emailSent,
+        emailError,
+      });
+    }),
+  );
+
+  app.delete(
+    '/api/admin/vendor-ledger/payments/:id',
+    requireAdmin,
+    wrap(async (req, res) => {
+      const id = String(req.params.id || '').trim();
+      const outcome = await db.transaction(async (tx) => {
+        const row = await tx.queryOne<{ id: string; linked_stamp_id: string; vendor_uid: string }>(
+          'SELECT id, linked_stamp_id, vendor_uid FROM vendor_ledger_payments WHERE id = ?',
+          [id],
+        );
+        if (!row) {
+          return { error: 'Payment entry not found.', status: 404 } as const;
+        }
+        await tx.execute('DELETE FROM vendor_ledger_payments WHERE id = ?', [id]);
+        if (row.linked_stamp_id) {
+          await tx.execute(
+            "UPDATE stamp_issuance_logs SET payment_settled = 0, payment_settled_at = '' WHERE stamp_id = ? AND vendor_uid = ?",
+            [String(row.linked_stamp_id), String(row.vendor_uid)],
+          );
+        }
+        return { ok: true, id } as const;
+      });
+      if ('error' in outcome) {
+        res.status(outcome.status ?? 404).json({ error: outcome.error });
+        return;
+      }
+      res.json(outcome);
     }),
   );
 

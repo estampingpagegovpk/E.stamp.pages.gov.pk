@@ -1253,6 +1253,67 @@ export async function notifyVendorWarning(
   });
 }
 
+export async function notifyVendorPaymentReceived(
+  db: DbExecutor,
+  cfg: PortalMailConfig,
+  data: {
+    name: string;
+    email: string;
+    vendorCode: string;
+    amountPaid: number;
+    stampsCovered: number;
+    totalPayable: number;
+    totalPaid: number;
+    remainingBalance: number;
+    paymentMethod: string;
+    note: string;
+    linkedStampId?: string;
+    timeDisplay: string;
+  },
+) {
+  const balanceText =
+    data.remainingBalance > 0
+      ? `Rs ${data.remainingBalance.toLocaleString()}/- Remaining`
+      : data.remainingBalance < 0
+      ? `Rs ${Math.abs(data.remainingBalance).toLocaleString()}/- Advance Credit`
+      : 'Cleared (Rs 0/-)';
+  const rows: Array<[string, string]> = [
+    ['Vendor Name', data.name],
+    ['Vendor Code', data.vendorCode],
+    ['Amount Paid Now', `Rs ${data.amountPaid.toLocaleString()}/-`],
+    ['Payment Method', data.paymentMethod || 'Cash'],
+    ['Total Payable Due', `Rs ${data.totalPayable.toLocaleString()}/-`],
+    ['Total Paid to Date', `Rs ${data.totalPaid.toLocaleString()}/-`],
+    ['Remaining Balance', balanceText],
+    ['Recorded At (PKT)', data.timeDisplay],
+  ];
+  if (data.stampsCovered > 0) {
+    rows.splice(3, 0, ['Stamps Covered', String(data.stampsCovered)]);
+  }
+  if (data.linkedStampId) {
+    rows.splice(3, 0, ['Stamp Serial', data.linkedStampId]);
+  }
+  if (data.note) {
+    rows.push(['Note / Reference', data.note]);
+  }
+  const html = wrapEmailHtml(
+    cfg,
+    'Payment Receipt & Updated Balance',
+    'Payment Recorded',
+    '#166534',
+    `<p style="font-size:13px;line-height:1.6;color:#222222;">Dear <strong>${escHtml(data.name)}</strong>, your payment of <strong>Rs ${data.amountPaid.toLocaleString()}/-</strong> has been recorded by the Portal Administrator. Your updated account balance is shown below:</p>
+     ${buildRowsTable(rows)}`,
+  );
+  const text = `${cfg.portalName} — Payment Recorded\nVendor: ${data.name} (${data.vendorCode})\nAmount Paid: Rs ${data.amountPaid.toLocaleString()}/-\nTotal Paid: Rs ${data.totalPaid.toLocaleString()}/-\nRemaining Balance: ${balanceText}\nMethod: ${data.paymentMethod || 'Cash'}\nTime (PKT): ${data.timeDisplay}${data.note ? `\nNote: ${data.note}` : ''}`;
+  return sendRotatedEmail(db, cfg, {
+    templateType: 'payment_received',
+    toEmail: data.email,
+    subject: `[${cfg.portalName}] Payment Received: Rs ${data.amountPaid.toLocaleString()}/- (${data.vendorCode})`,
+    html,
+    text,
+  });
+}
+
 export async function notifyVendorDeleted(
   db: DbExecutor,
   cfg: PortalMailConfig,

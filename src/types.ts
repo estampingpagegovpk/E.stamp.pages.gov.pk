@@ -528,6 +528,8 @@ export interface StampIssuanceLogEntry {
   applicantName: string;
   applicantCnic: string;
   secondPartyName: string;
+  paymentSettled?: boolean;
+  paymentSettledAt?: string;
   createdAt: string;
 }
 
@@ -562,6 +564,27 @@ export interface DailyVendorStat {
   lowCount: number;
   highCount: number;
   directFreeCount: number;
+  payableDue: number;
+  totalPaid: number;
+  remainingBalance: number;
+}
+
+export interface VendorLedgerPayment {
+  id: string;
+  vendorUid: string;
+  vendorName: string;
+  vendorCode: string;
+  amountPaid: number;
+  stampsCovered: number;
+  paymentMethod: string;
+  note: string;
+  linkedStampId: string;
+  paidDate: string;
+  paidTimeDisplay: string;
+  paidAtDisplay: string;
+  dueBefore: number;
+  balanceAfter: number;
+  createdAt: string;
 }
 
 export interface DailyStampReportResponse {
@@ -583,5 +606,14 @@ export interface DailyStampReportResponse {
   dailySummaries: DailyStampSummary[];
   vendorBreakdown: DailyVendorStat[];
   entries: StampIssuanceLogEntry[];
+  paymentLedger: {
+    totalPayableDue: number;
+    totalPaid: number;
+    remainingBalance: number;
+    directFreeStampsCount: number;
+    settledStampsCount: number;
+    unsettledStampsCount: number;
+    payments: VendorLedgerPayment[];
+  };
 }
 

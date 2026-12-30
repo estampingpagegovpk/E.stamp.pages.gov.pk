@@ -409,8 +409,31 @@ async function initSchema(db: DbClient): Promise<void> {
         applicant_name TEXT NOT NULL DEFAULT '',
         applicant_cnic TEXT NOT NULL DEFAULT '',
         second_party_name TEXT NOT NULL DEFAULT '',
+        payment_settled INTEGER NOT NULL DEFAULT 0,
+        payment_settled_at TEXT NOT NULL DEFAULT '',
         created_at TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS vendor_ledger_payments (
+        id TEXT PRIMARY KEY,
+        vendor_uid TEXT NOT NULL,
+        vendor_name TEXT NOT NULL,
+        vendor_code TEXT NOT NULL,
+        amount_paid INTEGER NOT NULL,
+        stamps_covered INTEGER NOT NULL DEFAULT 0,
+        payment_method TEXT NOT NULL DEFAULT 'Cash',
+        note TEXT NOT NULL DEFAULT '',
+        linked_stamp_id TEXT NOT NULL DEFAULT '',
+        paid_date TEXT NOT NULL,
+        paid_time_display TEXT NOT NULL,
+        paid_at_display TEXT NOT NULL,
+        due_before INTEGER NOT NULL DEFAULT 0,
+        balance_after INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      );
+
+      ALTER TABLE stamp_issuance_logs ADD COLUMN IF NOT EXISTS payment_settled INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE stamp_issuance_logs ADD COLUMN IF NOT EXISTS payment_settled_at TEXT NOT NULL DEFAULT '';
 
       ALTER TABLE vendors ADD COLUMN IF NOT EXISTS email TEXT NOT NULL DEFAULT '';
       ALTER TABLE vendors ADD COLUMN IF NOT EXISTS phone_norm TEXT NOT NULL DEFAULT '';
@@ -651,6 +674,26 @@ async function initSchema(db: DbClient): Promise<void> {
         applicant_name TEXT NOT NULL DEFAULT '',
         applicant_cnic TEXT NOT NULL DEFAULT '',
         second_party_name TEXT NOT NULL DEFAULT '',
+        payment_settled INTEGER NOT NULL DEFAULT 0,
+        payment_settled_at TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS vendor_ledger_payments (
+        id TEXT PRIMARY KEY,
+        vendor_uid TEXT NOT NULL,
+        vendor_name TEXT NOT NULL,
+        vendor_code TEXT NOT NULL,
+        amount_paid INTEGER NOT NULL,
+        stamps_covered INTEGER NOT NULL DEFAULT 0,
+        payment_method TEXT NOT NULL DEFAULT 'Cash',
+        note TEXT NOT NULL DEFAULT '',
+        linked_stamp_id TEXT NOT NULL DEFAULT '',
+        paid_date TEXT NOT NULL,
+        paid_time_display TEXT NOT NULL,
+        paid_at_display TEXT NOT NULL,
+        due_before INTEGER NOT NULL DEFAULT 0,
+        balance_after INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL
       );
     `);
@@ -708,6 +751,15 @@ async function initSchema(db: DbClient): Promise<void> {
       await db.execute('ALTER TABLE vendors ADD COLUMN high_value_free_access INTEGER NOT NULL DEFAULT 0;');
     }
 
+    const logCols = await db.queryAll<{ name: string }>('PRAGMA table_info(stamp_issuance_logs)');
+    const logColNames = new Set(logCols.map((c) => c.name));
+    if (!logColNames.has('payment_settled')) {
+      await db.execute('ALTER TABLE stamp_issuance_logs ADD COLUMN payment_settled INTEGER NOT NULL DEFAULT 0;');
+    }
+    if (!logColNames.has('payment_settled_at')) {
+      await db.execute("ALTER TABLE stamp_issuance_logs ADD COLUMN payment_settled_at TEXT NOT NULL DEFAULT '';");
+    }
+
     const hvCols = await db.queryAll<{ name: string }>('PRAGMA table_info(high_value_challans)');
     const hvColNames = new Set(hvCols.map((c) => c.name));
     if (!hvColNames.has('duty_paid_by')) {
@@ -741,6 +793,7 @@ async function initSchema(db: DbClient): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_email_logs_created ON email_logs (created_at);
     CREATE INDEX IF NOT EXISTS idx_stamp_logs_date ON stamp_issuance_logs (log_date, created_at);
     CREATE INDEX IF NOT EXISTS idx_stamp_logs_vendor_date ON stamp_issuance_logs (vendor_uid, log_date);
+    CREATE INDEX IF NOT EXISTS idx_vendor_ledger_vendor_created ON vendor_ledger_payments (vendor_uid, created_at);
   `);
 
   // Backfill phone_norm for existing vendor rows
