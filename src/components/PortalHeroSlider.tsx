@@ -15,9 +15,10 @@ export interface HeroSlide {
 interface PortalHeroSliderProps {
   portalName: string;
   slides: HeroSlide[];
+  customIcons?: Record<string, string>;
 }
 
-export function PortalHeroSlider({ portalName, slides }: PortalHeroSliderProps) {
+export function PortalHeroSlider({ portalName, slides, customIcons }: PortalHeroSliderProps) {
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
 
@@ -101,7 +102,12 @@ export function PortalHeroSlider({ portalName, slides }: PortalHeroSliderProps) 
             className="group relative shrink-0 rounded-full bg-white p-1.5 shadow-[0_6px_18px_rgba(0,0,0,0.22)] hover:scale-[1.03] active:scale-[0.97] transition-transform duration-200 cursor-pointer hidden min-[400px]:flex"
             aria-label={active.ctaLabel}
           >
-            <PortalMedallion variant={active.medallion} size="md" showCursor={false} />
+            <PortalMedallion
+              variant={active.medallion}
+              customSrc={customIcons?.[active.medallion]}
+              size="md"
+              showCursor={false}
+            />
           </button>
         </div>
 

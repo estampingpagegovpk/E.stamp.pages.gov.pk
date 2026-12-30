@@ -52,6 +52,7 @@ import { AdminDailyStampReport } from './AdminDailyStampReport';
 import { AdminTelegramSettings } from './AdminTelegramSettings';
 import { SiteStatusControl } from './SiteStatusControl';
 import { AdminHighValueChallansTab } from './AdminHighValueChallansTab';
+import { AdminCustomIconsView } from './AdminCustomIconsView';
 import { AdminTemplateEditorView } from './AdminTemplateEditorView';
 import { ChallanSlipDocument } from './ChallanSlipDocument';
 import { LoadMoreBar } from './LoadMoreBar';
@@ -65,7 +66,8 @@ export type AdminSection =
   | 'email'
   | 'settings'
   | 'rates'
-  | 'templates';
+  | 'templates'
+  | 'icons';
 
 interface AdminDashboardViewProps {
   section: AdminSection;
@@ -1640,6 +1642,11 @@ export function AdminDashboardView({
       {/* Section 1c: E-Stamp Template Editor (Low & High Value) */}
       {section === 'templates' && (
         <AdminTemplateEditorView config={config} onConfigUpdated={onConfigUpdated} />
+      )}
+
+      {/* Section 1d: Custom Portal Icons & Top Banner */}
+      {section === 'icons' && (
+        <AdminCustomIconsView config={config} onConfigUpdated={onConfigUpdated} />
       )}
 
       {/* Section 1: Challan Approvals */}

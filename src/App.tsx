@@ -41,7 +41,8 @@ type PageId =
   | 'admin-email'
   | 'admin-settings'
   | 'admin-rates'
-  | 'admin-templates';
+  | 'admin-templates'
+  | 'admin-icons';
 
 const INITIAL_CONFIG: PortalConfig = {
   portalName: 'e-Stamping',
@@ -100,6 +101,7 @@ function getAdminDeepLinkFromUrl(): PageId | null {
 
 interface PortalTileProps {
   variant: MedallionVariant;
+  customSrc?: string;
   title: string;
   description: string;
   delayMs?: number;
@@ -108,6 +110,7 @@ interface PortalTileProps {
 
 function PortalTile({
   variant,
+  customSrc,
   title,
   description,
   delayMs = 0,
@@ -120,7 +123,7 @@ function PortalTile({
       style={{ ['--tile-delay' as string]: `${delayMs}ms` }}
       className="portal-tile-enter group flex flex-col items-center text-center px-2 py-2 cursor-pointer focus:outline-none w-full"
     >
-      <PortalMedallion variant={variant} size="lg" showCursor />
+      <PortalMedallion variant={variant} customSrc={customSrc} size="lg" showCursor />
       <h3 className="font-sans text-[14px] sm:text-[15.5px] font-bold text-[#141b17] leading-snug mt-3.5 transition-colors duration-200 group-hover:text-[#24854f] max-w-[230px]">
         {title}
       </h3>
@@ -464,6 +467,7 @@ function PortalApp() {
     'admin-settings': 'Payment & Portal Settings',
     'admin-rates': 'Stamp Rates & Notifications',
     'admin-templates': 'E-Stamp Template Editor',
+    'admin-icons': 'Custom Portal Icons & Banner',
   };
 
   const adminSection: AdminSection =
@@ -481,6 +485,8 @@ function PortalApp() {
       ? 'rates'
       : page === 'admin-templates'
       ? 'templates'
+      : page === 'admin-icons'
+      ? 'icons'
       : 'challans';
 
   const vendorSlides: HeroSlide[] =
@@ -607,7 +613,10 @@ function PortalApp() {
           >
             {!logoImgFailed ? (
               <img
-                src="/assets/aistudio/IMG-20261230-WA0005_99c30395.jpg"
+                src={
+                  config.customIcons?.['header-banner'] ||
+                  '/assets/aistudio/IMG-20261230-WA0005_99c30395.jpg'
+                }
                 alt="e-Stamping — Automation of Stamp Paper"
                 referrerPolicy="no-referrer"
                 onError={() => setLogoImgFailed(true)}
@@ -922,11 +931,16 @@ function PortalApp() {
                   </div>
                 )}
 
-                <PortalHeroSlider portalName={config.portalName} slides={vendorSlides} />
+                <PortalHeroSlider
+                  portalName={config.portalName}
+                  slides={vendorSlides}
+                  customIcons={config.customIcons}
+                />
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-3 gap-y-7 sm:gap-x-6 sm:gap-y-9 pt-1">
                   <PortalTile
                     variant="challan-create"
+                    customSrc={config.customIcons?.['challan-create']}
                     title="Generate Challan 32-A"
                     description="Generate Challan Form 32-A to pay stamp stock fee (Rs 100, 200 & 300)."
                     delayMs={0}
@@ -934,6 +948,7 @@ function PortalApp() {
                   />
                   <PortalTile
                     variant="challan-track"
+                    customSrc={config.customIcons?.['challan-track']}
                     title="Track & Re-print Challan 32-A"
                     description="Track review status or re-print your existing Challan Form 32-A."
                     delayMs={35}
@@ -941,6 +956,7 @@ function PortalApp() {
                   />
                   <PortalTile
                     variant="issue-stamp"
+                    customSrc={config.customIcons?.['issue-stamp']}
                     title="Generate E-Stamp"
                     description="Issue Rs 100, 200 & 300 e-Stamps with QR verification and A4 PDF."
                     delayMs={70}
@@ -948,6 +964,7 @@ function PortalApp() {
                   />
                   <PortalTile
                     variant="reports"
+                    customSrc={config.customIcons?.reports}
                     title="Reports & Issued Register"
                     description="Search and download issued e-Stamps by CNIC, Serial #, or Date."
                     delayMs={105}
@@ -959,6 +976,7 @@ function PortalApp() {
                   {Boolean(vendor.highValueEnabled) && (
                     <PortalTile
                       variant="high-value"
+                      customSrc={config.customIcons?.['high-value']}
                       title="High-Value Stamps (500+)"
                       description="Create Rs 500, 1000, 1200 & 3000+ Challan 32-A and issue stamps."
                       delayMs={140}
@@ -967,6 +985,7 @@ function PortalApp() {
                   )}
                   <PortalTile
                     variant="verify"
+                    customSrc={config.customIcons?.verify}
                     title="Verify / Re-print E-Stamp"
                     description="Verify authenticity or re-print an existing issued e-Stamp."
                     delayMs={175}
@@ -974,6 +993,7 @@ function PortalApp() {
                   />
                   <PortalTile
                     variant="profile"
+                    customSrc={config.customIcons?.profile}
                     title="Vendor Profile & Password"
                     description="View Private Vendor ID details, update email, or change password."
                     delayMs={210}
@@ -1042,7 +1062,11 @@ function PortalApp() {
             <AdminNotificationBar onNavigate={(target) => navigate(target)} />
             {page === 'home' ? (
             <div className="space-y-5">
-              <PortalHeroSlider portalName={config.portalName} slides={adminSlides} />
+              <PortalHeroSlider
+                portalName={config.portalName}
+                slides={adminSlides}
+                customIcons={config.customIcons}
+              />
 
               <SiteStatusControl config={config} onConfigUpdated={setConfig} />
 
@@ -1071,6 +1095,7 @@ function PortalApp() {
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-3 gap-y-7 sm:gap-x-6 sm:gap-y-9 pt-2">
                 <PortalTile
                   variant="admin-challans"
+                  customSrc={config.customIcons?.['admin-challans']}
                   title="Challan Approvals & Slips"
                   description="Verify vendor TIDs & payment slips and credit 100/200/300 stamp stock."
                   delayMs={0}
@@ -1078,6 +1103,7 @@ function PortalApp() {
                 />
                 <PortalTile
                   variant="admin-vendors"
+                  customSrc={config.customIcons?.['admin-vendors']}
                   title="Vendors, Edit & Ban"
                   description="Edit vendor IDs, ban or unban accounts, adjust stock, and review KYC."
                   delayMs={35}
@@ -1085,6 +1111,7 @@ function PortalApp() {
                 />
                 <PortalTile
                   variant="admin-stamps"
+                  customSrc={config.customIcons?.['admin-stamps']}
                   title="All Stamps & Daily Report"
                   description="Daily denomination totals, exact-time log, vendor payment hisaab, and e-Stamps."
                   delayMs={70}
@@ -1092,6 +1119,7 @@ function PortalApp() {
                 />
                 <PortalTile
                   variant="admin-hv"
+                  customSrc={config.customIcons?.['admin-hv']}
                   title="High-Value Challans (500+)"
                   description="Review Rs 500, 1000, 1200 & 3000+ payment proofs and mark paid."
                   delayMs={105}
@@ -1099,6 +1127,7 @@ function PortalApp() {
                 />
                 <PortalTile
                   variant="admin-settings"
+                  customSrc={config.customIcons?.['admin-settings']}
                   title="Settings & Telegram Bot"
                   description="Configure payments, Till ID, site ON/OFF status, and Telegram alerts."
                   delayMs={140}
@@ -1106,6 +1135,7 @@ function PortalApp() {
                 />
                 <PortalTile
                   variant="admin-email"
+                  customSrc={config.customIcons?.['admin-email']}
                   title="Gmail Rotation & Logs"
                   description="Manage Gmail App Passwords for OTP codes, approvals, and delivery logs."
                   delayMs={175}
@@ -1113,6 +1143,7 @@ function PortalApp() {
                 />
                 <PortalTile
                   variant="verify"
+                  customSrc={config.customIcons?.verify}
                   title="Verify / Re-print E-Stamp"
                   description="Verify authenticity or re-print any issued e-Stamp certificate."
                   delayMs={210}
@@ -1120,10 +1151,19 @@ function PortalApp() {
                 />
                 <PortalTile
                   variant="admin-templates"
+                  customSrc={config.customIcons?.['admin-templates']}
                   title="Template Layout Editor"
                   description="Customize logo, watermark, QR placement, headings, and Urdu notes."
                   delayMs={245}
                   onClick={() => navigate('admin-templates')}
+                />
+                <PortalTile
+                  variant="admin-icons"
+                  customSrc={config.customIcons?.['admin-icons']}
+                  title="Custom Icons & Banner"
+                  description="Upload custom images for every portal icon and top banner, and save."
+                  delayMs={280}
+                  onClick={() => navigate('admin-icons')}
                 />
               </div>
             </div>
@@ -1152,6 +1192,7 @@ function PortalApp() {
                   settings: 'admin-settings',
                   rates: 'admin-rates',
                   templates: 'admin-templates',
+                  icons: 'admin-icons',
                 };
                 navigate(map[next]);
               }}

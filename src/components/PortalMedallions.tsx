@@ -27,7 +27,8 @@ export type MedallionVariant =
   | 'admin-hv'
   | 'admin-settings'
   | 'admin-email'
-  | 'admin-templates';
+  | 'admin-templates'
+  | 'admin-icons';
 
 const MEDALLION_ASSETS: Record<MedallionVariant, { src: string; scale: string; alt: string }> = {
   'challan-create': {
@@ -100,20 +101,133 @@ const MEDALLION_ASSETS: Record<MedallionVariant, { src: string; scale: string; a
     scale: 'scale-[1.17]',
     alt: 'Template Layout Editor',
   },
+  'admin-icons': {
+    src: iconAdminSettings,
+    scale: 'scale-[1.16]',
+    alt: 'Custom Icons and Banner',
+  },
 };
+
+export interface PortalIconCatalogItem {
+  key: MedallionVariant;
+  label: string;
+  group: 'vendor' | 'admin';
+  description: string;
+}
+
+export const PORTAL_ICON_CATALOG: PortalIconCatalogItem[] = [
+  {
+    key: 'challan-create',
+    label: 'Generate Challan 32-A',
+    group: 'vendor',
+    description: 'Vendor home tile for creating low-denomination stock challan.',
+  },
+  {
+    key: 'challan-track',
+    label: 'Track & Re-print Challan',
+    group: 'vendor',
+    description: 'Vendor home tile for tracking and re-printing Challan 32-A.',
+  },
+  {
+    key: 'issue-stamp',
+    label: 'Generate E-Stamp',
+    group: 'vendor',
+    description: 'Vendor home tile for issuing Rs 100, 200 & 300 e-Stamps.',
+  },
+  {
+    key: 'reports',
+    label: 'Reports & Issued Register',
+    group: 'vendor',
+    description: 'Vendor home tile for viewing issued register and reports.',
+  },
+  {
+    key: 'high-value',
+    label: 'High-Value Stamps (500+)',
+    group: 'vendor',
+    description: 'Vendor home tile for Rs 500+ challans and stamp issuance.',
+  },
+  {
+    key: 'verify',
+    label: 'Verify / Re-print E-Stamp',
+    group: 'vendor',
+    description: 'Shared Vendor & Admin tile for verifying issued e-Stamps.',
+  },
+  {
+    key: 'profile',
+    label: 'Vendor Profile & Password',
+    group: 'vendor',
+    description: 'Vendor home tile for profile details and password changes.',
+  },
+  {
+    key: 'admin-challans',
+    label: 'Challan Approvals & Slips',
+    group: 'admin',
+    description: 'Admin home tile for verifying challan payments and slips.',
+  },
+  {
+    key: 'admin-vendors',
+    label: 'Vendors, Edit & Ban',
+    group: 'admin',
+    description: 'Admin home tile for managing vendors, stock, and KYC.',
+  },
+  {
+    key: 'admin-stamps',
+    label: 'All Stamps & Daily Report',
+    group: 'admin',
+    description: 'Admin home tile for daily log, reports, and payment hisaab.',
+  },
+  {
+    key: 'admin-hv',
+    label: 'High-Value Challans (500+)',
+    group: 'admin',
+    description: 'Admin home tile for reviewing high-value challan proofs.',
+  },
+  {
+    key: 'admin-settings',
+    label: 'Settings & Telegram Bot',
+    group: 'admin',
+    description: 'Admin home tile for portal, payment, and site ON/OFF settings.',
+  },
+  {
+    key: 'admin-email',
+    label: 'Gmail Rotation & Logs',
+    group: 'admin',
+    description: 'Admin home tile for Gmail senders and email delivery logs.',
+  },
+  {
+    key: 'admin-templates',
+    label: 'Template Layout Editor',
+    group: 'admin',
+    description: 'Admin home tile for editing e-Stamp print templates.',
+  },
+  {
+    key: 'admin-icons',
+    label: 'Custom Icons & Banner',
+    group: 'admin',
+    description: 'Admin home tile for uploading custom portal icons and banner.',
+  },
+];
+
+export function getDefaultMedallionSrc(variant: MedallionVariant): string {
+  return MEDALLION_ASSETS[variant].src;
+}
 
 interface PortalMedallionProps {
   variant: MedallionVariant;
+  customSrc?: string;
   size?: 'lg' | 'md';
   showCursor?: boolean;
 }
 
 export function PortalMedallion({
   variant,
+  customSrc,
   size = 'lg',
   showCursor = false,
 }: PortalMedallionProps) {
   const asset = MEDALLION_ASSETS[variant];
+  const resolvedSrc = (customSrc || '').trim() || asset.src;
+  const isCustom = Boolean((customSrc || '').trim());
   const dim =
     size === 'lg'
       ? 'w-full max-w-[164px] sm:max-w-[192px] lg:max-w-[216px] aspect-square'
@@ -126,10 +240,19 @@ export function PortalMedallion({
       <div className="w-full h-full rounded-full overflow-hidden bg-white border-[2px] border-white shadow-[0_3px_10px_rgba(15,35,24,0.16)] transition-all duration-200 ease-out group-hover:ring-2 group-hover:ring-[#24854f]/35 group-hover:shadow-[0_8px_20px_rgba(24,97,56,0.22)]">
         <div className="w-full h-full transition-transform duration-200 ease-out group-hover:scale-[1.04]">
           <img
-            src={asset.src}
+            src={resolvedSrc}
             alt={asset.alt}
             draggable={false}
-            className={`w-full h-full object-cover object-center select-none pointer-events-none ${asset.scale}`}
+            onError={(e) => {
+              const img = e.currentTarget;
+              if (img.src !== asset.src) {
+                img.src = asset.src;
+                img.className = `w-full h-full object-cover object-center select-none pointer-events-none ${asset.scale}`;
+              }
+            }}
+            className={`w-full h-full object-cover object-center select-none pointer-events-none ${
+              isCustom ? 'scale-100' : asset.scale
+            }`}
           />
         </div>
       </div>

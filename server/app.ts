@@ -169,6 +169,7 @@ const DEFAULT_CONFIG = {
     layoutOffsets: {} as Record<string, { x: number; y: number }>,
     layoutScales: {} as Record<string, number>,
   },
+  customIcons: {} as Record<string, string>,
 };
 
 function validateHttpsCheckoutUrl(raw: unknown): string {
@@ -6326,6 +6327,81 @@ async function buildApiApp(): Promise<express.Express> {
         ...current,
         lowStampTemplate,
         highStampTemplate,
+      };
+      await db.execute(
+        'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value',
+        ['portal_config', JSON.stringify(nextConfig)],
+      );
+      const saved = await getPortalConfig();
+      res.json({ ok: true, config: saved });
+    }),
+  );
+
+  const VALID_CUSTOM_ICON_KEYS = new Set([
+    'header-banner',
+    'challan-create',
+    'challan-track',
+    'issue-stamp',
+    'reports',
+    'high-value',
+    'verify',
+    'profile',
+    'admin-challans',
+    'admin-vendors',
+    'admin-stamps',
+    'admin-hv',
+    'admin-settings',
+    'admin-email',
+    'admin-templates',
+    'admin-icons',
+  ]);
+
+  function sanitizeCustomIconImage(raw: unknown, key: string): string {
+    const val = String(raw || '').trim();
+    if (!val) return '';
+    if (!/^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/.test(val)) {
+      throw new Error(`Icon "${key}" must be a PNG, JPEG, or WebP image.`);
+    }
+    const maxLen = key === 'header-banner' ? 750_000 : 480_000;
+    if (val.length > maxLen) {
+      throw new Error(`Icon "${key}" is too large after compression. Please use a smaller image.`);
+    }
+    return val;
+  }
+
+  app.put(
+    '/api/admin/custom-icons',
+    requireAdmin,
+    wrap(async (req, res) => {
+      const current = await getPortalConfig();
+      const rawIcons = req.body?.icons;
+      if (!rawIcons || typeof rawIcons !== 'object' || Array.isArray(rawIcons)) {
+        res.status(400).json({ error: 'Invalid icons payload.' });
+        return;
+      }
+      const replaceAll = req.body?.mode === 'replace';
+      const nextIcons: Record<string, string> = replaceAll
+        ? {}
+        : { ...(current.customIcons || {}) };
+
+      try {
+        for (const [key, val] of Object.entries(rawIcons as Record<string, unknown>)) {
+          if (!VALID_CUSTOM_ICON_KEYS.has(key)) continue;
+          const clean = sanitizeCustomIconImage(val, key);
+          if (clean) {
+            nextIcons[key] = clean;
+          } else {
+            delete nextIcons[key];
+          }
+        }
+      } catch (err) {
+        res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid icon image.' });
+        return;
+      }
+
+      const nextConfig = {
+        ...current,
+        customIcons: nextIcons,
       };
       await db.execute(
         'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value',

@@ -67,6 +67,7 @@ export interface PortalConfig {
   siteOffline?: boolean;
   siteOfflineMessage?: string;
   siteOfflineAt?: string;
+  customIcons?: Record<string, string>;
 }
 
 export type QrPosition = 'top-right' | 'top-left' | 'bottom-right' | 'bottom-left';
