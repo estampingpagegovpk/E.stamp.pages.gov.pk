@@ -5,10 +5,10 @@
   --font-sans: "Roboto", "Noto Naskh Arabic", Arial, sans-serif;
   --font-mono: "Courier New", ui-monospace, SFMono-Regular, monospace;
   --font-urdu: "Noto Nastaliq Urdu", "Noto Naskh Arabic", serif;
-  --color-portal-green: #1a7a3a;
-  --color-portal-green-dark: #145e2d;
+  --color-portal-green: #24854f;
+  --color-portal-green-dark: #186138;
   --color-portal-canvas: #f5f7f6;
-  --color-portal-border: #dce2de;
+  --color-portal-border: #d8e1db;
 }
 
 @layer base {
@@ -23,7 +23,7 @@
     font-family: var(--font-sans);
     font-weight: 400;
     font-variant-numeric: lining-nums tabular-nums;
-    background-color: #f6f5f2;
+    background-color: #f6f7f5;
     color: #1c221e;
     line-height: 1.5;
   }
@@ -54,7 +54,7 @@
   input:focus-visible,
   select:focus-visible,
   textarea:focus-visible {
-    outline: 2px solid #009c3d;
+    outline: 2px solid #24854f;
     outline-offset: 2px;
   }
 }
@@ -163,7 +163,7 @@
   left: 0;
   right: 0;
   height: 5px;
-  background-color: #00a843;
+  background-color: #24854f;
 }
 
 .portal-official-card:hover {
@@ -209,9 +209,9 @@
 }
 
 .portal-service-tile:hover {
-  border-color: #1a7a3a;
+  border-color: #24854f;
   background-color: #fbfdfb;
-  box-shadow: 0 4px 12px rgba(20, 94, 45, 0.08);
+  box-shadow: 0 4px 12px rgba(24, 97, 56, 0.09);
 }
 
 .portal-service-tile:active {

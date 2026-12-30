@@ -123,7 +123,7 @@ export function PortalMedallion({
     <div
       className={`relative ${dim} shrink-0 transition-transform duration-200 ease-out group-hover:-translate-y-1 group-active:scale-[0.96]`}
     >
-      <div className="w-full h-full rounded-full overflow-hidden bg-white border-[2px] border-white shadow-[0_3px_10px_rgba(15,35,24,0.16)] transition-all duration-200 ease-out group-hover:ring-2 group-hover:ring-[#1a7a3a]/30 group-hover:shadow-[0_8px_20px_rgba(20,94,45,0.2)]">
+      <div className="w-full h-full rounded-full overflow-hidden bg-white border-[2px] border-white shadow-[0_3px_10px_rgba(15,35,24,0.16)] transition-all duration-200 ease-out group-hover:ring-2 group-hover:ring-[#24854f]/35 group-hover:shadow-[0_8px_20px_rgba(24,97,56,0.22)]">
         <div className="w-full h-full transition-transform duration-200 ease-out group-hover:scale-[1.04]">
           <img
             src={asset.src}
@@ -136,11 +136,11 @@ export function PortalMedallion({
 
       {showCursor && (
         <span
-          className="absolute right-0 bottom-0 w-[28px] h-[28px] rounded-full bg-[#f5b41e] border-2 border-white shadow-[0_2px_6px_rgba(0,0,0,0.2)] flex items-center justify-center"
+          className="absolute right-[4%] bottom-[4%] w-[30px] h-[30px] sm:w-[34px] sm:h-[34px] rounded-full bg-[#f5b41e] border-2 border-white shadow-[0_2px_6px_rgba(0,0,0,0.22)] flex items-center justify-center transition-transform duration-200 group-hover:scale-110"
           aria-hidden="true"
         >
-          <span className="w-[17px] h-[17px] rounded-full border border-white/85 flex items-center justify-center bg-[#eab308]">
-            <svg viewBox="0 0 16 16" className="w-2.5 h-2.5 text-[#14532d] fill-current">
+          <span className="w-[18px] h-[18px] sm:w-[21px] sm:h-[21px] rounded-full border border-white/85 flex items-center justify-center bg-[#eab308]">
+            <svg viewBox="0 0 16 16" className="w-2.5 h-2.5 sm:w-3 sm:h-3 text-[#186138] fill-current">
               <path d="M3.2 2.2l9.8 5.2-4.2 1.2-1.4 4.2z" />
             </svg>
           </span>
